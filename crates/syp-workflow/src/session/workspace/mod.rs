@@ -11,6 +11,9 @@ pub use types::{
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use serde_json::Value;
     use tempfile::tempdir;
 
     use super::{
@@ -84,6 +87,32 @@ mod tests {
             reopened.load_config().expect("load config").llm_model,
             "gemini-3-flash-preview"
         );
+    }
+
+    #[test]
+    fn load_config_defaults_missing_fields_for_older_sessions() {
+        let dir = tempdir().expect("tempdir");
+        let cache_root = dir.path().join("cache");
+        let cfg = sample_config();
+        let workspace = RunWorkspace::create_with_cache_root(dir.path(), &cache_root, &cfg)
+            .expect("create workspace");
+        let config_path = workspace.root_dir().join(super::paths::CONFIG_FILE);
+
+        let mut raw: Value = serde_json::from_slice(&fs::read(&config_path).expect("read config"))
+            .expect("parse config json");
+        raw.as_object_mut()
+            .expect("config should be an object")
+            .remove("placement_assistance");
+        fs::write(
+            &config_path,
+            serde_json::to_vec_pretty(&raw).expect("serialize config json"),
+        )
+        .expect("write config");
+
+        let loaded = workspace.load_config().expect("load config");
+
+        assert_eq!(loaded.placement_assistance, PlacementAssistance::LlmOnly);
+        assert_eq!(loaded.llm_model, cfg.llm_model);
     }
 
     #[test]

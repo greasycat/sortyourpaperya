@@ -17,6 +17,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub input: PathBuf,
     pub output: PathBuf,
@@ -58,6 +59,18 @@ pub struct AppConfig {
     pub debug: bool,
     #[serde(default)]
     pub quiet: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        // Persisted session configs may be reloaded after newer fields are added.
+        resolve::resolve_from_sources(
+            RunOverrides::default(),
+            EnvConfig::default(),
+            FileConfig::default(),
+        )
+        .expect("default app config should be valid")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
