@@ -137,20 +137,37 @@ impl App {
     }
 
     async fn handle_sessions_key(&mut self, key: KeyEvent) -> Result<()> {
+        if self.session_view.preview_popup_is_open() {
+            match key.code {
+                KeyCode::Char('t') => self.cycle_theme(),
+                KeyCode::Esc | KeyCode::Enter => self.session_view.close_preview_popup(),
+                KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
+                    self.session_view.switch_preview_tab(1);
+                }
+                KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
+                    self.session_view.switch_preview_tab(-1);
+                }
+                KeyCode::Char('1') | KeyCode::Char('2') | KeyCode::Char('3') => {
+                    if let KeyCode::Char(key) = key.code {
+                        self.session_view.set_preview_tab_for_key(key);
+                    }
+                }
+                KeyCode::Down | KeyCode::Char('j') => self.session_view.scroll_preview(3),
+                KeyCode::Up | KeyCode::Char('k') => self.session_view.scroll_preview(-3),
+                KeyCode::PageDown => self.session_view.scroll_preview(10),
+                KeyCode::PageUp => self.session_view.scroll_preview(-10),
+                _ => {}
+            }
+            return Ok(());
+        }
+
         match key.code {
             KeyCode::Char('t') => self.cycle_theme(),
             KeyCode::Esc => self.screen = Screen::Home,
             KeyCode::Char('g') => self.session_view.refresh()?,
             KeyCode::Down | KeyCode::Char('j') => self.session_view.move_selection(1),
             KeyCode::Up | KeyCode::Char('k') => self.session_view.move_selection(-1),
-            KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
-                self.session_view.switch_preview_tab(1);
-            }
-            KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
-                self.session_view.switch_preview_tab(-1);
-            }
-            KeyCode::PageDown => self.session_view.scroll_preview(10),
-            KeyCode::PageUp => self.session_view.scroll_preview(-10),
+            KeyCode::Enter => self.session_view.open_preview_popup(),
             KeyCode::Char('1')
             | KeyCode::Char('2')
             | KeyCode::Char('3')

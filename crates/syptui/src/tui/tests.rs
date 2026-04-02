@@ -1316,7 +1316,7 @@ fn operation_screen_renders_tabs_and_success_actions() {
 }
 
 #[test]
-fn sessions_screen_renders_filters_and_preview_panels() {
+fn sessions_screen_renders_filters_and_preview_hint() {
     let mut app = test_app();
     app.screen = Screen::Sessions;
     let run = sample_session_run("run-complete", Some(RunStage::Completed));
@@ -1330,7 +1330,8 @@ fn sessions_screen_renders_filters_and_preview_panels() {
 
     assert!(lines.iter().any(|line| line.contains("Filters")));
     assert!(lines.iter().any(|line| line.contains("1 All")));
-    assert!(lines.iter().any(|line| line.contains("Preview Tabs")));
+    assert!(lines.iter().any(|line| line.contains("Selected Session")));
+    assert!(lines.iter().any(|line| line.contains("Enter: preview")));
     assert!(
         lines
             .iter()
@@ -1382,7 +1383,7 @@ fn sessions_filter_hotkeys_change_visible_runs() {
 }
 
 #[test]
-fn sessions_preview_tabs_switch_and_scroll() {
+fn sessions_preview_popup_opens_switches_tabs_and_scrolls() {
     let mut app = test_app();
     app.screen = Screen::Sessions;
     let run = sample_session_run("run-complete", Some(RunStage::Completed));
@@ -1394,14 +1395,74 @@ fn sessions_preview_tabs_switch_and_scroll() {
     let runtime = test_runtime();
 
     runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open the preview popup");
+    runtime
         .block_on(app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)))
         .expect("tab should switch to report preview");
     runtime
         .block_on(app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)))
         .expect("page down should scroll report preview");
 
+    assert!(app.session_view.preview_popup_is_open_for_tests());
     assert_eq!(app.session_view.preview_tab_label_for_tests(), "Report");
     assert!(app.session_view.preview_scroll_for_tests() > 0);
+
+    let lines = render_lines(&app, 140, 32);
+    assert!(lines.iter().any(|line| line.contains("Session Preview")));
+}
+
+#[test]
+fn sessions_preview_popup_remaps_number_keys_to_tabs() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let completed = sample_session_run("run-complete", Some(RunStage::Completed));
+    let incomplete = sample_session_run("run-open", Some(RunStage::ExtractText));
+    app.session_view
+        .replace_runs_for_tests(vec![completed.clone(), incomplete.clone()]);
+    app.session_view
+        .set_status_for_tests(&completed.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_status_for_tests(&incomplete.run_id, sample_session_status(false, true, true));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(completed));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open the preview popup");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE)))
+        .expect("popup should treat 3 as a preview tab switch");
+
+    assert_eq!(app.session_view.preview_tab_label_for_tests(), "Taxonomy");
+    assert_eq!(
+        app.session_view.visible_run_ids_for_tests(),
+        vec!["run-complete", "run-open"]
+    );
+}
+
+#[test]
+fn sessions_preview_popup_escape_closes_before_leaving_sessions() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open the preview popup");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)))
+        .expect("escape should close the popup first");
+
+    assert!(matches!(app.screen, Screen::Sessions));
+    assert!(!app.session_view.preview_popup_is_open_for_tests());
 }
 
 #[test]

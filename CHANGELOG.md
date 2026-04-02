@@ -1,3 +1,4 @@
+- Move session preview tabs into a dedicated popup with popup-local keybindings so the sessions screen keeps its base actions readable while report and taxonomy previews stay available on demand.
 - Backfill missing persisted session config fields from current defaults so older run workspaces without `placement_assistance` still load for inspection, resume, and rerun instead of failing JSON deserialization.
 - Move the oversized `syptui::tui::mod` test suite into `syptui::tui::tests` so the main TUI module now stays focused on bootstrap and event-loop runtime logic as planned in `Tomorrow.md`.
 - Extract reusable AI, library-domain, and workflow logic into new `syp-ai`, `syp-library`, and `syp-workflow` crates, and reduce `syp-core` to a compatibility facade that keeps the existing CLI and TUI import surface stable while the architecture shifts under it.

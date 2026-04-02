@@ -108,20 +108,32 @@ impl App {
                 ("t", "theme"),
                 ("Esc", "back"),
             ],
-            Screen::Sessions => &[
-                ("1-5", "filter"),
-                ("Tab/h/l", "preview tab"),
-                ("PgUp/PgDn", "preview scroll"),
-                ("↑/↓", "select"),
-                ("p/a", "resume"),
-                ("r/x", "rerun"),
-                ("v", "review"),
-                ("d", "delete"),
-                ("c", "clear"),
-                ("g", "refresh"),
-                ("t", "theme"),
-                ("Esc", "back"),
-            ],
+            Screen::Sessions => {
+                if self.session_view.preview_popup_is_open() {
+                    &[
+                        ("1-3", "tab"),
+                        ("Tab/h/l", "switch"),
+                        ("↑/↓ or j/k", "scroll"),
+                        ("PgUp/PgDn", "page"),
+                        ("Enter/Esc", "close"),
+                        ("t", "theme"),
+                    ]
+                } else {
+                    &[
+                        ("1-5", "filter"),
+                        ("↑/↓ or j/k", "select"),
+                        ("Enter", "preview"),
+                        ("p/a", "resume"),
+                        ("r/x", "rerun"),
+                        ("v", "review"),
+                        ("d", "delete"),
+                        ("c/C", "clear"),
+                        ("g", "refresh"),
+                        ("t", "theme"),
+                        ("Esc", "back"),
+                    ]
+                }
+            }
             Screen::Operation => &[
                 ("Tab/h/l", "switch"),
                 ("1-4", "jump tab"),

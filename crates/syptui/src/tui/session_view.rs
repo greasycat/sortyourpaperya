@@ -7,7 +7,7 @@ use chrono::{Local, TimeZone};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     prelude::{Color, Frame, Line, Style},
-    widgets::{ListItem, Paragraph, Wrap},
+    widgets::{Clear, ListItem, Paragraph, Wrap},
 };
 
 use crate::{
@@ -124,6 +124,15 @@ impl SessionPreviewTab {
     fn from_index(index: usize) -> Self {
         Self::ALL[index.min(Self::ALL.len() - 1)]
     }
+
+    fn from_key(key: char) -> Option<Self> {
+        match key {
+            '1' => Some(Self::Overview),
+            '2' => Some(Self::Report),
+            '3' => Some(Self::Taxonomy),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -133,6 +142,7 @@ pub(super) struct SessionView {
     visible_runs: Vec<RunSummary>,
     selected: usize,
     filter: SessionFilter,
+    preview_popup_open: bool,
     preview_tab: SessionPreviewTab,
     preview_scroll: u16,
     selected_details: Option<SessionDetails>,
@@ -187,9 +197,33 @@ impl SessionView {
         self.preview_scroll = 0;
     }
 
+    pub(super) fn set_preview_tab_for_key(&mut self, key: char) {
+        if let Some(tab) = SessionPreviewTab::from_key(key) {
+            self.preview_tab = tab;
+            self.preview_scroll = 0;
+        }
+    }
+
     pub(super) fn scroll_preview(&mut self, delta: isize) {
         self.preview_scroll =
             (self.preview_scroll as isize + delta).clamp(0, u16::MAX as isize) as u16;
+    }
+
+    pub(super) fn open_preview_popup(&mut self) {
+        if self.visible_runs.is_empty() {
+            return;
+        }
+        self.preview_popup_open = true;
+        self.preview_scroll = 0;
+    }
+
+    pub(super) fn close_preview_popup(&mut self) {
+        self.preview_popup_open = false;
+        self.preview_scroll = 0;
+    }
+
+    pub(super) fn preview_popup_is_open(&self) -> bool {
+        self.preview_popup_open
     }
 
     pub(super) fn selected_run_id(&self) -> Option<String> {
@@ -216,6 +250,9 @@ impl SessionView {
 
         self.draw_list_column(frame, chunks[0], now_unix_ms, theme);
         self.draw_detail_column(frame, chunks[1], now_unix_ms, theme);
+        if self.preview_popup_open {
+            self.draw_preview_popup(frame, area, theme);
+        }
     }
 
     #[cfg(test)]
@@ -254,6 +291,19 @@ impl SessionView {
         self.preview_tab.label()
     }
 
+    #[cfg(test)]
+    pub(super) fn preview_popup_is_open_for_tests(&self) -> bool {
+        self.preview_popup_open
+    }
+
+    #[cfg(test)]
+    pub(super) fn visible_run_ids_for_tests(&self) -> Vec<&str> {
+        self.visible_runs
+            .iter()
+            .map(|run| run.run_id.as_str())
+            .collect()
+    }
+
     fn apply_filter(&mut self, preferred_run_id: Option<&str>) {
         self.visible_runs = self
             .runs
@@ -275,6 +325,9 @@ impl SessionView {
             .unwrap_or(0);
         if self.selected >= self.visible_runs.len() {
             self.selected = self.visible_runs.len().saturating_sub(1);
+        }
+        if self.visible_runs.is_empty() {
+            self.preview_popup_open = false;
         }
         self.preview_scroll = 0;
         self.load_selected_details();
@@ -367,11 +420,7 @@ impl SessionView {
     ) {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Length(12),
-                Constraint::Length(3),
-                Constraint::Min(0),
-            ])
+            .constraints([Constraint::Length(12), Constraint::Min(0)])
             .split(area);
 
         let overview_lines = self.overview_lines(now_unix_ms);
@@ -383,6 +432,26 @@ impl SessionView {
             chunks[0],
         );
 
+        render_scrolled_paragraph(
+            frame,
+            chunks[1],
+            theme.block("Selected Session"),
+            self.selected_session_lines(),
+            0,
+            true,
+            theme,
+        );
+    }
+
+    fn draw_preview_popup(&self, frame: &mut Frame, area: Rect, theme: ThemePalette) {
+        let popup_area = centered_popup_rect(area, 84, 78);
+        frame.render_widget(Clear, popup_area);
+
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(3), Constraint::Min(0)])
+            .split(popup_area);
+
         let tab_titles = SessionPreviewTab::ALL
             .iter()
             .enumerate()
@@ -392,8 +461,8 @@ impl SessionView {
             .collect::<Vec<_>>();
         render_tabs(
             frame,
-            chunks[1],
-            theme.block("Preview Tabs"),
+            chunks[0],
+            theme.overlay_block("Session Preview", 0),
             tab_titles,
             self.preview_tab.index(),
             theme,
@@ -407,7 +476,7 @@ impl SessionView {
                     reset_state_for_categories(&mut tree_state, categories);
                     render_category_tree(
                         frame,
-                        chunks[2],
+                        chunks[1],
                         theme.block(preview_title),
                         categories,
                         &mut tree_state,
@@ -416,7 +485,7 @@ impl SessionView {
                 } else {
                     render_scrolled_paragraph(
                         frame,
-                        chunks[2],
+                        chunks[1],
                         theme.block(preview_title),
                         vec![Line::from("No saved taxonomy exists for this session.")],
                         0,
@@ -439,7 +508,7 @@ impl SessionView {
                 };
                 render_scrolled_paragraph(
                     frame,
-                    chunks[2],
+                    chunks[1],
                     theme.block(preview_title),
                     preview_content,
                     self.preview_scroll,
@@ -502,6 +571,54 @@ impl SessionView {
         }
 
         lines
+    }
+
+    fn selected_session_lines(&self) -> Vec<Line<'static>> {
+        if let Some(error) = &self.selected_error {
+            return vec![
+                Line::from(format!("Could not load selected session details: {error}")),
+                Line::from(""),
+                Line::from("`Enter` opens the preview popup when session data is available."),
+            ];
+        }
+
+        let Some(details) = &self.selected_details else {
+            return vec![
+                Line::from("Select a saved session to inspect its summary."),
+                Line::from(""),
+                Line::from("`Enter` opens the preview popup for overview, report, and taxonomy."),
+            ];
+        };
+
+        let artifact_summary = if details.available_stage_artifacts.is_empty() {
+            "none".to_string()
+        } else {
+            details
+                .available_stage_artifacts
+                .iter()
+                .map(|stage| rerun_stage_name(*stage))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+
+        vec![
+            Line::from(format!("workspace: {}", details.run.cwd.display())),
+            Line::from(format!(
+                "saved mode: {}",
+                if details.config.dry_run {
+                    "preview"
+                } else {
+                    "apply"
+                }
+            )),
+            Line::from(format!("artifacts: {artifact_summary}")),
+            Line::from(""),
+            Line::from("`Enter` open preview popup"),
+            Line::from("`p` resume preview   `a` resume apply"),
+            Line::from("`r` rerun preview    `x` rerun apply"),
+            Line::from("`v` review taxonomy  `d` delete session"),
+            Line::from("`c` clear incomplete `C` clear all"),
+        ]
     }
 
     fn preview_lines(&self) -> Vec<String> {
@@ -596,6 +713,25 @@ fn format_run_summary(
         format_relative_age(run.created_unix_ms, now_unix_ms),
         latest
     )
+}
+
+fn centered_popup_rect(area: Rect, percent_x: u16, percent_y: u16) -> Rect {
+    let popup_layout = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(percent_y),
+            Constraint::Percentage((100 - percent_y) / 2),
+        ])
+        .split(area);
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(popup_layout[1])[1]
 }
 
 fn fallback_status(run: &RunSummary) -> SessionStatusSummary {
