@@ -50,7 +50,7 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
         return Ok(());
     }
 
-    app::run_with_args(cli.run.into_run_overrides())
+    app::run_with_args(cli.run.into_run_overrides()?)
         .await
         .map(|_| ())
 }

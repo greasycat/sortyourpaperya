@@ -1,15 +1,24 @@
-use std::path::PathBuf;
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
 use clap::{ArgAction, Args, Parser, Subcommand};
 use syp_core::{
+    config,
     defaults::{DEFAULT_PAGE_CUTOFF, DEFAULT_PDF_EXTRACT_WORKERS},
+    error::{AppError, Result},
     inputs::{ExtractTextRequest, RunOverrides},
     llm::LlmProvider,
     papers::extract::ExtractorMode,
     papers::placement::{PlacementAssistance, PlacementMode},
     papers::taxonomy::{TaxonomyAssistance, TaxonomyMode},
     session::RunStage,
+    testsets,
 };
+
+const DEBUG_VERBOSITY: u8 = 2;
+const MATERIALIZED_TESTSET_FILES_DIR: &str = "files";
 
 #[derive(Debug, Parser)]
 #[command(name = "syp", version, about = "Sort PDFs with LLMs")]
@@ -247,6 +256,13 @@ pub struct CliArgs {
     #[arg(long)]
     pub subcategories_suggestion_number: Option<usize>,
 
+    #[arg(
+        long,
+        action = ArgAction::SetTrue,
+        help = "Enable debug verbosity and default the input path to the materialized test-set PDF cache from dev.toml when --input is omitted"
+    )]
+    pub debug: bool,
+
     #[arg(short = 'v', long = "verbose", action = ArgAction::Count)]
     pub verbosity: u8,
 
@@ -255,48 +271,108 @@ pub struct CliArgs {
 }
 
 impl CliArgs {
-    pub fn into_run_overrides(self) -> RunOverrides {
-        RunOverrides {
-            input: self.input,
-            output: self.output,
-            recursive: self.recursive,
-            max_file_size_mb: self.max_file_size_mb,
-            page_cutoff: self.page_cutoff,
-            pdf_extract_workers: self.pdf_extract_workers,
-            category_depth: self.category_depth,
-            taxonomy_mode: self.taxonomy_mode,
-            taxonomy_assistance: self.taxonomy_assistance,
-            taxonomy_batch_size: self.taxonomy_batch_size,
-            reference_manifest_path: self.reference_manifest_path,
-            reference_top_k: self.reference_top_k,
-            use_current_folder_tree: self.use_current_folder_tree,
-            placement_batch_size: self.placement_batch_size,
-            placement_assistance: self.placement_assistance,
-            placement_mode: self.placement_mode,
-            placement_reference_top_k: self.placement_reference_top_k,
-            placement_candidate_top_k: self.placement_candidate_top_k,
-            placement_min_similarity: self.placement_min_similarity,
-            placement_min_margin: self.placement_min_margin,
-            placement_min_reference_support: self.placement_min_reference_support,
-            rebuild: self.rebuild,
-            apply: self.apply,
-            llm_provider: self.llm_provider,
-            llm_model: self.llm_model,
-            llm_base_url: self.llm_base_url,
-            api_key: self.api_key,
-            api_key_command: self.api_key_command,
-            api_key_env: self.api_key_env,
-            embedding_provider: self.embedding_provider,
-            embedding_model: self.embedding_model,
-            embedding_base_url: self.embedding_base_url,
-            embedding_api_key: self.embedding_api_key,
-            embedding_api_key_command: self.embedding_api_key_command,
-            embedding_api_key_env: self.embedding_api_key_env,
-            keyword_batch_size: self.keyword_batch_size,
-            subcategories_suggestion_number: self.subcategories_suggestion_number,
-            verbosity: self.verbosity,
-            quiet: self.quiet,
-        }
+    /// Converts parsed CLI arguments into workflow overrides.
+    ///
+    /// # Errors
+    /// Returns an error when debug mode cannot resolve the shared cached PDF
+    /// input directory for the selected reference manifest.
+    pub fn into_run_overrides(self) -> Result<RunOverrides> {
+        let Self {
+            input,
+            output,
+            recursive,
+            max_file_size_mb,
+            page_cutoff,
+            pdf_extract_workers,
+            category_depth,
+            taxonomy_mode,
+            taxonomy_assistance,
+            taxonomy_batch_size,
+            reference_manifest_path,
+            reference_top_k,
+            use_current_folder_tree,
+            placement_batch_size,
+            placement_assistance,
+            placement_mode,
+            placement_reference_top_k,
+            placement_candidate_top_k,
+            placement_min_similarity,
+            placement_min_margin,
+            placement_min_reference_support,
+            rebuild,
+            apply,
+            llm_provider,
+            llm_model,
+            llm_base_url,
+            api_key,
+            api_key_command,
+            api_key_env,
+            embedding_provider,
+            embedding_model,
+            embedding_base_url,
+            embedding_api_key,
+            embedding_api_key_command,
+            embedding_api_key_env,
+            keyword_batch_size,
+            subcategories_suggestion_number,
+            debug,
+            verbosity,
+            quiet,
+        } = self;
+
+        let cache_root = if debug && input.is_none() {
+            Some(config::shared_testset_cache_dir()?)
+        } else {
+            None
+        };
+        let input = resolve_debug_input(
+            input,
+            debug,
+            reference_manifest_path.as_deref(),
+            cache_root.as_deref(),
+        )?;
+
+        Ok(RunOverrides {
+            input,
+            output,
+            recursive,
+            max_file_size_mb,
+            page_cutoff,
+            pdf_extract_workers,
+            category_depth,
+            taxonomy_mode,
+            taxonomy_assistance,
+            taxonomy_batch_size,
+            reference_manifest_path,
+            reference_top_k,
+            use_current_folder_tree,
+            placement_batch_size,
+            placement_assistance,
+            placement_mode,
+            placement_reference_top_k,
+            placement_candidate_top_k,
+            placement_min_similarity,
+            placement_min_margin,
+            placement_min_reference_support,
+            rebuild,
+            apply,
+            llm_provider,
+            llm_model,
+            llm_base_url,
+            api_key,
+            api_key_command,
+            api_key_env,
+            embedding_provider,
+            embedding_model,
+            embedding_base_url,
+            embedding_api_key,
+            embedding_api_key_command,
+            embedding_api_key_env,
+            keyword_batch_size,
+            subcategories_suggestion_number,
+            verbosity: resolve_debug_verbosity(debug, verbosity),
+            quiet,
+        })
     }
 }
 
@@ -312,9 +388,78 @@ impl ExtractTextArgs {
     }
 }
 
+fn resolve_debug_verbosity(debug: bool, verbosity: u8) -> u8 {
+    if debug {
+        verbosity.max(DEBUG_VERBOSITY)
+    } else {
+        verbosity
+    }
+}
+
+fn resolve_debug_input(
+    input: Option<PathBuf>,
+    debug: bool,
+    reference_manifest_path: Option<&Path>,
+    cache_root: Option<&Path>,
+) -> Result<Option<PathBuf>> {
+    if input.is_some() || !debug {
+        return Ok(input);
+    }
+
+    let manifest_path = resolve_reference_manifest_path(reference_manifest_path)?;
+    let cache_root = cache_root.ok_or_else(|| {
+        AppError::Config("could not resolve the shared test-set cache root".to_string())
+    })?;
+    let manifest = testsets::load_manifest_from_path(&manifest_path)?;
+    let input = cache_root
+        .join(&manifest.set_id)
+        .join(MATERIALIZED_TESTSET_FILES_DIR);
+
+    if !input.is_dir() {
+        return Err(AppError::Config(format!(
+            "debug mode expected materialized PDFs at {} (run `uv run --project python paperfetch materialize {}` first)",
+            input.display(),
+            manifest_path.display()
+        )));
+    }
+
+    Ok(Some(input))
+}
+
+fn resolve_reference_manifest_path(reference_manifest_path: Option<&Path>) -> Result<PathBuf> {
+    let cwd = env::current_dir()?;
+    resolve_reference_manifest_path_from(reference_manifest_path, &cwd)
+}
+
+fn resolve_reference_manifest_path_from(
+    reference_manifest_path: Option<&Path>,
+    cwd: &Path,
+) -> Result<PathBuf> {
+    let Some(path) = reference_manifest_path else {
+        let default = Path::new(testsets::DEFAULT_MANIFEST_PATH);
+        if default.is_absolute() || default.is_file() {
+            return Ok(default.to_path_buf());
+        }
+
+        for ancestor in cwd.ancestors() {
+            let candidate = ancestor.join(default);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+
+        return Ok(default.to_path_buf());
+    };
+
+    Ok(path.to_path_buf())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::{fs, path::PathBuf};
+
     use clap::Parser;
+    use tempfile::tempdir;
 
     use super::{Cli, Commands, ReferenceCommands, SessionCommands};
     use syp_core::{papers::extract::ExtractorMode, session::RunStage};
@@ -404,5 +549,136 @@ mod tests {
             .expect_err("session should require a subcommand");
 
         assert!(err.to_string().contains("subcommand"));
+    }
+
+    #[test]
+    fn parses_debug_flag_on_root_run_args() {
+        let cli = Cli::parse_from(["syp", "--debug"]);
+
+        assert!(cli.run.debug);
+    }
+
+    #[test]
+    fn debug_mode_promotes_verbosity_to_debug_level() {
+        assert_eq!(super::resolve_debug_verbosity(true, 0), 2);
+        assert_eq!(super::resolve_debug_verbosity(true, 3), 3);
+        assert_eq!(super::resolve_debug_verbosity(false, 1), 1);
+    }
+
+    #[test]
+    fn debug_mode_resolves_materialized_testset_files_dir() {
+        let dir = tempdir().expect("tempdir");
+        let manifest_path = dir.path().join("demo.json");
+        fs::write(
+            &manifest_path,
+            r#"{
+  "id": "demo",
+  "description": "Demo set",
+  "source_dataset": "demo",
+  "selection_policy": {
+    "top_n_per_category": 1,
+    "bottom_n_per_category": 1,
+    "random_n_per_category": 1,
+    "random_seed": 1,
+    "per_subcategory_cap": 1
+  },
+  "generated_at_ms": 1,
+  "papers": []
+}"#,
+        )
+        .expect("write manifest");
+        let cache_root = dir
+            .path()
+            .join(".cache")
+            .join("sortyourpapers")
+            .join("testsets");
+        let files_dir = cache_root.join("demo").join("files");
+        fs::create_dir_all(&files_dir).expect("mkdir files dir");
+
+        let resolved = super::resolve_debug_input(
+            None,
+            true,
+            Some(&manifest_path),
+            Some(cache_root.as_path()),
+        )
+        .expect("resolve debug input");
+
+        assert_eq!(resolved, Some(files_dir));
+    }
+
+    #[test]
+    fn default_manifest_lookup_searches_repo_ancestors() {
+        let dir = tempdir().expect("tempdir");
+        let nested = dir.path().join("crates").join("syp");
+        fs::create_dir_all(&nested).expect("mkdir nested");
+
+        let manifest_path = dir
+            .path()
+            .join("assets")
+            .join("testsets")
+            .join("scijudgebench-diverse.toml");
+        fs::create_dir_all(manifest_path.parent().expect("manifest parent"))
+            .expect("mkdir manifest parent");
+        fs::write(&manifest_path, "placeholder").expect("write manifest");
+
+        let resolved =
+            super::resolve_reference_manifest_path_from(None, &nested).expect("resolve manifest");
+
+        assert_eq!(resolved, manifest_path);
+    }
+
+    #[test]
+    fn debug_mode_preserves_explicit_input_and_upgrades_verbosity() {
+        let overrides = Cli {
+            command: None,
+            run: super::CliArgs {
+                input: Some(PathBuf::from("/tmp/custom-input")),
+                output: None,
+                recursive: None,
+                max_file_size_mb: None,
+                page_cutoff: None,
+                pdf_extract_workers: None,
+                category_depth: None,
+                taxonomy_mode: None,
+                taxonomy_assistance: None,
+                taxonomy_batch_size: None,
+                reference_manifest_path: None,
+                reference_top_k: None,
+                use_current_folder_tree: None,
+                placement_batch_size: None,
+                placement_assistance: None,
+                placement_mode: None,
+                placement_reference_top_k: None,
+                placement_candidate_top_k: None,
+                placement_min_similarity: None,
+                placement_min_margin: None,
+                placement_min_reference_support: None,
+                rebuild: None,
+                apply: false,
+                llm_provider: None,
+                llm_model: None,
+                llm_base_url: None,
+                api_key: None,
+                api_key_command: None,
+                api_key_env: None,
+                embedding_provider: None,
+                embedding_model: None,
+                embedding_base_url: None,
+                embedding_api_key: None,
+                embedding_api_key_command: None,
+                embedding_api_key_env: None,
+                keyword_batch_size: None,
+                subcategories_suggestion_number: None,
+                debug: true,
+                verbosity: 0,
+                quiet: false,
+            },
+        }
+        .run
+        .into_run_overrides()
+        .expect("build overrides");
+
+        assert_eq!(overrides.input, Some(PathBuf::from("/tmp/custom-input")));
+        assert_eq!(overrides.verbosity, 2);
     }
 }
