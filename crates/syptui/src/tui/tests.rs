@@ -1478,18 +1478,38 @@ fn sessions_run_action_hotkeys_open_dedicated_popup() {
     let runtime = test_runtime();
 
     runtime
-        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)))
-        .expect("x should open the run-action popup");
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE)))
+        .expect("r should open the run-action popup");
 
     assert!(matches!(
         app.overlay,
         Some(Overlay::SelectSessionAction { selected, .. })
-            if selected == SessionRunAction::RerunApply.index()
+            if selected == SessionRunAction::ResumePreview.index()
     ));
 
     let lines = render_lines(&app, 120, 32);
     assert!(lines.iter().any(|line| line.contains("Resume Or Rerun")));
-    assert!(lines.iter().any(|line| line.contains("Apply disables")));
+    assert!(lines.iter().any(|line| line.contains("Preview keeps")));
+}
+
+#[test]
+fn sessions_non_r_run_hotkeys_no_longer_open_run_popup() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)))
+        .expect("x should be ignored on the sessions screen");
+
+    assert!(app.overlay.is_none());
+    assert!(matches!(app.screen, Screen::Sessions));
 }
 
 #[test]

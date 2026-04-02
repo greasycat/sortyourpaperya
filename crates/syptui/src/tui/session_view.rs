@@ -614,7 +614,7 @@ impl SessionView {
             Line::from(format!("artifacts: {artifact_summary}")),
             Line::from(""),
             Line::from("`Enter` open preview popup"),
-            Line::from("`p/a/r/x` open the run-action popup"),
+            Line::from("`r` open the run-action popup"),
             Line::from("`v` review taxonomy  `d` delete session"),
             Line::from("`c` clear incomplete `C` clear all"),
         ]

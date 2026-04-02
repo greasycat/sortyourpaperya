@@ -267,16 +267,6 @@ impl SessionRunAction {
         }
     }
 
-    pub(super) fn from_session_hotkey(key: char) -> Option<Self> {
-        match key {
-            'p' => Some(Self::ResumePreview),
-            'a' => Some(Self::ResumeApply),
-            'r' => Some(Self::RerunPreview),
-            'x' => Some(Self::RerunApply),
-            _ => None,
-        }
-    }
-
     pub(super) fn apply_override(self) -> bool {
         matches!(self, Self::ResumeApply | Self::RerunApply)
     }

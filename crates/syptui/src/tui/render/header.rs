@@ -123,7 +123,7 @@ impl App {
                         ("1-5", "filter"),
                         ("↑/↓ or j/k", "select"),
                         ("Enter", "preview"),
-                        ("p/a/r/x", "run popup"),
+                        ("r", "run popup"),
                         ("v", "review"),
                         ("d", "delete"),
                         ("c/C", "clear"),

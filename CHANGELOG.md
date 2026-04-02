@@ -1,3 +1,4 @@
+- Reduce the sessions screen run-action trigger to a single `r` hotkey so resume/rerun choices stay discoverable in one popup instead of being split across multiple launch keys.
 - Replace direct session `p/a/r/x` execution with a four-choice resume/rerun popup that explains resume versus rerun and preview versus apply before launching the selected workflow.
 - Move session preview tabs into a dedicated popup with popup-local keybindings so the sessions screen keeps its base actions readable while report and taxonomy previews stay available on demand.
 - Backfill missing persisted session config fields from current defaults so older run workspaces without `placement_assistance` still load for inspection, resume, and rerun instead of failing JSON deserialization.

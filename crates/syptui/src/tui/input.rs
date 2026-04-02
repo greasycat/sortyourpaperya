@@ -168,11 +168,7 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => self.session_view.move_selection(1),
             KeyCode::Up | KeyCode::Char('k') => self.session_view.move_selection(-1),
             KeyCode::Enter => self.session_view.open_preview_popup(),
-            KeyCode::Char('p') | KeyCode::Char('a') | KeyCode::Char('r') | KeyCode::Char('x') => {
-                if let KeyCode::Char(key) = key.code {
-                    self.open_session_action_overlay(key);
-                }
-            }
+            KeyCode::Char('r') => self.open_session_action_overlay(),
             KeyCode::Char('1')
             | KeyCode::Char('2')
             | KeyCode::Char('3')
@@ -746,16 +742,13 @@ impl App {
         });
     }
 
-    fn open_session_action_overlay(&mut self, key: char) {
-        let Some(action) = SessionRunAction::from_session_hotkey(key) else {
-            return;
-        };
+    fn open_session_action_overlay(&mut self) {
         let Some(run_id) = self.session_view.selected_run_id() else {
             return;
         };
         self.overlay = Some(Overlay::SelectSessionAction {
             run_id,
-            selected: action.index(),
+            selected: SessionRunAction::ResumePreview.index(),
         });
     }
 
