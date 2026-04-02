@@ -219,6 +219,114 @@ impl OperationOutcome {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SessionRunAction {
+    ResumePreview,
+    ResumeApply,
+    RerunPreview,
+    RerunApply,
+}
+
+impl SessionRunAction {
+    pub(super) const ALL: [Self; 4] = [
+        Self::ResumePreview,
+        Self::ResumeApply,
+        Self::RerunPreview,
+        Self::RerunApply,
+    ];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::ResumePreview => "Resume Preview",
+            Self::ResumeApply => "Resume Apply",
+            Self::RerunPreview => "Rerun Preview",
+            Self::RerunApply => "Rerun Apply",
+        }
+    }
+
+    pub(super) fn index(self) -> usize {
+        match self {
+            Self::ResumePreview => 0,
+            Self::ResumeApply => 1,
+            Self::RerunPreview => 2,
+            Self::RerunApply => 3,
+        }
+    }
+
+    pub(super) fn from_index(index: usize) -> Self {
+        Self::ALL[index.min(Self::ALL.len() - 1)]
+    }
+
+    pub(super) fn from_key(key: char) -> Option<Self> {
+        match key {
+            '1' => Some(Self::ResumePreview),
+            '2' => Some(Self::ResumeApply),
+            '3' => Some(Self::RerunPreview),
+            '4' => Some(Self::RerunApply),
+            _ => None,
+        }
+    }
+
+    pub(super) fn from_session_hotkey(key: char) -> Option<Self> {
+        match key {
+            'p' => Some(Self::ResumePreview),
+            'a' => Some(Self::ResumeApply),
+            'r' => Some(Self::RerunPreview),
+            'x' => Some(Self::RerunApply),
+            _ => None,
+        }
+    }
+
+    pub(super) fn apply_override(self) -> bool {
+        matches!(self, Self::ResumeApply | Self::RerunApply)
+    }
+
+    pub(super) fn is_rerun(self) -> bool {
+        matches!(self, Self::RerunPreview | Self::RerunApply)
+    }
+
+    pub(super) fn detail_lines(self, run_id: &str) -> Vec<String> {
+        let mut lines = vec![
+            format!("run: {run_id}"),
+            String::new(),
+            match self {
+                Self::ResumePreview | Self::ResumeApply => {
+                    "Resume continues from the saved stage already recorded for this session."
+                        .to_string()
+                }
+                Self::RerunPreview | Self::RerunApply => {
+                    "Rerun rewinds the saved workspace to an earlier stage before running again."
+                        .to_string()
+                }
+            },
+            match self {
+                Self::ResumePreview | Self::RerunPreview => {
+                    "Preview keeps `dry_run` enabled, so planned file actions are simulated and nothing is moved on disk.".to_string()
+                }
+                Self::ResumeApply | Self::RerunApply => {
+                    "Apply disables `dry_run`, so the execute-plan stage can create folders and move files for real.".to_string()
+                }
+            },
+        ];
+
+        if self.is_rerun() {
+            lines.push(
+                "After confirming this choice, pick the stage you want to restart from."
+                    .to_string(),
+            );
+        }
+
+        lines.extend([
+            String::new(),
+            "`1-4` choose an action".to_string(),
+            "`Enter` confirm".to_string(),
+            "`Esc` cancel".to_string(),
+        ]);
+
+        lines
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum ConfirmAction {
     Quit,
@@ -249,6 +357,10 @@ pub(super) enum Overlay {
     Notice {
         title: String,
         message: String,
+    },
+    SelectSessionAction {
+        run_id: String,
+        selected: usize,
     },
     SelectRerunStage {
         run_id: String,

@@ -24,7 +24,7 @@ use super::{
     forms::{ExtractForm, RunForm, UiVerbosity, ValidationSeverity},
     model::{
         OperationDetail, OperationState, OperationTab, OperationView, Overlay, ProgressEntry,
-        Screen, StageTiming,
+        Screen, SessionRunAction, StageTiming,
     },
     render::stage_timing_bars,
     session_view::SessionView,
@@ -1463,6 +1463,74 @@ fn sessions_preview_popup_escape_closes_before_leaving_sessions() {
 
     assert!(matches!(app.screen, Screen::Sessions));
     assert!(!app.session_view.preview_popup_is_open_for_tests());
+}
+
+#[test]
+fn sessions_run_action_hotkeys_open_dedicated_popup() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)))
+        .expect("x should open the run-action popup");
+
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::SelectSessionAction { selected, .. })
+            if selected == SessionRunAction::RerunApply.index()
+    ));
+
+    let lines = render_lines(&app, 120, 32);
+    assert!(lines.iter().any(|line| line.contains("Resume Or Rerun")));
+    assert!(lines.iter().any(|line| line.contains("Apply disables")));
+}
+
+#[test]
+fn sessions_run_action_popup_number_keys_retarget_selection() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    app.overlay = Some(Overlay::SelectSessionAction {
+        run_id: "run-complete".to_string(),
+        selected: SessionRunAction::ResumePreview.index(),
+    });
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE)))
+        .expect("4 should switch to rerun apply");
+
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::SelectSessionAction { selected, .. })
+            if selected == SessionRunAction::RerunApply.index()
+    ));
+}
+
+#[test]
+fn sessions_run_action_popup_enter_starts_resume_operation() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    app.overlay = Some(Overlay::SelectSessionAction {
+        run_id: "run-complete".to_string(),
+        selected: SessionRunAction::ResumeApply.index(),
+    });
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should confirm the selected action");
+
+    assert!(matches!(app.screen, Screen::Operation));
+    assert_eq!(app.operation.title, "Resume Session");
+    assert!(matches!(app.operation.state, OperationState::Running));
+    assert!(app.overlay.is_none());
 }
 
 #[test]

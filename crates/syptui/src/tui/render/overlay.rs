@@ -12,7 +12,7 @@ use crate::{
     session::commands::describe_rerun_impact,
     tui::{
         app::App,
-        model::Overlay,
+        model::{Overlay, SessionRunAction},
         session_view::rerun_stage_name,
         theme::ThemePalette,
         ui_widgets::{muted_style, render_selectable_list, stylized_body_lines},
@@ -24,6 +24,7 @@ impl App {
         let area = match overlay {
             Overlay::EditField { .. }
             | Overlay::SelectPath { .. }
+            | Overlay::SelectSessionAction { .. }
             | Overlay::SelectRerunStage { .. } => centered_rect(70, 60, frame.area()),
             Overlay::Confirm { title, message, .. } => compact_overlay_rect(
                 frame.area(),
@@ -90,6 +91,44 @@ impl App {
                 ) {
                     frame.set_cursor_position((x, y));
                 }
+            }
+            Overlay::SelectSessionAction { run_id, selected } => {
+                let chunks = if area.width < STACKED_REVIEW_WIDTH {
+                    Layout::default()
+                        .direction(Direction::Vertical)
+                        .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
+                        .split(area)
+                } else {
+                    Layout::default()
+                        .direction(Direction::Horizontal)
+                        .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
+                        .split(area)
+                };
+
+                let lines = SessionRunAction::ALL
+                    .iter()
+                    .enumerate()
+                    .map(|(index, action)| {
+                        ListItem::new(format!("{}. {}", index + 1, action.label()))
+                    })
+                    .collect::<Vec<_>>();
+                render_selectable_list(
+                    frame,
+                    chunks[0],
+                    self.theme.block("Resume Or Rerun"),
+                    lines,
+                    Some(*selected),
+                    self.theme,
+                );
+
+                let detail_lines = SessionRunAction::from_index(*selected).detail_lines(run_id);
+                frame.render_widget(
+                    Paragraph::new(stylized_body_lines(detail_lines, self.theme))
+                        .style(self.theme.panel_style())
+                        .wrap(Wrap { trim: false })
+                        .block(self.theme.block("Run Mode Details")),
+                    chunks[1],
+                );
             }
             Overlay::SelectRerunStage {
                 stages,

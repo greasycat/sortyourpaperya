@@ -16,7 +16,7 @@ use super::{
     forms::{extract_field_label, list_relative_directories, run_field_label},
     model::{
         ConfirmAction, HomeAction, OperationDetail, OperationOutcome, OperationState, OperationTab,
-        Overlay, Screen,
+        Overlay, Screen, SessionRunAction,
     },
     session_view::rerun_stage_name,
     taxonomy_review::ReviewPhase,
@@ -168,6 +168,11 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => self.session_view.move_selection(1),
             KeyCode::Up | KeyCode::Char('k') => self.session_view.move_selection(-1),
             KeyCode::Enter => self.session_view.open_preview_popup(),
+            KeyCode::Char('p') | KeyCode::Char('a') | KeyCode::Char('r') | KeyCode::Char('x') => {
+                if let KeyCode::Char(key) = key.code {
+                    self.open_session_action_overlay(key);
+                }
+            }
             KeyCode::Char('1')
             | KeyCode::Char('2')
             | KeyCode::Char('3')
@@ -177,46 +182,6 @@ impl App {
                     self.session_view.set_filter_for_key(key);
                 }
             }
-            KeyCode::Char('p') => {
-                if let Some(run_id) = self.session_view.selected_run_id() {
-                    self.start_async_operation("Resume Session", move |tx| async move {
-                        match crate::resume_run(Some(run_id.clone()), false, 0, false).await {
-                            Ok(_) => tx.send(OperationOutcome::success(
-                                "Resume Session",
-                                format!("resumed {run_id} in preview mode"),
-                                OperationDetail::None,
-                            )),
-                            Err(err) => tx.send(OperationOutcome::failure(
-                                "Resume Session",
-                                err.to_string(),
-                                OperationDetail::None,
-                            )),
-                        }
-                        .ok();
-                    });
-                }
-            }
-            KeyCode::Char('a') => {
-                if let Some(run_id) = self.session_view.selected_run_id() {
-                    self.start_async_operation("Resume Session", move |tx| async move {
-                        match crate::resume_run(Some(run_id.clone()), true, 0, false).await {
-                            Ok(_) => tx.send(OperationOutcome::success(
-                                "Resume Session",
-                                format!("resumed {run_id} in apply mode"),
-                                OperationDetail::None,
-                            )),
-                            Err(err) => tx.send(OperationOutcome::failure(
-                                "Resume Session",
-                                err.to_string(),
-                                OperationDetail::None,
-                            )),
-                        }
-                        .ok();
-                    });
-                }
-            }
-            KeyCode::Char('r') => self.open_rerun_overlay(false)?,
-            KeyCode::Char('x') => self.open_rerun_overlay(true)?,
             KeyCode::Char('v') => {
                 if let Some(run_id) = self.session_view.selected_run_id() {
                     self.start_blocking_operation("Review Session", move || {
@@ -628,6 +593,50 @@ impl App {
                     return Ok(true);
                 }
             },
+            Overlay::SelectSessionAction { run_id, selected } => {
+                match key.code {
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        *selected =
+                            (*selected + 1).min(SessionRunAction::ALL.len().saturating_sub(1));
+                        self.overlay = Some(overlay);
+                    }
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        *selected = selected.saturating_sub(1);
+                        self.overlay = Some(overlay);
+                    }
+                    KeyCode::Char('1')
+                    | KeyCode::Char('2')
+                    | KeyCode::Char('3')
+                    | KeyCode::Char('4') => {
+                        if let KeyCode::Char(key) = key.code
+                            && let Some(action) = SessionRunAction::from_key(key)
+                        {
+                            *selected = action.index();
+                        }
+                        self.overlay = Some(overlay);
+                    }
+                    KeyCode::Enter => {
+                        let action = SessionRunAction::from_index(*selected);
+                        if action.is_rerun() {
+                            self.open_rerun_overlay_for_run(
+                                run_id.clone(),
+                                action.apply_override(),
+                            )?;
+                        } else {
+                            self.start_resume_session_operation(
+                                run_id.clone(),
+                                action.apply_override(),
+                            );
+                        }
+                    }
+                    KeyCode::Esc => {}
+                    _ => {
+                        self.overlay = Some(overlay);
+                        return Ok(true);
+                    }
+                }
+                return Ok(true);
+            }
             Overlay::SelectRerunStage {
                 stages,
                 selected,
@@ -646,35 +655,7 @@ impl App {
                     }
                     KeyCode::Enter => {
                         if let Some(stage) = stages.get(*selected).copied() {
-                            let run_id = run_id.clone();
-                            let apply = *apply;
-                            self.start_async_operation("Rerun Session", move |tx| async move {
-                                match crate::rerun_run(
-                                    Some(run_id.clone()),
-                                    Some(stage),
-                                    apply,
-                                    0,
-                                    false,
-                                )
-                                .await
-                                {
-                                    Ok(_) => tx.send(OperationOutcome::success(
-                                        "Rerun Session",
-                                        format!(
-                                            "reran {run_id} from {} in {} mode",
-                                            rerun_stage_name(stage),
-                                            if apply { "apply" } else { "preview" }
-                                        ),
-                                        OperationDetail::None,
-                                    )),
-                                    Err(err) => tx.send(OperationOutcome::failure(
-                                        "Rerun Session",
-                                        err.to_string(),
-                                        OperationDetail::None,
-                                    )),
-                                }
-                                .ok();
-                            });
+                            self.start_rerun_session_operation(run_id.clone(), stage, *apply);
                         }
                     }
                     KeyCode::Esc => {}
@@ -765,10 +746,20 @@ impl App {
         });
     }
 
-    fn open_rerun_overlay(&mut self, apply: bool) -> Result<()> {
-        let Some(run_id) = self.session_view.selected_run_id() else {
-            return Ok(());
+    fn open_session_action_overlay(&mut self, key: char) {
+        let Some(action) = SessionRunAction::from_session_hotkey(key) else {
+            return;
         };
+        let Some(run_id) = self.session_view.selected_run_id() else {
+            return;
+        };
+        self.overlay = Some(Overlay::SelectSessionAction {
+            run_id,
+            selected: action.index(),
+        });
+    }
+
+    fn open_rerun_overlay_for_run(&mut self, run_id: String, apply: bool) -> Result<()> {
         let workspace = RunWorkspace::open(&run_id)?;
         let config = workspace.load_config()?;
         let stages = stage_sequence(config.rebuild && config.output.exists(), true);
@@ -780,6 +771,54 @@ impl App {
             selected: 0,
         });
         Ok(())
+    }
+
+    fn start_resume_session_operation(&mut self, run_id: String, apply: bool) {
+        self.start_async_operation("Resume Session", move |tx| async move {
+            match crate::resume_run(Some(run_id.clone()), apply, 0, false).await {
+                Ok(_) => tx.send(OperationOutcome::success(
+                    "Resume Session",
+                    format!(
+                        "resumed {run_id} in {} mode",
+                        if apply { "apply" } else { "preview" }
+                    ),
+                    OperationDetail::None,
+                )),
+                Err(err) => tx.send(OperationOutcome::failure(
+                    "Resume Session",
+                    err.to_string(),
+                    OperationDetail::None,
+                )),
+            }
+            .ok();
+        });
+    }
+
+    fn start_rerun_session_operation(
+        &mut self,
+        run_id: String,
+        stage: WorkspaceRunStage,
+        apply: bool,
+    ) {
+        self.start_async_operation("Rerun Session", move |tx| async move {
+            match crate::rerun_run(Some(run_id.clone()), Some(stage), apply, 0, false).await {
+                Ok(_) => tx.send(OperationOutcome::success(
+                    "Rerun Session",
+                    format!(
+                        "reran {run_id} from {} in {} mode",
+                        rerun_stage_name(stage),
+                        if apply { "apply" } else { "preview" }
+                    ),
+                    OperationDetail::None,
+                )),
+                Err(err) => tx.send(OperationOutcome::failure(
+                    "Rerun Session",
+                    err.to_string(),
+                    OperationDetail::None,
+                )),
+            }
+            .ok();
+        });
     }
 
     fn open_run_path_overlay(&mut self) -> Result<()> {
