@@ -63,6 +63,7 @@ fn test_app() -> App {
         op_tx,
         debug_tui: false,
         debug_input: None,
+        guard_follow_up_enter: false,
         theme_name: UiThemeName::Dark,
         theme: UiThemeName::Dark.palette(),
     }
@@ -1674,6 +1675,67 @@ fn sessions_screen_capital_c_opens_clear_all_confirmation() {
             ..
         })
     ));
+}
+
+#[test]
+fn sessions_screen_guarded_enter_is_ignored_once_after_confirmation() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    app.guard_follow_up_enter = true;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("guarded enter should be ignored once");
+
+    assert!(!app.guard_follow_up_enter);
+    assert!(!app.session_view.preview_popup_is_open_for_tests());
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("next enter should behave normally");
+
+    assert!(app.session_view.preview_popup_is_open_for_tests());
+}
+
+#[test]
+fn non_enter_key_clears_session_enter_guard_without_blocking_navigation() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    app.guard_follow_up_enter = true;
+    let first = sample_session_run("run-first", Some(RunStage::Completed));
+    let second = sample_session_run("run-second", Some(RunStage::Completed));
+    app.session_view
+        .replace_runs_for_tests(vec![first.clone(), second.clone()]);
+    app.session_view
+        .set_status_for_tests(&first.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_status_for_tests(&second.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(first));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)))
+        .expect("navigation should still work while clearing the guard");
+
+    assert!(!app.guard_follow_up_enter);
+    assert_eq!(
+        app.session_view.selected_run_id().as_deref(),
+        Some("run-second")
+    );
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should work after a non-enter key clears the guard");
+
+    assert!(app.session_view.preview_popup_is_open_for_tests());
 }
 
 #[test]

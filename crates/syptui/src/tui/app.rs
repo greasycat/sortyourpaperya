@@ -53,6 +53,7 @@ pub(super) struct App {
     pub(super) op_tx: mpsc::Sender<OperationOutcome>,
     pub(super) debug_tui: bool,
     pub(super) debug_input: Option<String>,
+    pub(super) guard_follow_up_enter: bool,
     pub(super) theme_name: UiThemeName,
     pub(super) theme: ThemePalette,
 }
@@ -97,6 +98,7 @@ impl App {
             op_tx,
             debug_tui,
             debug_input,
+            guard_follow_up_enter: false,
             theme_name,
             theme: theme_name.palette(),
         })

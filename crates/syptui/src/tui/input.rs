@@ -24,6 +24,10 @@ use super::{
 
 impl App {
     pub(super) async fn handle_key(&mut self, key: KeyEvent) -> Result<()> {
+        if self.consume_guarded_enter(key) {
+            return Ok(());
+        }
+
         if self.handle_overlay_key(key).await? {
             return Ok(());
         }
@@ -36,6 +40,15 @@ impl App {
             Screen::Operation => self.handle_operation_key(key),
             Screen::TaxonomyReview => self.handle_taxonomy_review_key(key),
         }
+    }
+
+    fn consume_guarded_enter(&mut self, key: KeyEvent) -> bool {
+        if !self.guard_follow_up_enter {
+            return false;
+        }
+
+        self.guard_follow_up_enter = false;
+        matches!(key.code, KeyCode::Enter)
     }
 
     async fn handle_home_key(&mut self, key: KeyEvent) -> Result<()> {
@@ -691,6 +704,7 @@ impl App {
                 });
             }
             ConfirmAction::RemoveRun(run_id) => {
+                self.guard_follow_up_enter = true;
                 self.start_blocking_operation("Remove Session", move || {
                     let removed = RunWorkspace::remove_runs(&[run_id.clone()])?;
                     let summary = if removed.is_empty() {
@@ -706,6 +720,7 @@ impl App {
                 });
             }
             ConfirmAction::ClearIncomplete => {
+                self.guard_follow_up_enter = true;
                 self.start_blocking_operation("Clear Incomplete Sessions", move || {
                     let removed = RunWorkspace::clear_incomplete_runs()?;
                     Ok(OperationOutcome::success(
@@ -716,6 +731,7 @@ impl App {
                 });
             }
             ConfirmAction::ClearAll => {
+                self.guard_follow_up_enter = true;
                 self.start_blocking_operation("Clear All Sessions", move || {
                     let removed = RunWorkspace::clear_all_runs()?;
                     Ok(OperationOutcome::success(
