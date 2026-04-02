@@ -404,7 +404,7 @@ fn run_form_can_be_hydrated_from_saved_config() {
 }
 
 #[test]
-fn resolve_debug_tui_input_path_uses_manifest_set_id_and_cache_root() {
+fn resolve_debug_input_path_uses_manifest_set_id_and_cache_root() {
     let dir = tempdir().expect("tempdir should build");
     let nested = dir.path().join("crates").join("syptui");
     std::fs::create_dir_all(&nested).expect("nested cwd should exist");
@@ -439,7 +439,7 @@ fn resolve_debug_tui_input_path_uses_manifest_set_id_and_cache_root() {
     let mut config = AppConfig::default();
     config.reference_manifest_path = "assets/testsets/demo.json".into();
 
-    let resolved = super::app::resolve_debug_tui_input_path_from(&config, &cache_root, &nested)
+    let resolved = super::app::resolve_debug_input_path_from(&config, &cache_root, &nested)
         .expect("debug input should resolve");
 
     assert_eq!(resolved, cache_root.join("demo").join("files"));
@@ -835,10 +835,9 @@ fn edit_overlay_renders_input_box_and_places_cursor_at_buffer_end() {
 }
 
 #[test]
-fn debug_tui_input_edits_are_ignored() {
+fn debug_input_edits_are_ignored() {
     let mut app = test_app();
     app.screen = Screen::RunForm;
-    app.debug_tui = true;
     app.debug_input = Some("/tmp/debug-cache/files".to_string());
     app.run_form.input = app.debug_input.clone().expect("debug input");
     app.run_form.selected = 0;
@@ -871,10 +870,9 @@ fn run_form_enter_opens_path_picker_for_folder_fields() {
 }
 
 #[test]
-fn debug_tui_input_enter_shows_lock_notice_instead_of_path_picker() {
+fn debug_input_enter_shows_lock_notice_instead_of_path_picker() {
     let mut app = test_app();
     app.screen = Screen::RunForm;
-    app.debug_tui = true;
     app.debug_input = Some("/tmp/debug-cache/files".to_string());
     app.run_form.input = app.debug_input.clone().expect("debug input");
     app.run_form.selected = 0;
@@ -1376,14 +1374,13 @@ fn run_form_save_hotkey_opens_config_confirmation() {
 }
 
 #[test]
-fn debug_tui_save_uses_locked_input_even_after_form_input_changes() {
+fn debug_save_uses_locked_input_even_after_form_input_changes() {
     let temp = tempdir().expect("tempdir should build");
     let locked_input = temp.path().join("debug-cache").join("files");
     std::fs::create_dir_all(&locked_input).expect("locked input should exist");
 
     let mut app = test_app();
     app.screen = Screen::RunForm;
-    app.debug_tui = true;
     app.debug_input = Some(locked_input.display().to_string());
     app.run_form.input = temp.path().join("ignored-input").display().to_string();
     app.run_form.output = temp.path().join("sorted").display().to_string();

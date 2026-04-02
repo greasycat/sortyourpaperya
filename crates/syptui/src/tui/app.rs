@@ -63,13 +63,14 @@ impl App {
         op_rx: mpsc::Receiver<OperationOutcome>,
         op_tx: mpsc::Sender<OperationOutcome>,
         debug_tui: bool,
+        debug: bool,
         theme_name: UiThemeName,
     ) -> Result<Self> {
         let mut session_view = SessionView::default();
         session_view.refresh()?;
         let mut base_config = config::resolve_config(CliArgs::default())?;
-        let debug_input = if debug_tui {
-            let path = resolve_debug_tui_input_path(&base_config)?;
+        let debug_input = if debug {
+            let path = resolve_debug_input_path(&base_config)?;
             base_config.input = path.clone();
             Some(path.display().to_string())
         } else {
@@ -527,13 +528,13 @@ impl App {
     }
 }
 
-fn resolve_debug_tui_input_path(config: &AppConfig) -> Result<PathBuf> {
+fn resolve_debug_input_path(config: &AppConfig) -> Result<PathBuf> {
     let cache_root = config::shared_testset_cache_dir()?;
     let cwd = env::current_dir()?;
-    resolve_debug_tui_input_path_from(config, &cache_root, &cwd)
+    resolve_debug_input_path_from(config, &cache_root, &cwd)
 }
 
-pub(super) fn resolve_debug_tui_input_path_from(
+pub(super) fn resolve_debug_input_path_from(
     config: &AppConfig,
     cache_root: &Path,
     cwd: &Path,

@@ -28,7 +28,7 @@ use crate::{error::Result, prefs, terminal::install_backend};
 
 use self::{app::App, backend::TuiBackend};
 
-pub async fn run(debug_tui: bool) -> Result<()> {
+pub async fn run(debug_tui: bool, debug: bool) -> Result<()> {
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
     execute!(stdout, EnterAlternateScreen, SetCursorStyle::BlinkingBar)?;
@@ -41,7 +41,7 @@ pub async fn run(debug_tui: bool) -> Result<()> {
     let _backend_guard = install_backend(Arc::new(TuiBackend::new(backend_tx)));
 
     let prefs = prefs::load_tui_preferences()?;
-    let mut app = App::new(backend_rx, op_rx, op_tx, debug_tui, prefs.theme)?;
+    let mut app = App::new(backend_rx, op_rx, op_tx, debug_tui, debug, prefs.theme)?;
     let run_result = run_loop(&mut terminal, &mut app).await;
 
     disable_raw_mode()?;
