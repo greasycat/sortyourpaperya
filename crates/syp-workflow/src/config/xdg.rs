@@ -189,7 +189,7 @@ pub(super) fn shared_testset_cache_dir_from(start: &Path) -> Result<Option<PathB
     };
 
     let dev_config = load_dev_config_from_path(&dev_config_path)?;
-    let relative = dev_config.testsets.cache_dir.ok_or_else(|| {
+    let configured = dev_config.testsets.cache_dir.ok_or_else(|| {
         AppError::Config(format!(
             "missing [testsets].cache_dir in {}",
             dev_config_path.display()
@@ -201,7 +201,7 @@ pub(super) fn shared_testset_cache_dir_from(start: &Path) -> Result<Option<PathB
             dev_config_path.display()
         ))
     })?;
-    Ok(Some(root.join(relative)))
+    Ok(Some(resolve_dev_config_path(root, &configured)?))
 }
 
 pub(super) fn default_testset_cache_dir() -> Result<PathBuf> {
@@ -221,6 +221,32 @@ fn find_dev_config_path(start: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn resolve_dev_config_path(root: &Path, configured: &Path) -> Result<PathBuf> {
+    let expanded = expand_tilde_path(configured)?;
+    if expanded.is_absolute() {
+        Ok(expanded)
+    } else {
+        Ok(root.join(expanded))
+    }
+}
+
+fn expand_tilde_path(path: &Path) -> Result<PathBuf> {
+    let raw = path.to_string_lossy();
+    if raw == "~" || raw.starts_with("~/") {
+        let home = BaseDirs::new()
+            .map(|dirs| dirs.home_dir().to_path_buf())
+            .ok_or_else(|| AppError::Config("could not resolve user home directory".to_string()))?;
+        let suffix = raw.strip_prefix("~/").unwrap_or("");
+        if suffix.is_empty() {
+            Ok(home)
+        } else {
+            Ok(home.join(suffix))
+        }
+    } else {
+        Ok(path.to_path_buf())
+    }
 }
 
 pub(super) fn write_default_config_at(path: &Path, force: bool) -> Result<()> {

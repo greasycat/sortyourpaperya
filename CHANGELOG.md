@@ -1,3 +1,4 @@
+- Expand `dev.toml` test-set cache paths with `~` home-directory support while keeping configured paths absolute across Rust and Python tooling.
 - Lock `syptui --debug-tui` to the shared `dev.toml` PDF cache so the run form always uses the materialized test-set input and ignores manual input edits.
 - Add a `syp --debug` run mode that promotes CLI verbosity to debug level and auto-points default input at the materialized test-set PDF cache resolved from `dev.toml`.
 - Reduce the sessions screen run-action trigger to a single `r` hotkey so resume/rerun choices stay discoverable in one popup instead of being split across multiple launch keys.

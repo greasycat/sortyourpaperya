@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, Result};
@@ -155,7 +156,7 @@ fn shared_testset_cache_dir_from(start: &Path) -> Result<Option<PathBuf>> {
     };
     let raw = fs::read_to_string(&dev_path)?;
     let dev_config: DevConfig = toml::from_str(&raw)?;
-    let relative = match dev_config.testsets.cache_dir {
+    let configured = match dev_config.testsets.cache_dir {
         Some(path) => path,
         None => {
             return Err(AppError::Config(format!(
@@ -167,7 +168,7 @@ fn shared_testset_cache_dir_from(start: &Path) -> Result<Option<PathBuf>> {
     let root = dev_path.parent().ok_or_else(|| {
         AppError::Execution(format!("invalid dev config path {}", dev_path.display()))
     })?;
-    Ok(Some(root.join(relative)))
+    Ok(Some(resolve_dev_config_path(root, &configured)?))
 }
 
 fn find_ancestor_file(start: &Path, file_name: &str) -> Option<PathBuf> {
@@ -182,6 +183,32 @@ fn find_ancestor_file(start: &Path, file_name: &str) -> Option<PathBuf> {
     None
 }
 
+fn resolve_dev_config_path(root: &Path, configured: &Path) -> Result<PathBuf> {
+    let expanded = expand_tilde_path(configured)?;
+    if expanded.is_absolute() {
+        Ok(expanded)
+    } else {
+        Ok(root.join(expanded))
+    }
+}
+
+fn expand_tilde_path(path: &Path) -> Result<PathBuf> {
+    let raw = path.to_string_lossy();
+    if raw == "~" || raw.starts_with("~/") {
+        let home = BaseDirs::new()
+            .map(|dirs| dirs.home_dir().to_path_buf())
+            .ok_or_else(|| AppError::Config("could not resolve user home directory".to_string()))?;
+        let suffix = raw.strip_prefix("~/").unwrap_or("");
+        if suffix.is_empty() {
+            Ok(home)
+        } else {
+            Ok(home.join(suffix))
+        }
+    } else {
+        Ok(path.to_path_buf())
+    }
+}
+
 fn default_testset_cache_dir() -> Result<PathBuf> {
     let dirs = directories::ProjectDirs::from("org", "sortyourpapers", "sortyourpapers")
         .ok_or_else(|| AppError::Config("could not resolve XDG cache directory".to_string()))?;
@@ -192,11 +219,12 @@ fn default_testset_cache_dir() -> Result<PathBuf> {
 mod tests {
     use std::fs;
 
+    use directories::BaseDirs;
     use tempfile::tempdir;
 
     use super::{
         CuratedTestSet, MaterializedState, load_manifest_from_path, load_state_from_path,
-        materialized_pdf_path,
+        materialized_pdf_path, shared_testset_cache_dir_from,
     };
 
     #[test]
@@ -315,5 +343,48 @@ source_splits = ["train"]
     fn builds_materialized_pdf_path() {
         let path = materialized_pdf_path("demo", "arxiv-1234.5678").expect("pdf path");
         assert!(path.ends_with("demo/files/arxiv-1234.5678.pdf"));
+    }
+
+    #[test]
+    fn shared_cache_root_expands_tilde_from_dev_toml() {
+        let dir = tempdir().expect("tempdir");
+        let nested = dir.path().join("crates").join("syp-library");
+        fs::create_dir_all(&nested).expect("mkdir");
+        fs::write(
+            dir.path().join("dev.toml"),
+            "[testsets]\ncache_dir = \"~/.cache/sortyourpapers/testsets\"\n",
+        )
+        .expect("write dev config");
+
+        let resolved = shared_testset_cache_dir_from(&nested)
+            .expect("resolve cache")
+            .expect("dev config path");
+        let expected = BaseDirs::new()
+            .expect("home dir")
+            .home_dir()
+            .join(".cache")
+            .join("sortyourpapers")
+            .join("testsets");
+
+        assert_eq!(resolved, expected);
+    }
+
+    #[test]
+    fn shared_cache_root_keeps_absolute_path_from_dev_toml() {
+        let dir = tempdir().expect("tempdir");
+        let nested = dir.path().join("crates").join("syp-library");
+        let absolute = dir.path().join("shared-cache-root");
+        fs::create_dir_all(&nested).expect("mkdir");
+        fs::write(
+            dir.path().join("dev.toml"),
+            format!("[testsets]\ncache_dir = \"{}\"\n", absolute.display()),
+        )
+        .expect("write dev config");
+
+        let resolved = shared_testset_cache_dir_from(&nested)
+            .expect("resolve cache")
+            .expect("dev config path");
+
+        assert_eq!(resolved, absolute);
     }
 }

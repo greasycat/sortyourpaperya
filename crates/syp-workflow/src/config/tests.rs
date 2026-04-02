@@ -1,5 +1,6 @@
 use std::{fs, path::PathBuf};
 
+use directories::BaseDirs;
 use tempfile::tempdir;
 
 use super::{
@@ -339,6 +340,49 @@ fn shared_testset_cache_dir_uses_dev_toml_relative_path() {
             .join("sortyourpapers")
             .join("testsets")
     );
+}
+
+#[test]
+fn shared_testset_cache_dir_expands_tilde_to_user_home() {
+    let dir = tempdir().expect("tempdir");
+    let nested = dir.path().join("crates").join("syp");
+    fs::create_dir_all(&nested).expect("mkdir");
+    fs::write(
+        dir.path().join("dev.toml"),
+        "[testsets]\ncache_dir = \"~/.cache/sortyourpapers/testsets\"\n",
+    )
+    .expect("write dev config");
+
+    let resolved = shared_testset_cache_dir_from(&nested)
+        .expect("resolve shared cache")
+        .expect("dev.toml path");
+    let home = BaseDirs::new()
+        .expect("home dir")
+        .home_dir()
+        .join(".cache")
+        .join("sortyourpapers")
+        .join("testsets");
+
+    assert_eq!(resolved, home);
+}
+
+#[test]
+fn shared_testset_cache_dir_keeps_absolute_path_from_dev_toml() {
+    let dir = tempdir().expect("tempdir");
+    let nested = dir.path().join("crates").join("syp");
+    let absolute = dir.path().join("shared-cache-root");
+    fs::create_dir_all(&nested).expect("mkdir");
+    fs::write(
+        dir.path().join("dev.toml"),
+        format!("[testsets]\ncache_dir = \"{}\"\n", absolute.display()),
+    )
+    .expect("write dev config");
+
+    let resolved = shared_testset_cache_dir_from(&nested)
+        .expect("resolve shared cache")
+        .expect("dev.toml path");
+
+    assert_eq!(resolved, absolute);
 }
 
 #[test]

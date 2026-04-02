@@ -148,6 +148,39 @@ def test_shared_testsets_cache_root_from_dev_toml(tmp_path: Path) -> None:
     assert resolved == tmp_path / ".cache" / "sortyourpapers" / "testsets"
 
 
+def test_shared_testsets_cache_root_from_dev_toml_expands_tilde(
+    monkeypatch, tmp_path: Path
+) -> None:
+    nested = tmp_path / "python" / "src"
+    nested.mkdir(parents=True)
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    (tmp_path / "dev.toml").write_text(
+        "[testsets]\ncache_dir = \"~/.cache/sortyourpapers/testsets\"\n",
+        encoding="utf-8",
+    )
+
+    resolved = shared_testsets_cache_root_from(nested)
+
+    assert resolved == home / ".cache" / "sortyourpapers" / "testsets"
+
+
+def test_shared_testsets_cache_root_from_dev_toml_keeps_absolute_path(
+    tmp_path: Path,
+) -> None:
+    nested = tmp_path / "python" / "src"
+    nested.mkdir(parents=True)
+    absolute = tmp_path / "shared-cache-root"
+    (tmp_path / "dev.toml").write_text(
+        f"[testsets]\ncache_dir = \"{absolute}\"\n",
+        encoding="utf-8",
+    )
+
+    resolved = shared_testsets_cache_root_from(nested)
+
+    assert resolved == absolute
+
+
 def test_xdg_testsets_cache_root_uses_env(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
 

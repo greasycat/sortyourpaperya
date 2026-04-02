@@ -27,8 +27,10 @@ def shared_testsets_cache_root_from(start: Path) -> Path | None:
     if not isinstance(section, dict) or CACHE_DIR_KEY not in section:
         raise ValueError(f"missing [{TESTSETS_SECTION}].{CACHE_DIR_KEY} in {dev_config_path}")
 
-    relative = Path(str(section[CACHE_DIR_KEY]))
-    return dev_config_path.parent.joinpath(relative)
+    configured = Path(str(section[CACHE_DIR_KEY])).expanduser()
+    if configured.is_absolute():
+        return configured
+    return dev_config_path.parent.joinpath(configured)
 
 
 def xdg_testsets_cache_root() -> Path:
