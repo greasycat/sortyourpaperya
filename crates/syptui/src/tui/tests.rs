@@ -62,6 +62,7 @@ fn test_app() -> App {
         op_rx,
         op_tx,
         debug_tui: false,
+        debug_input: None,
         theme_name: UiThemeName::Dark,
         theme: UiThemeName::Dark.palette(),
     }
@@ -400,6 +401,48 @@ fn run_form_can_be_hydrated_from_saved_config() {
     assert_eq!(form.value(22), "yes");
     assert!(form.apply);
     assert!(form.rebuild);
+}
+
+#[test]
+fn resolve_debug_tui_input_path_uses_manifest_set_id_and_cache_root() {
+    let dir = tempdir().expect("tempdir should build");
+    let nested = dir.path().join("crates").join("syptui");
+    std::fs::create_dir_all(&nested).expect("nested cwd should exist");
+
+    let manifest_path = dir.path().join("assets").join("testsets").join("demo.json");
+    std::fs::create_dir_all(manifest_path.parent().expect("manifest parent"))
+        .expect("manifest parent should exist");
+    std::fs::write(
+        &manifest_path,
+        r#"{
+  "id": "demo",
+  "description": "Demo set",
+  "source_dataset": "demo",
+  "selection_policy": {
+    "top_n_per_category": 1,
+    "bottom_n_per_category": 1,
+    "random_n_per_category": 1,
+    "random_seed": 1,
+    "per_subcategory_cap": 1
+  },
+  "generated_at_ms": 1,
+  "papers": []
+}"#,
+    )
+    .expect("manifest should write");
+
+    let cache_root = dir
+        .path()
+        .join(".cache")
+        .join("sortyourpapers")
+        .join("testsets");
+    let mut config = AppConfig::default();
+    config.reference_manifest_path = "assets/testsets/demo.json".into();
+
+    let resolved = super::app::resolve_debug_tui_input_path_from(&config, &cache_root, &nested)
+        .expect("debug input should resolve");
+
+    assert_eq!(resolved, cache_root.join("demo").join("files"));
 }
 
 #[test]
@@ -792,6 +835,21 @@ fn edit_overlay_renders_input_box_and_places_cursor_at_buffer_end() {
 }
 
 #[test]
+fn debug_tui_input_edits_are_ignored() {
+    let mut app = test_app();
+    app.screen = Screen::RunForm;
+    app.debug_tui = true;
+    app.debug_input = Some("/tmp/debug-cache/files".to_string());
+    app.run_form.input = app.debug_input.clone().expect("debug input");
+    app.run_form.selected = 0;
+
+    app.apply_edit("/tmp/ignored".to_string())
+        .expect("debug input edit should be ignored");
+
+    assert_eq!(app.run_form.input, "/tmp/debug-cache/files");
+}
+
+#[test]
 fn run_form_enter_opens_path_picker_for_folder_fields() {
     let mut app = test_app();
     app.screen = Screen::RunForm;
@@ -809,6 +867,28 @@ fn run_form_enter_opens_path_picker_for_folder_fields() {
             ref buffer,
             ..
         }) if label == "Input Folder" && buffer == &app.run_form.input
+    ));
+}
+
+#[test]
+fn debug_tui_input_enter_shows_lock_notice_instead_of_path_picker() {
+    let mut app = test_app();
+    app.screen = Screen::RunForm;
+    app.debug_tui = true;
+    app.debug_input = Some("/tmp/debug-cache/files".to_string());
+    app.run_form.input = app.debug_input.clone().expect("debug input");
+    app.run_form.selected = 0;
+
+    let runtime = test_runtime();
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should be handled");
+
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::Notice { ref title, ref message })
+            if title == "Debug Input"
+                && message.contains("/tmp/debug-cache/files")
     ));
 }
 
@@ -1292,6 +1372,33 @@ fn run_form_save_hotkey_opens_config_confirmation() {
             action: super::model::ConfirmAction::SaveRunConfig(_),
             ..
         })
+    ));
+}
+
+#[test]
+fn debug_tui_save_uses_locked_input_even_after_form_input_changes() {
+    let temp = tempdir().expect("tempdir should build");
+    let locked_input = temp.path().join("debug-cache").join("files");
+    std::fs::create_dir_all(&locked_input).expect("locked input should exist");
+
+    let mut app = test_app();
+    app.screen = Screen::RunForm;
+    app.debug_tui = true;
+    app.debug_input = Some(locked_input.display().to_string());
+    app.run_form.input = temp.path().join("ignored-input").display().to_string();
+    app.run_form.output = temp.path().join("sorted").display().to_string();
+
+    let runtime = test_runtime();
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE)))
+        .expect("save hotkey should be handled");
+
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::Confirm {
+            action: super::model::ConfirmAction::SaveRunConfig(ref config),
+            ..
+        }) if config.input == locked_input
     ));
 }
 

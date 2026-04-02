@@ -235,6 +235,8 @@ impl App {
     }
 
     async fn handle_run_form_key(&mut self, key: KeyEvent) -> Result<()> {
+        self.enforce_debug_input();
+
         match key.code {
             KeyCode::Char('t') => self.cycle_theme(),
             KeyCode::Esc => self.screen = Screen::Home,
@@ -255,6 +257,7 @@ impl App {
             }
             KeyCode::Char('r') => self.launch_run_from_form(),
             KeyCode::Char('s') => {
+                self.enforce_debug_input();
                 let analysis = self.run_form.analysis();
                 if analysis.has_errors() {
                     self.overlay = Some(Overlay::Notice {
@@ -293,7 +296,14 @@ impl App {
                 if self.run_form.run_button_selected() {
                     self.launch_run_from_form();
                 } else if self.run_form.editable(self.run_form.selected) {
-                    if self.run_form.selected <= 1 {
+                    if self.run_form.selected == 0 && self.debug_input.is_some() {
+                        self.overlay = Some(Overlay::Notice {
+                            title: "Debug Input".to_string(),
+                            message: self.debug_input_notice_message().unwrap_or_else(|| {
+                                "Debug mode locks the input folder.".to_string()
+                            }),
+                        });
+                    } else if self.run_form.selected <= 1 {
                         self.open_run_path_overlay()?;
                     } else {
                         self.overlay = Some(Overlay::EditField {
@@ -311,6 +321,7 @@ impl App {
     }
 
     fn launch_run_from_form(&mut self) {
+        self.enforce_debug_input();
         let analysis = self.run_form.analysis();
         if analysis.has_errors() {
             self.overlay = Some(Overlay::Notice {

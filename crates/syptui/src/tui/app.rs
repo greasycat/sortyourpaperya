@@ -1,6 +1,20 @@
-use std::{collections::VecDeque, sync::mpsc, thread, time::Instant};
+use std::{
+    collections::VecDeque,
+    env,
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+    time::Instant,
+};
 
-use crate::{CliArgs, config, error::Result, prefs};
+use syp_core::testsets;
+
+use crate::{
+    CliArgs,
+    config::{self, AppConfig},
+    error::Result,
+    prefs,
+};
 
 use super::{
     backend::BackendEvent,
@@ -18,6 +32,7 @@ use super::{
 const MAX_LOG_LINES: usize = 400;
 const MAX_PINNED_ALERTS: usize = 20;
 const LOG_FOLLOW_WINDOW: usize = 18;
+const MATERIALIZED_TESTSET_FILES_DIR: &str = "files";
 
 pub(super) struct App {
     pub(super) screen: Screen,
@@ -37,6 +52,7 @@ pub(super) struct App {
     pub(super) op_rx: mpsc::Receiver<OperationOutcome>,
     pub(super) op_tx: mpsc::Sender<OperationOutcome>,
     pub(super) debug_tui: bool,
+    pub(super) debug_input: Option<String>,
     pub(super) theme_name: UiThemeName,
     pub(super) theme: ThemePalette,
 }
@@ -51,47 +67,15 @@ impl App {
     ) -> Result<Self> {
         let mut session_view = SessionView::default();
         session_view.refresh()?;
-        let run_form = RunForm::from_config(&config::resolve_config(CliArgs {
-            input: None,
-            output: None,
-            recursive: None,
-            max_file_size_mb: None,
-            page_cutoff: None,
-            pdf_extract_workers: None,
-            category_depth: None,
-            taxonomy_mode: None,
-            taxonomy_assistance: None,
-            taxonomy_batch_size: None,
-            reference_manifest_path: None,
-            reference_top_k: None,
-            use_current_folder_tree: None,
-            placement_batch_size: None,
-            placement_assistance: None,
-            placement_mode: None,
-            placement_reference_top_k: None,
-            placement_candidate_top_k: None,
-            placement_min_similarity: None,
-            placement_min_margin: None,
-            placement_min_reference_support: None,
-            rebuild: None,
-            apply: false,
-            llm_provider: None,
-            llm_model: None,
-            llm_base_url: None,
-            api_key: None,
-            api_key_command: None,
-            api_key_env: None,
-            embedding_provider: None,
-            embedding_model: None,
-            embedding_base_url: None,
-            embedding_api_key: None,
-            embedding_api_key_command: None,
-            embedding_api_key_env: None,
-            keyword_batch_size: None,
-            subcategories_suggestion_number: None,
-            verbosity: 0,
-            quiet: false,
-        })?);
+        let mut base_config = config::resolve_config(CliArgs::default())?;
+        let debug_input = if debug_tui {
+            let path = resolve_debug_tui_input_path(&base_config)?;
+            base_config.input = path.clone();
+            Some(path.display().to_string())
+        } else {
+            None
+        };
+        let run_form = RunForm::from_config(&base_config);
 
         Ok(Self {
             screen: Screen::Home,
@@ -111,9 +95,22 @@ impl App {
             op_rx,
             op_tx,
             debug_tui,
+            debug_input,
             theme_name,
             theme: theme_name.palette(),
         })
+    }
+
+    pub(super) fn enforce_debug_input(&mut self) {
+        if let Some(input) = self.debug_input.as_ref() {
+            self.run_form.input = input.clone();
+        }
+    }
+
+    pub(super) fn debug_input_notice_message(&self) -> Option<String> {
+        self.debug_input
+            .as_ref()
+            .map(|input| format!("Debug mode locks the input folder to {input}."))
     }
 
     pub(super) fn cycle_theme(&mut self) {
@@ -225,7 +222,10 @@ impl App {
 
     pub(super) fn apply_edit(&mut self, value: String) -> Result<()> {
         match self.screen {
-            Screen::RunForm => self.run_form.apply_edit(value)?,
+            Screen::RunForm => {
+                self.run_form.apply_edit(value)?;
+                self.enforce_debug_input();
+            }
             Screen::ExtractForm => self.extract_form.apply_edit(value)?,
             Screen::Home | Screen::Sessions | Screen::Operation | Screen::TaxonomyReview => {}
         }
@@ -525,4 +525,37 @@ impl App {
         let max_index = self.home_actions().len().saturating_sub(1);
         self.home_index = self.home_index.min(max_index);
     }
+}
+
+fn resolve_debug_tui_input_path(config: &AppConfig) -> Result<PathBuf> {
+    let cache_root = config::shared_testset_cache_dir()?;
+    let cwd = env::current_dir()?;
+    resolve_debug_tui_input_path_from(config, &cache_root, &cwd)
+}
+
+pub(super) fn resolve_debug_tui_input_path_from(
+    config: &AppConfig,
+    cache_root: &Path,
+    cwd: &Path,
+) -> Result<PathBuf> {
+    let manifest_path = resolve_reference_manifest_path_from(&config.reference_manifest_path, cwd);
+    let manifest = testsets::load_manifest_from_path(&manifest_path)?;
+    Ok(cache_root
+        .join(manifest.set_id)
+        .join(MATERIALIZED_TESTSET_FILES_DIR))
+}
+
+fn resolve_reference_manifest_path_from(path: &Path, cwd: &Path) -> PathBuf {
+    if path.is_absolute() || path.is_file() {
+        return path.to_path_buf();
+    }
+
+    for ancestor in cwd.ancestors() {
+        let candidate = ancestor.join(path);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+
+    path.to_path_buf()
 }
