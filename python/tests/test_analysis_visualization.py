@@ -253,6 +253,11 @@ def test_agglomerative_hierarchy_rendering_includes_nested_flat_clusters() -> No
         hierarchy_view,
         title="Agglomerative Tree",
     )
+    shallow_markdown = render_agglomerative_hierarchy_markdown(
+        hierarchy_view,
+        title="Agglomerative Tree",
+        max_depth=0,
+    )
     html = build_agglomerative_hierarchy_html(
         hierarchy_view=hierarchy_view,
         page_title="Agglomerative Tree",
@@ -261,9 +266,15 @@ def test_agglomerative_hierarchy_rendering_includes_nested_flat_clusters() -> No
     assert "## Whole Hierarchy Tree" in markdown
     assert "Flat Cluster 0" in markdown
     assert "Flat Cluster 1" in markdown
+    assert "- Max visible depth: 2" in markdown
     assert "- Visible groups at cut: 2" in markdown
     assert "doc-1 | Computer Science | flat cluster 0" in markdown
     assert "doc-4 | Physics | flat cluster 1" in markdown
+    assert "- Max visible depth: 0" in shallow_markdown
+    assert "- Visible groups at cut: 1" in shallow_markdown
+    assert "Papers (4)" in shallow_markdown
     assert 'id="cut-height"' in html
+    assert 'id="depth-cut"' in html
     assert "Distance cut slider" in html
+    assert "Max visible depth" in html
     assert "Visible groups" in html

@@ -243,7 +243,13 @@ def build_agglomerative_hierarchy_view(
         ],
         "max_height": max_height,
         "default_cut_height": default_cut_height,
-        "default_visible_cluster_count": _count_visible_groups(tree, default_cut_height),
+        "max_depth": _tree_max_depth(tree),
+        "default_depth": _tree_max_depth(tree),
+        "default_visible_cluster_count": _count_visible_groups(
+            tree,
+            default_cut_height,
+            max_depth=_tree_max_depth(tree),
+        ),
         "tree": tree,
     }
 
@@ -253,6 +259,7 @@ def render_agglomerative_hierarchy_markdown(
     *,
     title: str,
     cut_height: float | None = None,
+    max_depth: int | None = None,
 ) -> str:
     run = hierarchy_view["run"]
     source = hierarchy_view["tree_source"]
@@ -265,9 +272,15 @@ def render_agglomerative_hierarchy_markdown(
         if cut_height is None
         else float(cut_height)
     )
+    effective_max_depth = (
+        int(hierarchy_view["default_depth"])
+        if max_depth is None
+        else int(max_depth)
+    )
     visible_group_count = _count_visible_groups(
         hierarchy_view["tree"],
         effective_cut_height,
+        max_depth=effective_max_depth,
     )
 
     lines = [
@@ -283,6 +296,7 @@ def render_agglomerative_hierarchy_markdown(
         f"- Flat clusters at selected cut: {run['non_noise_cluster_count']}",
         f"- Hierarchy rebuild: {source['linkage']} linkage with {source['metric']} distance",
         f"- Cut height: {effective_cut_height:.3f}",
+        f"- Max visible depth: {effective_max_depth}",
         f"- Visible groups at cut: {visible_group_count}",
     ]
     if source.get("graph_constraint_relaxed"):
@@ -297,6 +311,7 @@ def render_agglomerative_hierarchy_markdown(
         lda_topics=lda_topics,
         depth=0,
         cut_height=effective_cut_height,
+        max_depth=effective_max_depth,
     )
     return "\n".join(lines) + "\n"
 
@@ -491,9 +506,12 @@ def build_agglomerative_hierarchy_html(
     page_title: str,
 ) -> str:
     escaped_title = escape(page_title)
+    page_title_json = json.dumps(page_title)
     hierarchy_json = json.dumps(hierarchy_view)
     max_height = float(hierarchy_view["max_height"])
     default_cut_height = float(hierarchy_view["default_cut_height"])
+    max_depth = int(hierarchy_view["max_depth"])
+    default_depth = int(hierarchy_view["default_depth"])
     slider_step = max(max_height / 400.0, 0.001)
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -637,10 +655,15 @@ def build_agglomerative_hierarchy_html(
           <label for="cut-height">Cut height</label>
           <input id="cut-height" type="range" min="0" max="{max_height:.6f}" value="{default_cut_height:.6f}" step="{slider_step:.6f}" />
           <div class="metric"><strong>Selected distance:</strong> <span id="cut-height-value"></span></div>
+        </div>
+        <div class="control">
+          <label for="depth-cut">Max visible depth</label>
+          <input id="depth-cut" type="range" min="0" max="{max_depth}" value="{default_depth}" step="1" />
+          <div class="metric"><strong>Selected depth:</strong> <span id="depth-cut-value"></span></div>
           <div class="metric"><strong>Visible groups:</strong> <span id="visible-group-count"></span></div>
           <div class="metric"><strong>Reference flat cut:</strong> <span id="reference-flat-count">{int(hierarchy_view['run']['non_noise_cluster_count'])}</span></div>
         </div>
-        <p class="hint">When a branch falls below the selected cut, it becomes a cut cluster and the map lists its category mix, topic mix, and paper titles as members of that group.</p>
+        <p class="hint">A branch collapses into one merged group when it falls below the selected distance cut or when its depth reaches the selected max depth. The merged node lists category mix, topic mix, and all paper-title members.</p>
       </aside>
       <section>
         <div class="markmap-shell">
@@ -650,9 +673,12 @@ def build_agglomerative_hierarchy_html(
       </section>
     </main>
     <script>
+      const pageTitle = {page_title_json};
       const hierarchyView = {hierarchy_json};
       const slider = document.getElementById('cut-height');
+      const depthSlider = document.getElementById('depth-cut');
       const cutHeightValue = document.getElementById('cut-height-value');
+      const depthCutValue = document.getElementById('depth-cut-value');
       const visibleGroupCount = document.getElementById('visible-group-count');
       const svgEl = document.getElementById('markmap');
       const toolbarSlot = document.getElementById('toolbar-slot');
@@ -724,13 +750,13 @@ def build_agglomerative_hierarchy_html(
         return output;
       }}
 
-      function appendCutNode(lines, node, depth, cutHeight) {{
+      function appendCutNode(lines, node, depth, cutHeight, maxDepth) {{
         const prefix = '  '.repeat(depth) + '- ';
         if (node.node_type === 'leaf') {{
           lines.push(prefix + formatLeaf(node));
           return;
         }}
-        if (Number(node.height) <= cutHeight) {{
+        if (Number(node.height) <= cutHeight || depth >= maxDepth) {{
           lines.push(prefix + formatBranch(node));
           const categories = Object.entries(node.category_breakdown || {{}})
             .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]));
@@ -766,21 +792,21 @@ def build_agglomerative_hierarchy_html(
         }}
         lines.push(prefix + formatBranch(node));
         for (const child of node.children || []) {{
-          appendCutNode(lines, child, depth + 1, cutHeight);
+          appendCutNode(lines, child, depth + 1, cutHeight, maxDepth);
         }}
       }}
 
-      function countVisibleGroups(node, cutHeight) {{
+      function countVisibleGroups(node, cutHeight, maxDepth, depth = 0) {{
         if (node.node_type === 'leaf') return 1;
-        if (Number(node.height) <= cutHeight) return 1;
-        return (node.children || []).reduce((total, child) => total + countVisibleGroups(child, cutHeight), 0);
+        if (Number(node.height) <= cutHeight || depth >= maxDepth) return 1;
+        return (node.children || []).reduce((total, child) => total + countVisibleGroups(child, cutHeight, maxDepth, depth + 1), 0);
       }}
 
-      function buildMarkdown(cutHeight) {{
+      function buildMarkdown(cutHeight, maxDepth) {{
         const run = hierarchyView.run;
         const source = hierarchyView.tree_source;
         const lines = [
-          `# {escape(page_title)}` ,
+          `# ${{pageTitle}}` ,
           `## ${{hierarchyView.name}}`,
           `- Method: ${{run.method}}`,
           `- Transform: ${{run.transform_name}}`,
@@ -792,13 +818,14 @@ def build_agglomerative_hierarchy_html(
           `- Flat clusters at selected cut: ${{run.non_noise_cluster_count}}`,
           `- Hierarchy rebuild: ${{source.linkage}} linkage with ${{source.metric}} distance`,
           `- Cut height: ${{Number(cutHeight).toFixed(3)}}`,
-          `- Visible groups at cut: ${{countVisibleGroups(hierarchyView.tree, cutHeight)}}`,
+          `- Max visible depth: ${{maxDepth}}`,
+          `- Visible groups at cut: ${{countVisibleGroups(hierarchyView.tree, cutHeight, maxDepth)}}`,
         ];
         if (source.graph_constraint_relaxed) {{
           lines.push('- Note: this winner used a graph-constrained flat cut; the hierarchy below rebuilds the same linkage on the saved transform without the graph constraint.');
         }}
         lines.push('', '## Whole Hierarchy Tree');
-        appendCutNode(lines, hierarchyView.tree, 0, cutHeight);
+        appendCutNode(lines, hierarchyView.tree, 0, cutHeight, maxDepth);
         return lines.join('\\n') + '\\n';
       }}
 
@@ -817,13 +844,14 @@ def build_agglomerative_hierarchy_html(
         return transformed.root;
       }}
 
-      async function renderAtCut(cutHeight) {{
+      async function renderAtControls(cutHeight, maxDepth) {{
         const ticket = ++renderTicket;
-        const markdown = buildMarkdown(cutHeight);
+        const markdown = buildMarkdown(cutHeight, maxDepth);
         const root = await ensureAssets(markdown);
         if (ticket !== renderTicket) return;
         cutHeightValue.textContent = Number(cutHeight).toFixed(3);
-        visibleGroupCount.textContent = String(countVisibleGroups(hierarchyView.tree, cutHeight));
+        depthCutValue.textContent = String(maxDepth);
+        visibleGroupCount.textContent = String(countVisibleGroups(hierarchyView.tree, cutHeight, maxDepth));
         if (!mm) {{
           mm = Markmap.create(svgEl, {{ duration: 0, maxInitialScale: 4 }}, root);
           const toolbar = Toolbar.create(mm);
@@ -835,11 +863,14 @@ def build_agglomerative_hierarchy_html(
         }}
       }}
 
-      slider.addEventListener('input', (event) => {{
-        renderAtCut(Number(event.target.value));
-      }});
+      function renderFromInputs() {{
+        renderAtControls(Number(slider.value), Number(depthSlider.value));
+      }}
 
-      renderAtCut(Number(slider.value));
+      slider.addEventListener('input', renderFromInputs);
+      depthSlider.addEventListener('input', renderFromInputs);
+
+      renderFromInputs();
     </script>
   </body>
 </html>
@@ -992,13 +1023,17 @@ def _append_hierarchy_markdown(
     lda_topics: dict[int, list[str]],
     depth: int,
     cut_height: float | None = None,
+    max_depth: int | None = None,
 ) -> None:
     prefix = "  " * depth + "- "
     if node["node_type"] == "leaf":
         lines.append(prefix + _format_hierarchy_leaf(node))
         return
 
-    if cut_height is not None and float(node["height"]) <= cut_height:
+    if (
+        (cut_height is not None and float(node["height"]) <= cut_height)
+        or (max_depth is not None and depth >= max_depth)
+    ):
         lines.append(prefix + _format_hierarchy_branch(node, lda_topics=lda_topics))
         _append_cut_cluster_details(
             lines,
@@ -1016,6 +1051,7 @@ def _append_hierarchy_markdown(
             lda_topics=lda_topics,
             depth=depth + 1,
             cut_height=cut_height,
+            max_depth=max_depth,
         )
 
 
@@ -1112,12 +1148,21 @@ def _collect_leaf_nodes(node: dict[str, object]) -> list[dict[str, object]]:
     return leaves
 
 
-def _count_visible_groups(node: dict[str, object], cut_height: float) -> int:
+def _count_visible_groups(
+    node: dict[str, object],
+    cut_height: float,
+    *,
+    max_depth: int,
+    depth: int = 0,
+) -> int:
     if node["node_type"] == "leaf":
         return 1
-    if float(node["height"]) <= cut_height:
+    if float(node["height"]) <= cut_height or depth >= max_depth:
         return 1
-    return sum(_count_visible_groups(child, cut_height) for child in node["children"])
+    return sum(
+        _count_visible_groups(child, cut_height, max_depth=max_depth, depth=depth + 1)
+        for child in node["children"]
+    )
 
 
 def _default_cut_height_for_cluster_count(
@@ -1132,7 +1177,7 @@ def _default_cut_height_for_cluster_count(
     matching = [
         height
         for height in candidate_heights
-        if _count_visible_groups(node, height) == target_clusters
+        if _count_visible_groups(node, height, max_depth=_tree_max_depth(node)) == target_clusters
     ]
     if matching:
         flat_branch_heights = [
@@ -1142,14 +1187,27 @@ def _default_cut_height_for_cluster_count(
         ]
         if flat_branch_heights:
             flat_height = max(flat_branch_heights)
-            if _count_visible_groups(node, flat_height) == target_clusters:
+            if (
+                _count_visible_groups(
+                    node,
+                    flat_height,
+                    max_depth=_tree_max_depth(node),
+                )
+                == target_clusters
+            ):
                 return flat_height
         return matching[0]
 
     ranked = sorted(
         candidate_heights,
         key=lambda height: (
-            abs(_count_visible_groups(node, height) - target_clusters),
+            abs(
+                _count_visible_groups(
+                    node,
+                    height,
+                    max_depth=_tree_max_depth(node),
+                ) - target_clusters
+            ),
             height,
         ),
     )
@@ -1172,6 +1230,12 @@ def _collect_branches(node: dict[str, object]) -> list[dict[str, object]]:
     for child in node["children"]:
         branches.extend(_collect_branches(child))
     return branches
+
+
+def _tree_max_depth(node: dict[str, object]) -> int:
+    if node["node_type"] == "leaf":
+        return 0
+    return 1 + max(_tree_max_depth(child) for child in node["children"])
 
 
 def _summarize_breakdown(counts: dict[str, int], *, limit: int = 2) -> str:
