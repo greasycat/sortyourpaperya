@@ -79,6 +79,26 @@ fn operation_detail_text_renders_custom_extract_preview_title() {
 }
 
 #[test]
+fn preferred_operation_tab_is_applied_when_outcome_arrives() {
+    let mut app = test_app();
+    app.operation.active_tab = OperationTab::Summary;
+    app.op_tx
+        .send(
+            super::model::OperationOutcome::success(
+                "Review Session",
+                "loaded taxonomy".to_string(),
+                OperationDetail::Tree(sample_taxonomy_categories()),
+            )
+            .with_preferred_tab(OperationTab::Taxonomy),
+        )
+        .expect("operation outcome should send");
+
+    app.drain_operation_events();
+
+    assert_eq!(app.operation.active_tab, OperationTab::Taxonomy);
+}
+
+#[test]
 fn operation_screen_renders_progress_gauges_with_labels_and_counts() {
     let mut app = test_app();
     app.progress = vec![

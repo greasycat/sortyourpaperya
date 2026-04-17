@@ -197,6 +197,7 @@ pub(super) struct OperationOutcome {
     pub(super) success: bool,
     pub(super) summary: String,
     pub(super) detail: OperationDetail,
+    pub(super) preferred_tab: Option<OperationTab>,
 }
 
 impl OperationOutcome {
@@ -206,6 +207,7 @@ impl OperationOutcome {
             success: true,
             summary,
             detail,
+            preferred_tab: None,
         }
     }
 
@@ -215,7 +217,13 @@ impl OperationOutcome {
             success: false,
             summary,
             detail,
+            preferred_tab: None,
         }
+    }
+
+    pub(super) fn with_preferred_tab(mut self, preferred_tab: OperationTab) -> Self {
+        self.preferred_tab = Some(preferred_tab);
+        self
     }
 }
 

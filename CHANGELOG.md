@@ -1,3 +1,4 @@
+- Open saved-session taxonomy review directly on the taxonomy tab instead of landing on the operation summary tab first.
 - Rename the run-form and CLI output-tree toggles to clearer user-facing names: `Use Output Folders As Hints` and `Overwrite Output Folder`.
 - Replace generated session run IDs with readable animal-style names so saved runs are easier to scan and reference in the CLI and TUI.
 - Rename the session `r` helper text to a re-run selection panel and expand the popup action labels to spell out Preview Mode versus Apply mode.

@@ -201,6 +201,7 @@ impl App {
             self.finish_current_stage_timing();
             let origin = self.operation.origin;
             self.taxonomy_review = None;
+            let preferred_tab = outcome.preferred_tab;
             self.operation.title = outcome.title;
             self.operation.state = if outcome.success {
                 OperationState::Success
@@ -209,6 +210,9 @@ impl App {
             };
             self.operation.summary = outcome.summary;
             self.operation.detail = outcome.detail;
+            if let Some(preferred_tab) = preferred_tab {
+                self.operation.active_tab = preferred_tab;
+            }
             if let OperationDetail::Tree(categories) = &self.operation.detail {
                 self.last_category_tree = Some(categories.clone());
                 reset_state_for_categories(

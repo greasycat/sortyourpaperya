@@ -213,7 +213,8 @@ impl App {
                             "Review Session",
                             format!("loaded taxonomy for {run_id}"),
                             OperationDetail::Tree(categories.categories),
-                        ))
+                        )
+                        .with_preferred_tab(OperationTab::Taxonomy))
                     });
                 }
             }
