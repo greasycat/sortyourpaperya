@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::RunWorkspace;
 
 #[test]
 fn sessions_screen_renders_filters_and_preview_hint() {
@@ -263,6 +264,43 @@ fn sessions_run_action_popup_enter_starts_resume_operation() {
     assert_eq!(app.operation.title, "Resume Session");
     assert!(matches!(app.operation.state, OperationState::Running));
     assert!(app.overlay.is_none());
+}
+
+#[test]
+fn confirming_remove_session_stays_on_sessions_screen_and_refreshes_list() {
+    with_temp_xdg_cache_home(|_| {
+        let mut app = test_app();
+        app.screen = Screen::Sessions;
+
+        let mut config = AppConfig::default();
+        config.input = "/tmp/papers".into();
+        config.output = "/tmp/sorted".into();
+
+        let first = RunWorkspace::create(&config).expect("create first run");
+        let second = RunWorkspace::create(&config).expect("create second run");
+        app.session_view.refresh().expect("load session list");
+
+        assert_eq!(app.session_view.visible_run_ids_for_tests().len(), 2);
+        assert_eq!(
+            app.session_view.selected_run_id().as_deref(),
+            Some(second.run_id())
+        );
+
+        let runtime = test_runtime();
+        runtime
+            .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)))
+            .expect("d should open remove confirmation");
+        runtime
+            .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+            .expect("enter should confirm removal");
+
+        assert!(matches!(app.screen, Screen::Sessions));
+        assert!(app.overlay.is_none());
+        assert_eq!(
+            app.session_view.visible_run_ids_for_tests(),
+            vec![first.run_id()]
+        );
+    });
 }
 
 #[test]

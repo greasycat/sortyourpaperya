@@ -107,6 +107,14 @@ fn any_cell_has_bg(app: &App, width: u16, height: u16, bg: Color) -> bool {
 }
 
 fn with_temp_xdg_config_home<T>(action: impl FnOnce(&std::path::Path) -> T) -> T {
+    with_temp_xdg_home("XDG_CONFIG_HOME", action)
+}
+
+fn with_temp_xdg_cache_home<T>(action: impl FnOnce(&std::path::Path) -> T) -> T {
+    with_temp_xdg_home("XDG_CACHE_HOME", action)
+}
+
+fn with_temp_xdg_home<T>(var_name: &str, action: impl FnOnce(&std::path::Path) -> T) -> T {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     let _guard = LOCK
         .get_or_init(|| Mutex::new(()))
@@ -114,16 +122,16 @@ fn with_temp_xdg_config_home<T>(action: impl FnOnce(&std::path::Path) -> T) -> T
         .expect("xdg lock should not be poisoned");
 
     let temp = tempdir().expect("tempdir");
-    let previous = env::var_os("XDG_CONFIG_HOME");
+    let previous = env::var_os(var_name);
     // SAFETY: tests serialize XDG env access with a process-wide mutex.
-    unsafe { env::set_var("XDG_CONFIG_HOME", temp.path()) };
+    unsafe { env::set_var(var_name, temp.path()) };
     let result = action(temp.path());
 
     match previous {
         // SAFETY: tests serialize XDG env access with a process-wide mutex.
-        Some(value) => unsafe { env::set_var("XDG_CONFIG_HOME", value) },
+        Some(value) => unsafe { env::set_var(var_name, value) },
         // SAFETY: tests serialize XDG env access with a process-wide mutex.
-        None => unsafe { env::remove_var("XDG_CONFIG_HOME") },
+        None => unsafe { env::remove_var(var_name) },
     }
 
     result

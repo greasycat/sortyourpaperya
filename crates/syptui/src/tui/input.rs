@@ -705,19 +705,24 @@ impl App {
             }
             ConfirmAction::RemoveRun(run_id) => {
                 self.guard_follow_up_enter = true;
-                self.start_blocking_operation("Remove Session", move || {
-                    let removed = RunWorkspace::remove_runs(&[run_id.clone()])?;
-                    let summary = if removed.is_empty() {
-                        "no sessions removed".to_string()
-                    } else {
-                        format!("removed {}", removed.join(", "))
-                    };
-                    Ok(OperationOutcome::success(
-                        "Remove Session",
-                        summary,
-                        OperationDetail::None,
-                    ))
-                });
+                match RunWorkspace::remove_runs(&[run_id]) {
+                    Ok(_) => {
+                        self.screen = Screen::Sessions;
+                        if let Err(err) = self.session_view.refresh() {
+                            self.overlay = Some(Overlay::Notice {
+                                title: "Remove Session".to_string(),
+                                message: err.to_string(),
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        self.screen = Screen::Sessions;
+                        self.overlay = Some(Overlay::Notice {
+                            title: "Remove Session".to_string(),
+                            message: err.to_string(),
+                        });
+                    }
+                }
             }
             ConfirmAction::ClearIncomplete => {
                 self.guard_follow_up_enter = true;
