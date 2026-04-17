@@ -623,7 +623,7 @@ impl SessionView {
                 format!("artifacts: {artifact_summary}"),
                 String::new(),
                 "`Enter` open preview popup".to_string(),
-                "`r` open the run-action popup".to_string(),
+                "`r` open the re-run selection panel".to_string(),
                 "`v` review taxonomy  `d` delete session".to_string(),
                 "`c` clear incomplete `C` clear all".to_string(),
             ],

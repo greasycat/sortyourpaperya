@@ -237,10 +237,10 @@ impl SessionRunAction {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::ResumePreview => "Resume Preview",
-            Self::ResumeApply => "Resume Apply",
-            Self::RerunPreview => "Rerun Preview",
-            Self::RerunApply => "Rerun Apply",
+            Self::ResumePreview => "Resume (Preview Mode)",
+            Self::ResumeApply => "Resume (Apply mode)",
+            Self::RerunPreview => "Rerun (Preview Mode)",
+            Self::RerunApply => "Rerun (Apply mode)",
         }
     }
 

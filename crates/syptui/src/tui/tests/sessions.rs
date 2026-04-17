@@ -149,7 +149,7 @@ fn sessions_selected_panel_colors_key_hints() {
         &app,
         160,
         32,
-        "run-action popup",
+        "re-run selection panel",
         "r",
         app.theme.accent,
         app.theme.panel_bg,
@@ -251,6 +251,22 @@ fn sessions_run_action_hotkeys_open_dedicated_popup() {
 
     let lines = render_lines(&app, 120, 32);
     assert!(lines.iter().any(|line| line.contains("Resume Or Rerun")));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Resume (Preview Mode)"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Resume (Apply mode)"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Rerun (Preview Mode)"))
+    );
+    assert!(lines.iter().any(|line| line.contains("Rerun (Apply mode)")));
     assert!(lines.iter().any(|line| line.contains("Preview keeps")));
 }
 

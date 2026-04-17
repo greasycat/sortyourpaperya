@@ -1,3 +1,4 @@
+- Rename the session `r` helper text to a re-run selection panel and expand the popup action labels to spell out Preview Mode versus Apply mode.
 - Color the selected-session panel hotkey labels so the session management actions are easier to scan without opening the preview popup.
 - Keep confirmed session removal in the sessions management view so deleting a saved run refreshes the list in place instead of routing through the generic operation summary screen.
 - Split oversized `syptui`, taxonomy, and placement unit-test files into focused submodules so shared fixtures stay in slim root test hubs and each test subject is easier to navigate and maintain.
