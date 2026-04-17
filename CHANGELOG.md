@@ -1,3 +1,4 @@
+- Replace generated session run IDs with readable animal-style names so saved runs are easier to scan and reference in the CLI and TUI.
 - Rename the session `r` helper text to a re-run selection panel and expand the popup action labels to spell out Preview Mode versus Apply mode.
 - Color the selected-session panel hotkey labels so the session management actions are easier to scan without opening the preview popup.
 - Keep confirmed session removal in the sessions management view so deleting a saved run refreshes the list in place instead of routing through the generic operation summary screen.

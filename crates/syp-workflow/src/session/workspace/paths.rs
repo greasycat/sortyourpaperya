@@ -2,8 +2,9 @@ use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    process,
 };
+
+use friendly_zoo::Zoo;
 
 use crate::{
     config,
@@ -36,25 +37,38 @@ pub(super) fn latest_run_path_in(base_dir: &Path) -> Result<PathBuf> {
     Ok(resume_workspace_root(base_dir)?.join(LATEST_RUN_FILE))
 }
 
+const MAX_RANDOM_RUN_ID_ATTEMPTS: usize = 64;
+
 fn workspace_cache_key(base_dir: &Path) -> String {
     let mut hasher = DefaultHasher::new();
     base_dir.to_string_lossy().hash(&mut hasher);
     format!("cwd-{:016x}", hasher.finish())
 }
 
-pub(super) fn unique_run_dir(runs_root: &Path, created_unix_ms: u128) -> (String, PathBuf) {
-    let base_id = format!("run-{}-{created_unix_ms}", process::id());
-    let mut suffix = 0usize;
-    loop {
-        let run_id = if suffix == 0 {
-            base_id.clone()
-        } else {
-            format!("{base_id}-{suffix}")
-        };
+pub(super) fn unique_run_dir(runs_root: &Path) -> (String, PathBuf) {
+    for _ in 0..MAX_RANDOM_RUN_ID_ATTEMPTS {
+        let run_id = generate_run_id();
         let root_dir = runs_root.join(&run_id);
         if !root_dir.exists() {
             return (run_id, root_dir);
         }
-        suffix += 1;
     }
+
+    let base_id = generate_run_id();
+    for suffix in 2usize.. {
+        let run_id = format!("{base_id}-{suffix}");
+        let root_dir = runs_root.join(&run_id);
+        if !root_dir.exists() {
+            return (run_id, root_dir);
+        }
+    }
+
+    unreachable!("suffix loop should always find an available run directory")
+}
+
+fn generate_run_id() -> String {
+    Zoo::default()
+        .generate()
+        .replace('_', "-")
+        .to_ascii_lowercase()
 }

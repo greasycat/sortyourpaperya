@@ -158,7 +158,7 @@ impl RunWorkspace {
             .duration_since(UNIX_EPOCH)
             .map_err(|err| AppError::Execution(format!("clock drift detected: {err}")))?
             .as_millis();
-        let (run_id, root_dir) = unique_run_dir(&runs_root, created_unix_ms);
+        let (run_id, root_dir) = unique_run_dir(&runs_root);
         fs::create_dir_all(&root_dir)?;
 
         let manifest = RunManifest {

@@ -90,6 +90,26 @@ mod tests {
     }
 
     #[test]
+    fn created_run_ids_use_readable_animal_names() {
+        let dir = tempdir().expect("tempdir");
+        let cache_root = dir.path().join("cache");
+        let cfg = sample_config();
+
+        let workspace = RunWorkspace::create_with_cache_root(dir.path(), &cache_root, &cfg)
+            .expect("create workspace");
+
+        let run_id = workspace.run_id();
+        assert!(run_id.contains('-'));
+        assert!(!run_id.contains('_'));
+        assert!(!run_id.starts_with("run-"));
+        assert!(
+            run_id
+                .chars()
+                .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+        );
+    }
+
+    #[test]
     fn load_config_defaults_missing_fields_for_older_sessions() {
         let dir = tempdir().expect("tempdir");
         let cache_root = dir.path().join("cache");
