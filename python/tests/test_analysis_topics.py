@@ -20,7 +20,9 @@ def _document(*, paper_id: str, category: str, text: str) -> AnalysisDocument:
         pdf_path=Path(f"/tmp/{paper_id}.pdf"),
         extraction_source="pdf",
         extracted_text=text,
-        embedding_text=f"Title: {paper_id}\n\nFull text:\n{text}",
+        embedding_text=f"Title: {paper_id}\n\nContent:\n{text}",
+        embedding_body=text,
+        topic_model_text=text,
         abstract_excerpt=text,
     )
 

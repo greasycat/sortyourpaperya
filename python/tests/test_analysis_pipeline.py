@@ -22,7 +22,9 @@ def _document(tmp_path: Path, *, paper_id: str, category: str, text: str) -> Ana
         pdf_path=tmp_path / f"{paper_id}.pdf",
         extraction_source="pdf",
         extracted_text=text,
-        embedding_text=f"Title: {paper_id}\n\nFull text:\n{text}",
+        embedding_text=f"Title: {paper_id}\n\nContent:\n{text}",
+        embedding_body=text,
+        topic_model_text=text,
         abstract_excerpt=text,
     )
 
@@ -67,10 +69,18 @@ def test_run_embedding_analysis_writes_artifacts(monkeypatch, tmp_path: Path) ->
                     "provider": "openai-compatible",
                     "base_url": config.base_url,
                     "model": config.model,
+                    "embedding_strategy": "chunked-mean-pool-v1",
+                    "max_chunk_chars": config.max_chunk_chars,
+                    "chunk_count": len(docs),
                     "document_count": len(docs),
                     "dimensions": 2,
                     "documents": [
-                        {"paper_id": doc.paper_id, "text_sha256": doc.text_sha256}
+                        {
+                            "paper_id": doc.paper_id,
+                            "text_sha256": doc.text_sha256,
+                            "chunk_count": 1,
+                            "chunk_char_counts": [len(doc.embedding_text)],
+                        }
                         for doc in docs
                     ],
                 },

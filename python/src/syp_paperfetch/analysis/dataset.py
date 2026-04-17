@@ -150,7 +150,20 @@ BOILERPLATE_MARKERS = (
 )
 HEADER_KEYWORDS = ("conference", "proceedings", "journal", "arxiv", "doi")
 REFERENCE_HEADINGS = {"references", "bibliography", "works cited", "reference"}
+TRAILING_SECTION_HEADINGS = REFERENCE_HEADINGS | {
+    "acknowledgements",
+    "acknowledgments",
+    "appendix",
+    "appendices",
+    "supplementary material",
+    "supplementary materials",
+}
 ALPHA_TOKEN_RE = re.compile(r"[A-Za-z]+")
+INLINE_NUMERIC_CITATION_RE = re.compile(r"\[(?:\d+(?:\s*[-,]\s*\d+)*)\]")
+INLINE_AUTHOR_YEAR_CITATION_RE = re.compile(
+    r"\((?:[^()]{0,80}\b(?:19|20)\d{2}[a-z]?(?:;[^()]*)?)\)"
+)
+SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 
 
 def build_analysis_corpus(
@@ -177,11 +190,13 @@ def build_analysis_corpus(
             extraction_error = f"{type(exc).__name__}: {exc}"
 
         extraction_source = "pdf"
-        embedding_body = preprocess_for_embedding(normalized_text)
+        embedding_body = clean_for_embedding_prose(normalized_text)
+        topic_model_text = clean_for_topic_model(normalized_text)
         if not embedding_body:
             extraction_source = "abstract_fallback"
             normalized_text = normalize_text(paper.abstract_excerpt)
-            embedding_body = preprocess_for_embedding(normalized_text)
+            embedding_body = clean_for_embedding_prose(normalized_text)
+            topic_model_text = clean_for_topic_model(normalized_text)
 
         embedding_text = build_embedding_text(
             title=paper.title,
@@ -201,6 +216,13 @@ def build_analysis_corpus(
                 extraction_source=extraction_source,
                 extracted_text=normalized_text,
                 embedding_text=embedding_text,
+                embedding_body=embedding_body,
+                embedding_source_text=build_embedding_text(
+                    title=paper.title,
+                    body=embedding_body,
+                    max_chars=None,
+                ),
+                topic_model_text=topic_model_text,
                 abstract_excerpt=paper.abstract_excerpt,
                 extraction_error=extraction_error,
             )
@@ -255,8 +277,23 @@ def normalize_text(value: str) -> str:
 
 
 def preprocess_for_embedding(raw: str) -> str:
+    return clean_for_topic_model(raw)
+
+
+def clean_for_embedding_prose(raw: str) -> str:
     lines = prepare_lines(raw)
-    prose = "\n".join(lines)
+    paragraphs: list[str] = []
+    for line in lines:
+        cleaned = clean_prose_paragraph(line)
+        if not cleaned or looks_like_noise_paragraph(cleaned):
+            continue
+        paragraphs.append(cleaned)
+    return "\n\n".join(paragraphs)
+
+
+def clean_for_topic_model(raw: str) -> str:
+    prose = clean_for_embedding_prose(raw)
+    lines = [line for line in prose.splitlines() if line.strip()] if prose else prepare_lines(raw)
 
     seen_phrases: set[str] = set()
     phrases: list[str] = []
@@ -287,6 +324,41 @@ def preprocess_for_embedding(raw: str) -> str:
     return format_terms(phrases, words)
 
 
+def clean_prose_paragraph(paragraph: str) -> str:
+    if looks_like_heading(paragraph):
+        return clean_line(paragraph)
+
+    cleaned = INLINE_NUMERIC_CITATION_RE.sub(" ", paragraph)
+    cleaned = INLINE_AUTHOR_YEAR_CITATION_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,;")
+    return cleaned
+
+
+def looks_like_noise_paragraph(paragraph: str) -> bool:
+    if not paragraph:
+        return True
+    if looks_like_heading(paragraph):
+        return False
+
+    alpha_count = sum(character.isalpha() for character in paragraph)
+    digit_count = sum(character.isdigit() for character in paragraph)
+    symbol_count = sum(
+        not character.isalnum() and not character.isspace() for character in paragraph
+    )
+    token_count = len(paragraph.split())
+    alpha_tokens_count = len(alpha_tokens(paragraph))
+
+    if alpha_count == 0 or alpha_tokens_count == 0:
+        return True
+    if "|" in paragraph:
+        return True
+    if token_count >= 4 and (digit_count + symbol_count) > alpha_count:
+        return True
+    if len(paragraph) >= 80 and alpha_tokens_count < 4:
+        return True
+    return False
+
+
 def prepare_lines(input_text: str) -> list[str]:
     raw_lines = [clean_line(line) for line in input_text.splitlines()]
     counts = Counter(normalize_line_for_match(line) for line in raw_lines if line)
@@ -306,7 +378,7 @@ def prepare_lines(input_text: str) -> list[str]:
         if should_drop_line(line, normalized, counts.get(normalized, 0)):
             continue
 
-        if normalized in REFERENCE_HEADINGS:
+        if normalized in TRAILING_SECTION_HEADINGS:
             saw_references = True
             continue
 
@@ -357,7 +429,11 @@ def looks_like_repeated_header_footer(line: str, normalized: str) -> bool:
     char_count = len(line)
     has_digit = any(character.isdigit() for character in line)
     has_header_keyword = any(keyword in normalized for keyword in HEADER_KEYWORDS)
-    return (has_digit or has_header_keyword) and char_count <= 80 and word_count <= 8
+    return (
+        char_count <= 80
+        and word_count <= 8
+        and (has_digit or has_header_keyword or looks_like_heading(line))
+    )
 
 
 def merge_wrapped_lines(lines: list[str]) -> list[str]:
@@ -511,15 +587,83 @@ def format_terms(phrases: list[str], words: list[str]) -> str:
     return "\n".join(sections)
 
 
-def build_embedding_text(*, title: str, body: str, max_chars: int) -> str:
+def build_embedding_text(*, title: str, body: str, max_chars: int | None) -> str:
     title_text = clean_line(title)
-    body_text = clean_line(body) if "\n" not in body else body.strip()
+    body_text = "\n\n".join(clean_line(paragraph) for paragraph in body.split("\n\n") if clean_line(paragraph))
     if not body_text:
         body_text = "(no extractable text available)"
-    payload = f"Title: {title_text}\n\nTerms:\n{body_text}".strip()
-    if len(payload) <= max_chars:
+    payload = f"Title: {title_text}\n\nContent:\n{body_text}".strip()
+    if max_chars is None or len(payload) <= max_chars:
         return payload
     return f"{payload[: max_chars - 1]}…"
+
+
+def split_prose_into_segments(body: str, *, max_chars: int) -> list[str]:
+    paragraphs = [paragraph.strip() for paragraph in body.split("\n\n") if paragraph.strip()]
+    if not paragraphs:
+        return []
+
+    segments: list[str] = []
+    current: list[str] = []
+    current_length = 0
+    for paragraph in paragraphs:
+        for part in split_paragraph(paragraph, max_chars=max_chars):
+            addition = len(part) + (2 if current else 0)
+            if current and current_length + addition > max_chars:
+                segments.append("\n\n".join(current))
+                current = [part]
+                current_length = len(part)
+            else:
+                current.append(part)
+                current_length += addition
+
+    if current:
+        segments.append("\n\n".join(current))
+    return segments
+
+
+def split_paragraph(paragraph: str, *, max_chars: int) -> list[str]:
+    if len(paragraph) <= max_chars:
+        return [paragraph]
+
+    sentences = SENTENCE_BOUNDARY_RE.split(paragraph)
+    if len(sentences) == 1:
+        return hard_wrap_text(paragraph, max_chars=max_chars)
+
+    parts: list[str] = []
+    current = ""
+    for sentence in sentences:
+        candidate = sentence if not current else f"{current} {sentence}"
+        if len(candidate) <= max_chars:
+            current = candidate
+            continue
+        if current:
+            parts.append(current)
+            current = ""
+        if len(sentence) <= max_chars:
+            current = sentence
+        else:
+            parts.extend(hard_wrap_text(sentence, max_chars=max_chars))
+
+    if current:
+        parts.append(current)
+    return parts
+
+
+def hard_wrap_text(value: str, *, max_chars: int) -> list[str]:
+    chunks: list[str] = []
+    remaining = value.strip()
+    while remaining:
+        if len(remaining) <= max_chars:
+            chunks.append(remaining)
+            break
+
+        split_at = remaining.rfind(" ", 0, max_chars)
+        if split_at <= 0:
+            split_at = max_chars
+        chunks.append(remaining[:split_at].strip())
+        remaining = remaining[split_at:].strip()
+    return chunks
 
 
 def _char_at(characters: list[str], index: int) -> str | None:

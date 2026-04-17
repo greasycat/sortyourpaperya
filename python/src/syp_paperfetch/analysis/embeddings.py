@@ -7,7 +7,10 @@ from typing import Any
 import numpy as np
 from openai import OpenAI
 
+from .dataset import build_embedding_text, split_prose_into_segments
 from .models import AnalysisDocument, EmbeddingArtifacts, EmbeddingClientConfig
+
+EMBEDDING_STRATEGY = "chunked-mean-pool-v1"
 
 
 def embed_documents(
@@ -32,38 +35,83 @@ def embed_documents(
             loaded_from_cache=True,
         )
 
+    chunk_plan = [_chunk_document(document, config=config) for document in documents]
+    chunk_texts = [chunk for chunks in chunk_plan for chunk in chunks]
     client = _build_client(config)
-    vectors: list[list[float]] = []
-    for start in range(0, len(documents), config.batch_size):
-        batch = documents[start : start + config.batch_size]
-        vectors.extend(
-            _request_embeddings(
-                client,
-                config=config,
-                texts=[document.embedding_text for document in batch],
-            )
-        )
+    chunk_vectors: list[list[float]] = []
 
-    matrix = np.asarray(vectors, dtype=np.float32)
+    for start in range(0, len(chunk_texts), config.batch_size):
+        batch = chunk_texts[start : start + config.batch_size]
+        chunk_vectors.extend(_request_embeddings(client, config=config, texts=batch))
+
+    matrix = _pool_chunk_vectors(chunk_plan, chunk_vectors)
     metadata = {
         "provider": "openai-compatible",
         "base_url": config.base_url,
         "model": config.model,
+        "embedding_strategy": EMBEDDING_STRATEGY,
+        "max_chunk_chars": config.max_chunk_chars,
         "document_count": len(documents),
+        "chunk_count": len(chunk_texts),
         "dimensions": int(matrix.shape[1]) if matrix.ndim == 2 and matrix.size else 0,
         "documents": [
             {
                 "paper_id": document.paper_id,
                 "text_sha256": document.text_sha256,
                 "embedding_char_count": document.embedding_char_count,
+                "chunk_count": len(chunks),
+                "chunk_char_counts": [len(chunk) for chunk in chunks],
             }
-            for document in documents
+            for document, chunks in zip(documents, chunk_plan, strict=True)
         ],
     }
 
     np.save(matrix_path, matrix)
     metadata_path.write_text(json.dumps(metadata, indent=2, sort_keys=True), encoding="utf-8")
     return EmbeddingArtifacts(matrix=matrix, metadata=metadata, loaded_from_cache=False)
+
+
+def _chunk_document(
+    document: AnalysisDocument,
+    *,
+    config: EmbeddingClientConfig,
+) -> list[str]:
+    title_prefix = f"Title: {document.title}\n\nContent:\n"
+    body_limit = max(64, config.max_chunk_chars - len(title_prefix))
+    segments = split_prose_into_segments(document.embedding_body, max_chars=body_limit)
+    if not segments:
+        return [
+            build_embedding_text(
+                title=document.title,
+                body=document.embedding_body or document.abstract_excerpt,
+                max_chars=config.max_chunk_chars,
+            )
+        ]
+    return [
+        build_embedding_text(title=document.title, body=segment, max_chars=config.max_chunk_chars)
+        for segment in segments
+    ]
+
+
+def _pool_chunk_vectors(
+    chunk_plan: list[list[str]],
+    chunk_vectors: list[list[float]],
+) -> np.ndarray:
+    vectors: list[np.ndarray] = []
+    offset = 0
+    for chunks in chunk_plan:
+        document_vectors = np.asarray(
+            chunk_vectors[offset : offset + len(chunks)],
+            dtype=np.float32,
+        )
+        if document_vectors.size == 0:
+            raise ValueError("document chunk plan produced no vectors")
+        vectors.append(document_vectors.mean(axis=0))
+        offset += len(chunks)
+
+    if offset != len(chunk_vectors):
+        raise ValueError("unused chunk vectors remained after pooling")
+    return np.asarray(vectors, dtype=np.float32)
 
 
 def _request_embeddings(
@@ -119,6 +167,10 @@ def _is_cache_compatible(
     documents: list[AnalysisDocument],
 ) -> bool:
     if metadata.get("base_url") != config.base_url or metadata.get("model") != config.model:
+        return False
+    if metadata.get("embedding_strategy") != EMBEDDING_STRATEGY:
+        return False
+    if metadata.get("max_chunk_chars") != config.max_chunk_chars:
         return False
 
     cached_documents = metadata.get("documents")

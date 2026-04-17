@@ -5,7 +5,12 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from syp_paperfetch.analysis.embeddings import _build_client, _request_embeddings, embed_documents
+from syp_paperfetch.analysis.embeddings import (
+    _build_client,
+    _chunk_document,
+    _request_embeddings,
+    embed_documents,
+)
 from syp_paperfetch.analysis.models import AnalysisDocument, EmbeddingClientConfig
 
 
@@ -73,7 +78,9 @@ def test_embed_documents_uses_cache(monkeypatch, tmp_path: Path) -> None:
             pdf_path=tmp_path / "paper-1.pdf",
             extraction_source="pdf",
             extracted_text="doc 1 text",
-            embedding_text="Title: Doc 1\n\nFull text:\ndoc 1 text",
+            embedding_text="Title: Doc 1\n\nContent:\ndoc 1 text",
+            embedding_body="doc 1 text",
+            topic_model_text="doc 1 text",
             abstract_excerpt="doc 1 text",
         ),
         AnalysisDocument.from_embedding_text(
@@ -87,7 +94,9 @@ def test_embed_documents_uses_cache(monkeypatch, tmp_path: Path) -> None:
             pdf_path=tmp_path / "paper-2.pdf",
             extraction_source="pdf",
             extracted_text="doc 2 text",
-            embedding_text="Title: Doc 2\n\nFull text:\ndoc 2 text",
+            embedding_text="Title: Doc 2\n\nContent:\ndoc 2 text",
+            embedding_body="doc 2 text",
+            topic_model_text="doc 2 text",
             abstract_excerpt="doc 2 text",
         ),
     ]
@@ -116,3 +125,39 @@ def test_embed_documents_uses_cache(monkeypatch, tmp_path: Path) -> None:
     assert first.loaded_from_cache is False
     assert second.loaded_from_cache is True
     assert np.array_equal(first.matrix, second.matrix)
+
+
+def test_chunk_document_splits_long_prose() -> None:
+    document = AnalysisDocument.from_embedding_text(
+        paper_id="paper-1",
+        arxiv_id="1",
+        title="Doc 1",
+        category="A",
+        subcategory="A.1",
+        selection_bucket="top",
+        source_splits=["test"],
+        pdf_path=Path("/tmp/paper-1.pdf"),
+        extraction_source="pdf",
+        extracted_text="irrelevant",
+        embedding_text="Title: Doc 1\n\nContent:\nplaceholder",
+        embedding_body=(
+            "Abstract paragraph about representation learning and embeddings.\n\n"
+            "Long methods paragraph describing graph neural network message passing and"
+            " transfer learning across benchmarks.\n\n"
+            "Conclusion paragraph about cluster quality and topic stability."
+        ),
+        topic_model_text="representation learning embeddings graph networks",
+        abstract_excerpt="irrelevant",
+    )
+    config = EmbeddingClientConfig(
+        base_url="https://example.test/v1",
+        model="text-embedding-3-small",
+        api_key="secret",
+        max_chunk_chars=120,
+    )
+
+    chunks = _chunk_document(document, config=config)
+
+    assert len(chunks) >= 2
+    assert all(len(chunk) <= 120 for chunk in chunks)
+    assert all(chunk.startswith("Title: Doc 1") for chunk in chunks)

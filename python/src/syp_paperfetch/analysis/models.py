@@ -26,8 +26,11 @@ class AnalysisDocument:
     extraction_source: str
     extracted_char_count: int
     embedding_char_count: int
+    topic_model_char_count: int
     text_sha256: str
+    embedding_body: str
     embedding_text: str
+    topic_model_text: str
     abstract_excerpt: str
     extraction_error: str | None = None
 
@@ -47,8 +50,14 @@ class AnalysisDocument:
         extracted_text: str,
         embedding_text: str,
         abstract_excerpt: str,
+        embedding_body: str | None = None,
+        embedding_source_text: str | None = None,
+        topic_model_text: str | None = None,
         extraction_error: str | None = None,
     ) -> "AnalysisDocument":
+        source_text = embedding_source_text or embedding_text
+        body_text = embedding_body if embedding_body is not None else extracted_text
+        topic_text = topic_model_text if topic_model_text is not None else extracted_text
         return cls(
             paper_id=paper_id,
             arxiv_id=arxiv_id,
@@ -60,9 +69,12 @@ class AnalysisDocument:
             pdf_path=pdf_path,
             extraction_source=extraction_source,
             extracted_char_count=len(extracted_text),
-            embedding_char_count=len(embedding_text),
-            text_sha256=_hash_text(embedding_text),
+            embedding_char_count=len(source_text),
+            topic_model_char_count=len(topic_text),
+            text_sha256=_hash_text(source_text),
+            embedding_body=body_text,
             embedding_text=embedding_text,
+            topic_model_text=topic_text,
             abstract_excerpt=abstract_excerpt,
             extraction_error=extraction_error,
         )
@@ -79,6 +91,7 @@ class EmbeddingClientConfig:
     model: str
     api_key: str
     batch_size: int = 16
+    max_chunk_chars: int = 4_000
     timeout_seconds: float = 60.0
     max_retries: int = 3
 
@@ -93,6 +106,7 @@ class EmbeddingClientConfig:
             "base_url": self.base_url,
             "model": self.model,
             "batch_size": self.batch_size,
+            "max_chunk_chars": self.max_chunk_chars,
             "timeout_seconds": self.timeout_seconds,
             "max_retries": self.max_retries,
             "cache_key": self.cache_key,

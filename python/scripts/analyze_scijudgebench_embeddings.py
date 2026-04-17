@@ -10,6 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST_PATH = REPO_ROOT / "assets" / "testsets" / "scijudgebench-diverse.toml"
 DEFAULT_FORCE_DOWNLOAD = False
 DEFAULT_MAX_EMBEDDING_CHARS = 24_000
+DEFAULT_MAX_EMBEDDING_CHUNK_CHARS = 4_000
 DEFAULT_LDA_TOPICS = 4
 
 
@@ -18,6 +19,12 @@ def main() -> None:
         base_url=_required_env("SYP_EMBEDDING_BASE_URL"),
         model=_required_env("SYP_EMBEDDING_MODEL"),
         api_key=_required_env("SYP_EMBEDDING_API_KEY"),
+        max_chunk_chars=int(
+            os.environ.get(
+                "SYP_ANALYSIS_MAX_EMBEDDING_CHUNK_CHARS",
+                str(DEFAULT_MAX_EMBEDDING_CHUNK_CHARS),
+            )
+        ),
     )
     manifest_path = Path(os.environ.get("SYP_ANALYSIS_MANIFEST_PATH", DEFAULT_MANIFEST_PATH))
     output_root = os.environ.get("SYP_ANALYSIS_OUTPUT_DIR")

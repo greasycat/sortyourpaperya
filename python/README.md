@@ -24,5 +24,6 @@ The analysis script reads these environment variables:
 - `SYP_ANALYSIS_MANIFEST_PATH` (optional override)
 - `SYP_ANALYSIS_OUTPUT_DIR` (optional override)
 - `SYP_ANALYSIS_FORCE_DOWNLOAD` (optional boolean)
-- `SYP_ANALYSIS_MAX_EMBEDDING_CHARS` (optional integer, default `24000`)
+- `SYP_ANALYSIS_MAX_EMBEDDING_CHARS` (optional integer preview cap for stored cleaned prose, default `24000`)
+- `SYP_ANALYSIS_MAX_EMBEDDING_CHUNK_CHARS` (optional integer chunk size for embedding requests, default `4000`)
 - `SYP_ANALYSIS_LDA_TOPICS` (optional integer, default `4`)

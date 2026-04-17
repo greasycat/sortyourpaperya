@@ -21,7 +21,7 @@ def fit_lda_topics(
 ) -> LdaTopicResult:
     vectorizer = CountVectorizer(stop_words="english", min_df=2, max_df=0.8)
     document_term_matrix = vectorizer.fit_transform(
-        [document.embedding_text for document in documents]
+        [document.topic_model_text for document in documents]
     )
     if document_term_matrix.shape[1] == 0:
         raise ValueError("LDA vectorizer produced no features")
