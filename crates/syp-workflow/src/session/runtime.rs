@@ -306,7 +306,7 @@ fn discover_output_stage(
         verbosity,
         "discover-output",
         format!(
-            "rebuild mode: scanning existing output {}",
+            "overwrite-output mode: scanning existing output {}",
             config.output.display()
         ),
     );

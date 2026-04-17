@@ -232,7 +232,7 @@ impl RunForm {
             labeled_value_line(
                 "Output",
                 &format!(
-                    "rebuild {} | quiet {} | {}",
+                    "overwrite {} | quiet {} | {}",
                     bool_label(self.rebuild),
                     bool_label(self.quiet),
                     self.verbosity.label()

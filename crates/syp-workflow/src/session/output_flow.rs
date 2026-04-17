@@ -365,7 +365,7 @@ pub(super) fn pick_snapshot_for_mode(snapshot: &OutputSnapshot, rebuild: bool) -
         OutputSnapshot {
             is_empty: true,
             existing_folders: vec![".".to_string()],
-            tree_map: "<rebuild-mode: ignore existing tree>".to_string(),
+            tree_map: "<overwrite-output mode: ignore existing tree>".to_string(),
         }
     } else {
         snapshot.clone()

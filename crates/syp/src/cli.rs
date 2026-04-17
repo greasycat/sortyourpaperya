@@ -181,7 +181,13 @@ pub struct CliArgs {
     #[arg(long)]
     pub reference_top_k: Option<usize>,
 
-    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    #[arg(
+        long = "use-output-folders-as-hints",
+        alias = "use-current-folder-tree",
+        num_args = 0..=1,
+        default_missing_value = "true",
+        help = "Feed existing output folder names into taxonomy merge as optional naming hints"
+    )]
     pub use_current_folder_tree: Option<bool>,
 
     #[arg(long)]
@@ -208,7 +214,14 @@ pub struct CliArgs {
     #[arg(long)]
     pub placement_min_reference_support: Option<usize>,
 
-    #[arg(short = 'R', long, num_args = 0..=1, default_missing_value = "true")]
+    #[arg(
+        short = 'R',
+        long = "overwrite-output-folder",
+        alias = "rebuild",
+        num_args = 0..=1,
+        default_missing_value = "true",
+        help = "Scan PDFs already in the output folder, ignore the current tree shape, and rebuild taxonomy before classifying"
+    )]
     pub rebuild: Option<bool>,
 
     #[arg(short = 'a', long, action = ArgAction::SetTrue)]
@@ -556,6 +569,18 @@ mod tests {
         let cli = Cli::parse_from(["syp", "--debug"]);
 
         assert!(cli.run.debug);
+    }
+
+    #[test]
+    fn parses_renamed_output_flags_on_root_run_args() {
+        let cli = Cli::parse_from([
+            "syp",
+            "--use-output-folders-as-hints",
+            "--overwrite-output-folder",
+        ]);
+
+        assert_eq!(cli.run.use_current_folder_tree, Some(true));
+        assert_eq!(cli.run.rebuild, Some(true));
     }
 
     #[test]

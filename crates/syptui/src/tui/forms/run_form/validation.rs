@@ -200,7 +200,7 @@ impl RunForm {
             issues.push(ValidationIssue {
                 field: Some(11),
                 severity: ValidationSeverity::Warning,
-                message: "Rebuild + apply will reclassify against a rebuilt taxonomy and then move files."
+                message: "Overwrite Output Folder + apply will reclassify against a rebuilt taxonomy and then move files."
                     .to_string(),
             });
         }
@@ -209,7 +209,7 @@ impl RunForm {
             issues.push(ValidationIssue {
                 field: Some(22),
                 severity: ValidationSeverity::Info,
-                message: "Rebuild ignores the current output tree, so this taxonomy hint will be inactive."
+                message: "Overwrite Output Folder ignores the current output tree, so these folder-name hints will be inactive."
                     .to_string(),
             });
         }

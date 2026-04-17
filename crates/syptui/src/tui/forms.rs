@@ -78,8 +78,8 @@ const RUN_FIELDS: [RunFieldDescriptor; 24] = [
     },
     RunFieldDescriptor {
         key: "rebuild",
-        label: "Rebuild Output",
-        help: "Ignore the current output tree and rebuild taxonomy before classifying.",
+        label: "Overwrite Output Folder",
+        help: "Scan PDFs already in the output folder, ignore the current tree shape, and rebuild taxonomy before classifying.",
     },
     RunFieldDescriptor {
         key: "apply",
@@ -133,8 +133,8 @@ const RUN_FIELDS: [RunFieldDescriptor; 24] = [
     },
     RunFieldDescriptor {
         key: "use_current_folder_tree",
-        label: "Use Current Folder Tree",
-        help: "Feed the existing output folder tree into taxonomy merge as optional naming guidance.",
+        label: "Use Output Folders As Hints",
+        help: "Feed existing output folder names into taxonomy merge as optional naming hints.",
     },
     RunFieldDescriptor {
         key: "run_button",
