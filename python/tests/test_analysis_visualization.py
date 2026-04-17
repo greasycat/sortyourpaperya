@@ -8,6 +8,7 @@ from syp_paperfetch.analysis.models import AnalysisDocument, ClusteringRunResult
 from syp_paperfetch.analysis.topics import fit_lda_topics
 from syp_paperfetch.analysis.visualization import (
     build_agglomerative_hierarchy_view,
+    build_agglomerative_hierarchy_html,
     build_best_cluster_assignments,
     build_markmap_html,
     render_markmap_markdown,
@@ -252,9 +253,17 @@ def test_agglomerative_hierarchy_rendering_includes_nested_flat_clusters() -> No
         hierarchy_view,
         title="Agglomerative Tree",
     )
+    html = build_agglomerative_hierarchy_html(
+        hierarchy_view=hierarchy_view,
+        page_title="Agglomerative Tree",
+    )
 
     assert "## Whole Hierarchy Tree" in markdown
     assert "Flat Cluster 0" in markdown
     assert "Flat Cluster 1" in markdown
+    assert "- Visible groups at cut: 2" in markdown
     assert "doc-1 | Computer Science | flat cluster 0" in markdown
     assert "doc-4 | Physics | flat cluster 1" in markdown
+    assert 'id="cut-height"' in html
+    assert "Distance cut slider" in html
+    assert "Visible groups" in html

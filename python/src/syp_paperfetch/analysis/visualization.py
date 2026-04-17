@@ -219,6 +219,11 @@ def build_agglomerative_hierarchy_view(
         flat_cluster_by_paper_id=flat_cluster_by_paper_id,
         cluster_leaf_sets=cluster_leaf_sets,
     )
+    max_height = float(tree["height"]) if tree["node_type"] == "branch" else 0.0
+    default_cut_height = _default_cut_height_for_cluster_count(
+        tree,
+        target_clusters=int(run["non_noise_cluster_count"]),
+    )
 
     return {
         "name": agglomerative_winner["name"],
@@ -236,6 +241,9 @@ def build_agglomerative_hierarchy_view(
             }
             for topic_id, terms in sorted(lda_topics.items())
         ],
+        "max_height": max_height,
+        "default_cut_height": default_cut_height,
+        "default_visible_cluster_count": _count_visible_groups(tree, default_cut_height),
         "tree": tree,
     }
 
@@ -244,6 +252,7 @@ def render_agglomerative_hierarchy_markdown(
     hierarchy_view: dict[str, object],
     *,
     title: str,
+    cut_height: float | None = None,
 ) -> str:
     run = hierarchy_view["run"]
     source = hierarchy_view["tree_source"]
@@ -251,6 +260,15 @@ def render_agglomerative_hierarchy_markdown(
         int(item["topic_id"]): item["top_terms"]
         for item in hierarchy_view.get("lda_topics", [])
     }
+    effective_cut_height = (
+        float(hierarchy_view["default_cut_height"])
+        if cut_height is None
+        else float(cut_height)
+    )
+    visible_group_count = _count_visible_groups(
+        hierarchy_view["tree"],
+        effective_cut_height,
+    )
 
     lines = [
         f"# {title}",
@@ -264,6 +282,8 @@ def render_agglomerative_hierarchy_markdown(
         f"- Noise fraction: {run['noise_fraction']:.4f}",
         f"- Flat clusters at selected cut: {run['non_noise_cluster_count']}",
         f"- Hierarchy rebuild: {source['linkage']} linkage with {source['metric']} distance",
+        f"- Cut height: {effective_cut_height:.3f}",
+        f"- Visible groups at cut: {visible_group_count}",
     ]
     if source.get("graph_constraint_relaxed"):
         lines.append(
@@ -276,6 +296,7 @@ def render_agglomerative_hierarchy_markdown(
         hierarchy_view["tree"],
         lda_topics=lda_topics,
         depth=0,
+        cut_height=effective_cut_height,
     )
     return "\n".join(lines) + "\n"
 
@@ -460,27 +481,369 @@ def write_agglomerative_hierarchy_html(
     hierarchy_view: dict[str, object],
     title: str,
 ) -> None:
-    markdown = render_agglomerative_hierarchy_markdown(hierarchy_view, title=title)
-    html = build_markmap_html_panel(
-        markdown=markdown,
-        page_title=title,
-        description=(
-            "Nested mind map for the strongest agglomerative run. Each branch shows how "
-            "the winner's flat cut sits inside the full linkage tree, so you can inspect "
-            "deeper splits beyond the selected cluster count."
-        ),
-        chips=[
-            "Best agglomerative only",
-            "Flat cut + full tree",
-            "Branch metadata",
-            "Paper-title leaves",
-        ],
-        hint=(
-            "Branch labels summarize subtree size, merge height, dominant categories, "
-            "and whether a branch exactly matches one of the final flat clusters."
-        ),
-    )
+    html = build_agglomerative_hierarchy_html(hierarchy_view=hierarchy_view, page_title=title)
     output_path.write_text(html, encoding="utf-8")
+
+
+def build_agglomerative_hierarchy_html(
+    *,
+    hierarchy_view: dict[str, object],
+    page_title: str,
+) -> str:
+    escaped_title = escape(page_title)
+    hierarchy_json = json.dumps(hierarchy_view)
+    max_height = float(hierarchy_view["max_height"])
+    default_cut_height = float(hierarchy_view["default_cut_height"])
+    slider_step = max(max_height / 400.0, 0.001)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{escaped_title}</title>
+    <style>
+      :root {{
+        color-scheme: light;
+        --bg: #f5f1e8;
+        --panel: rgba(255, 253, 249, 0.9);
+        --ink: #1d1d1b;
+        --muted: #685f55;
+        --line: rgba(29, 29, 27, 0.12);
+        --accent: #b4472f;
+      }}
+      * {{ box-sizing: border-box; }}
+      body {{
+        margin: 0;
+        font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+        color: var(--ink);
+        background:
+          radial-gradient(circle at top left, rgba(180, 71, 47, 0.16), transparent 28%),
+          radial-gradient(circle at top right, rgba(31, 88, 132, 0.14), transparent 24%),
+          linear-gradient(180deg, #f8f3ea 0%, #efe8dc 100%);
+        min-height: 100vh;
+      }}
+      main {{
+        display: grid;
+        grid-template-columns: 360px minmax(0, 1fr);
+        gap: 1rem;
+        min-height: 100vh;
+        padding: 1rem;
+      }}
+      aside, section {{
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        box-shadow: 0 20px 40px rgba(31, 28, 24, 0.08);
+        backdrop-filter: blur(6px);
+      }}
+      aside {{
+        padding: 1.25rem;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+      }}
+      section {{
+        padding: 0.75rem;
+        position: relative;
+      }}
+      h1 {{
+        margin: 0;
+        font-family: "IBM Plex Serif", Georgia, serif;
+        font-size: 1.8rem;
+        line-height: 1.1;
+      }}
+      p {{
+        margin: 0.4rem 0;
+        color: var(--muted);
+        line-height: 1.45;
+      }}
+      .chip {{
+        display: inline-block;
+        margin: 0.25rem 0.35rem 0 0;
+        padding: 0.35rem 0.6rem;
+        border-radius: 999px;
+        background: rgba(180, 71, 47, 0.1);
+        color: var(--accent);
+        font-size: 0.84rem;
+      }}
+      .control {{
+        padding: 0.85rem 0.95rem;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.45);
+      }}
+      .control label {{
+        display: block;
+        font-size: 0.92rem;
+        color: var(--muted);
+        margin-bottom: 0.5rem;
+      }}
+      .control input[type="range"] {{
+        width: 100%;
+      }}
+      .metric {{
+        font-variant-numeric: tabular-nums;
+        font-size: 0.95rem;
+        margin-top: 0.5rem;
+      }}
+      .metric strong {{
+        color: var(--ink);
+      }}
+      .markmap-shell {{
+        position: absolute;
+        inset: 0;
+        padding: 0.75rem;
+      }}
+      #markmap {{
+        width: 100%;
+        height: 100%;
+        border-radius: 14px;
+      }}
+      .hint {{
+        font-size: 0.86rem;
+      }}
+      .toolbar-slot {{
+        position: absolute;
+        right: 1.25rem;
+        bottom: 1.25rem;
+        z-index: 5;
+      }}
+      @media (max-width: 960px) {{
+        main {{
+          grid-template-columns: 1fr;
+        }}
+        section {{
+          min-height: 75vh;
+        }}
+      }}
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+    <script src="https://cdn.jsdelivr.net/npm/markmap-view"></script>
+    <script src="https://cdn.jsdelivr.net/npm/markmap-lib"></script>
+    <script src="https://cdn.jsdelivr.net/npm/markmap-toolbar"></script>
+  </head>
+  <body>
+    <main>
+      <aside>
+        <div>
+          <h1>{escaped_title}</h1>
+          <p>Interactive hierarchy view for the strongest agglomerative run. Move the cut-height slider to collapse or expand the dendrogram and inspect how paper groupings change.</p>
+          <div class="chip">Best agglomerative only</div>
+          <div class="chip">Distance cut slider</div>
+          <div class="chip">Branch metadata</div>
+          <div class="chip">Paper-title membership</div>
+        </div>
+        <div class="control">
+          <label for="cut-height">Cut height</label>
+          <input id="cut-height" type="range" min="0" max="{max_height:.6f}" value="{default_cut_height:.6f}" step="{slider_step:.6f}" />
+          <div class="metric"><strong>Selected distance:</strong> <span id="cut-height-value"></span></div>
+          <div class="metric"><strong>Visible groups:</strong> <span id="visible-group-count"></span></div>
+          <div class="metric"><strong>Reference flat cut:</strong> <span id="reference-flat-count">{int(hierarchy_view['run']['non_noise_cluster_count'])}</span></div>
+        </div>
+        <p class="hint">When a branch falls below the selected cut, it becomes a cut cluster and the map lists its category mix, topic mix, and paper titles as members of that group.</p>
+      </aside>
+      <section>
+        <div class="markmap-shell">
+          <svg id="markmap"></svg>
+        </div>
+        <div class="toolbar-slot" id="toolbar-slot"></div>
+      </section>
+    </main>
+    <script>
+      const hierarchyView = {hierarchy_json};
+      const slider = document.getElementById('cut-height');
+      const cutHeightValue = document.getElementById('cut-height-value');
+      const visibleGroupCount = document.getElementById('visible-group-count');
+      const svgEl = document.getElementById('markmap');
+      const toolbarSlot = document.getElementById('toolbar-slot');
+      const ldaTopics = Object.fromEntries(
+        (hierarchyView.lda_topics || []).map((item) => [Number(item.topic_id), item.top_terms]),
+      );
+      const transformer = new window.markmap.Transformer();
+      const loadCSS = window.markmap.loadCSS;
+      const loadJS = window.markmap.loadJS;
+      const Markmap = window.markmap.Markmap;
+      const Toolbar = window.markmap.Toolbar;
+      let mm = null;
+      let assetsLoaded = false;
+      let renderTicket = 0;
+
+      function escapeMarkdownText(value) {{
+        return String(value)
+          .replace(/\\\\/g, '\\\\\\\\')
+          .replace(/\\[/g, '\\\\[')
+          .replace(/\\]/g, '\\\\]')
+          .replace(/\\*/g, '\\\\*')
+          .replace(/_/g, '\\\\_')
+          .replace(/`/g, '\\\\`');
+      }}
+
+      function summarizeBreakdown(counts, limit = 2) {{
+        const entries = Object.entries(counts || {{}})
+          .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
+          .slice(0, limit);
+        if (!entries.length) return 'no categories';
+        return entries.map(([name, count]) => `${{escapeMarkdownText(name)}} ${{count}}`).join(', ');
+      }}
+
+      function summarizeTopicBreakdown(counts) {{
+        const entries = Object.entries(counts || {{}})
+          .map(([topicId, count]) => [Number(topicId), count])
+          .sort((a, b) => (b[1] - a[1]) || (a[0] - b[0]));
+        if (!entries.length) return '';
+        const [topicId, count] = entries[0];
+        const terms = (ldaTopics[topicId] || []).slice(0, 3).join(', ');
+        return terms ? `Topic ${{topicId}} (${{escapeMarkdownText(terms)}}) ${{count}}` : `Topic ${{topicId}} ${{count}}`;
+      }}
+
+      function formatLeaf(node) {{
+        return `${{escapeMarkdownText(node.title)}} | ${{escapeMarkdownText(node.category)}} | flat cluster ${{node.final_cluster_label}} | topic ${{node.dominant_topic}} | ${{escapeMarkdownText(node.arxiv_id)}}`;
+      }}
+
+      function formatBranch(node) {{
+        const label = node.flat_cluster_label !== null && node.flat_cluster_label !== undefined
+          ? `Flat Cluster ${{node.flat_cluster_label}}`
+          : `Branch N${{node.node_id}}`;
+        const topicSummary = summarizeTopicBreakdown(node.topic_breakdown);
+        const pieces = [
+          `${{node.paper_count}} papers`,
+          `h=${{Number(node.height).toFixed(3)}}`,
+          `${{Object.keys(node.final_cluster_breakdown || {{}}).length}} flat clusters`,
+          summarizeBreakdown(node.category_breakdown),
+        ];
+        if (topicSummary) pieces.push(topicSummary);
+        return `${{label}} | ${{pieces.join(' | ')}}`;
+      }}
+
+      function collectLeaves(node, output = []) {{
+        if (node.node_type === 'leaf') {{
+          output.push(node);
+          return output;
+        }}
+        for (const child of node.children || []) collectLeaves(child, output);
+        return output;
+      }}
+
+      function appendCutNode(lines, node, depth, cutHeight) {{
+        const prefix = '  '.repeat(depth) + '- ';
+        if (node.node_type === 'leaf') {{
+          lines.push(prefix + formatLeaf(node));
+          return;
+        }}
+        if (Number(node.height) <= cutHeight) {{
+          lines.push(prefix + formatBranch(node));
+          const categories = Object.entries(node.category_breakdown || {{}})
+            .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]));
+          if (categories.length) {{
+            lines.push('  '.repeat(depth + 1) + '- Category Mix');
+            for (const [name, count] of categories) {{
+              lines.push('  '.repeat(depth + 2) + `- ${{escapeMarkdownText(name)}}: ${{count}}`);
+            }}
+          }}
+          const topics = Object.entries(node.topic_breakdown || {{}})
+            .map(([topicId, count]) => [Number(topicId), count])
+            .sort((a, b) => (b[1] - a[1]) || (a[0] - b[0]));
+          if (topics.length) {{
+            lines.push('  '.repeat(depth + 1) + '- Topic Mix');
+            for (const [topicId, count] of topics) {{
+              const terms = (ldaTopics[topicId] || []).join(', ');
+              const suffix = terms ? ` | ${{escapeMarkdownText(terms)}}` : '';
+              lines.push('  '.repeat(depth + 2) + `- Topic ${{topicId}}: ${{count}}${{suffix}}`);
+            }}
+          }}
+          const leaves = collectLeaves(node).sort((a, b) => {{
+            const categoryCmp = String(a.category).localeCompare(String(b.category));
+            if (categoryCmp !== 0) return categoryCmp;
+            return String(a.title).localeCompare(String(b.title));
+          }});
+          if (leaves.length) {{
+            lines.push('  '.repeat(depth + 1) + `- Papers (${{leaves.length}})`);
+            for (const leaf of leaves) {{
+              lines.push('  '.repeat(depth + 2) + `- ${{formatLeaf(leaf)}}`);
+            }}
+          }}
+          return;
+        }}
+        lines.push(prefix + formatBranch(node));
+        for (const child of node.children || []) {{
+          appendCutNode(lines, child, depth + 1, cutHeight);
+        }}
+      }}
+
+      function countVisibleGroups(node, cutHeight) {{
+        if (node.node_type === 'leaf') return 1;
+        if (Number(node.height) <= cutHeight) return 1;
+        return (node.children || []).reduce((total, child) => total + countVisibleGroups(child, cutHeight), 0);
+      }}
+
+      function buildMarkdown(cutHeight) {{
+        const run = hierarchyView.run;
+        const source = hierarchyView.tree_source;
+        const lines = [
+          `# {escape(page_title)}` ,
+          `## ${{hierarchyView.name}}`,
+          `- Method: ${{run.method}}`,
+          `- Transform: ${{run.transform_name}}`,
+          `- Family: ${{run.method_family}}`,
+          `- Params: ${{JSON.stringify(run.params)}}`,
+          `- ARI: ${{Number(run.ari).toFixed(4)}}`,
+          `- NMI: ${{Number(run.nmi).toFixed(4)}}`,
+          `- Noise fraction: ${{Number(run.noise_fraction).toFixed(4)}}`,
+          `- Flat clusters at selected cut: ${{run.non_noise_cluster_count}}`,
+          `- Hierarchy rebuild: ${{source.linkage}} linkage with ${{source.metric}} distance`,
+          `- Cut height: ${{Number(cutHeight).toFixed(3)}}`,
+          `- Visible groups at cut: ${{countVisibleGroups(hierarchyView.tree, cutHeight)}}`,
+        ];
+        if (source.graph_constraint_relaxed) {{
+          lines.push('- Note: this winner used a graph-constrained flat cut; the hierarchy below rebuilds the same linkage on the saved transform without the graph constraint.');
+        }}
+        lines.push('', '## Whole Hierarchy Tree');
+        appendCutNode(lines, hierarchyView.tree, 0, cutHeight);
+        return lines.join('\\n') + '\\n';
+      }}
+
+      async function ensureAssets(markdown) {{
+        const transformed = transformer.transform(markdown);
+        const assets = transformer.getUsedAssets(transformed.features);
+        if (!assetsLoaded) {{
+          if (assets.styles) loadCSS(assets.styles);
+          if (assets.scripts) {{
+            await loadJS(assets.scripts, {{
+              getMarkmap: () => window.markmap,
+            }});
+          }}
+          assetsLoaded = true;
+        }}
+        return transformed.root;
+      }}
+
+      async function renderAtCut(cutHeight) {{
+        const ticket = ++renderTicket;
+        const markdown = buildMarkdown(cutHeight);
+        const root = await ensureAssets(markdown);
+        if (ticket !== renderTicket) return;
+        cutHeightValue.textContent = Number(cutHeight).toFixed(3);
+        visibleGroupCount.textContent = String(countVisibleGroups(hierarchyView.tree, cutHeight));
+        if (!mm) {{
+          mm = Markmap.create(svgEl, {{ duration: 0, maxInitialScale: 4 }}, root);
+          const toolbar = Toolbar.create(mm);
+          toolbar.el.style.position = 'static';
+          toolbarSlot.append(toolbar.el);
+        }} else {{
+          mm.setData(root);
+          mm.fit();
+        }}
+      }}
+
+      slider.addEventListener('input', (event) => {{
+        renderAtCut(Number(event.target.value));
+      }});
+
+      renderAtCut(Number(slider.value));
+    </script>
+  </body>
+</html>
+"""
 
 
 def _escape_markdown_text(value: str) -> str:
@@ -628,10 +991,21 @@ def _append_hierarchy_markdown(
     *,
     lda_topics: dict[int, list[str]],
     depth: int,
+    cut_height: float | None = None,
 ) -> None:
     prefix = "  " * depth + "- "
     if node["node_type"] == "leaf":
         lines.append(prefix + _format_hierarchy_leaf(node))
+        return
+
+    if cut_height is not None and float(node["height"]) <= cut_height:
+        lines.append(prefix + _format_hierarchy_branch(node, lda_topics=lda_topics))
+        _append_cut_cluster_details(
+            lines,
+            node,
+            lda_topics=lda_topics,
+            depth=depth + 1,
+        )
         return
 
     lines.append(prefix + _format_hierarchy_branch(node, lda_topics=lda_topics))
@@ -641,6 +1015,7 @@ def _append_hierarchy_markdown(
             child,
             lda_topics=lda_topics,
             depth=depth + 1,
+            cut_height=cut_height,
         )
 
 
@@ -686,6 +1061,117 @@ def _hierarchy_child_sort_key(node: dict[str, object]) -> tuple[int, int, str]:
         -1 if node.get("flat_cluster_label") is not None else 0,
         str(node["node_id"]),
     )
+
+
+def _append_cut_cluster_details(
+    lines: list[str],
+    node: dict[str, object],
+    *,
+    lda_topics: dict[int, list[str]],
+    depth: int,
+) -> None:
+    prefix = "  " * depth
+    category_counts = sorted(
+        node["category_breakdown"].items(),
+        key=lambda item: (-item[1], item[0]),
+    )
+    if category_counts:
+        lines.append(prefix + "- Category Mix")
+        for category, count in category_counts:
+            lines.append(
+                prefix + "  " + f"- {_escape_markdown_text(category)}: {count}"
+            )
+
+    topic_counts = sorted(
+        ((int(topic_id), count) for topic_id, count in node["topic_breakdown"].items()),
+        key=lambda item: (-item[1], item[0]),
+    )
+    if topic_counts:
+        lines.append(prefix + "- Topic Mix")
+        for topic_id, count in topic_counts:
+            topic_terms = ", ".join(lda_topics.get(topic_id, []))
+            suffix = f" | {_escape_markdown_text(topic_terms)}" if topic_terms else ""
+            lines.append(prefix + "  " + f"- Topic {topic_id}: {count}{suffix}")
+
+    leaves = sorted(
+        _collect_leaf_nodes(node),
+        key=lambda item: (str(item["category"]), str(item["title"]).lower()),
+    )
+    if leaves:
+        lines.append(prefix + f"- Papers ({len(leaves)})")
+        for leaf in leaves:
+            lines.append(prefix + "  " + f"- {_format_hierarchy_leaf(leaf)}")
+
+
+def _collect_leaf_nodes(node: dict[str, object]) -> list[dict[str, object]]:
+    if node["node_type"] == "leaf":
+        return [node]
+    leaves: list[dict[str, object]] = []
+    for child in node["children"]:
+        leaves.extend(_collect_leaf_nodes(child))
+    return leaves
+
+
+def _count_visible_groups(node: dict[str, object], cut_height: float) -> int:
+    if node["node_type"] == "leaf":
+        return 1
+    if float(node["height"]) <= cut_height:
+        return 1
+    return sum(_count_visible_groups(child, cut_height) for child in node["children"])
+
+
+def _default_cut_height_for_cluster_count(
+    node: dict[str, object],
+    *,
+    target_clusters: int,
+) -> float:
+    if node["node_type"] == "leaf":
+        return 0.0
+
+    candidate_heights = sorted({0.0, *list(_collect_branch_heights(node))})
+    matching = [
+        height
+        for height in candidate_heights
+        if _count_visible_groups(node, height) == target_clusters
+    ]
+    if matching:
+        flat_branch_heights = [
+            float(branch["height"])
+            for branch in _collect_branches(node)
+            if branch.get("flat_cluster_label") is not None
+        ]
+        if flat_branch_heights:
+            flat_height = max(flat_branch_heights)
+            if _count_visible_groups(node, flat_height) == target_clusters:
+                return flat_height
+        return matching[0]
+
+    ranked = sorted(
+        candidate_heights,
+        key=lambda height: (
+            abs(_count_visible_groups(node, height) - target_clusters),
+            height,
+        ),
+    )
+    return ranked[0] if ranked else 0.0
+
+
+def _collect_branch_heights(node: dict[str, object]) -> list[float]:
+    if node["node_type"] == "leaf":
+        return []
+    heights = [float(node["height"])]
+    for child in node["children"]:
+        heights.extend(_collect_branch_heights(child))
+    return heights
+
+
+def _collect_branches(node: dict[str, object]) -> list[dict[str, object]]:
+    if node["node_type"] == "leaf":
+        return []
+    branches = [node]
+    for child in node["children"]:
+        branches.extend(_collect_branches(child))
+    return branches
 
 
 def _summarize_breakdown(counts: dict[str, int], *, limit: int = 2) -> str:

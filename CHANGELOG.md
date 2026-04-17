@@ -1,3 +1,4 @@
+- Add a cut-height slider to the agglomerative hierarchy page so `vis_agg.html` can recompute visible groups client-side, collapse the dendrogram at different merge distances, and show paper membership for the current cut.
 - Add a dedicated `vis_agg.html` renderer for the best agglomerative winner so the analysis output can expose the full linkage tree, annotate where the flat cut lands, and show paper-title leaves for deeper manual categorization.
 - Add a best-agglomerative comparison lane to the Python cluster visualization so `vis.html` can show the strongest hierarchical contender side by side with the benchmark’s overall winner and label-recovery winner.
 - Broaden the Python embedding-analysis benchmark from PCA-only density clustering to a transform-aware mixed benchmark with raw/PCA/UMAP branches, graph/centroid/hierarchical/mixture methods, dual leaderboards, and richer cluster artifacts for visualization.
