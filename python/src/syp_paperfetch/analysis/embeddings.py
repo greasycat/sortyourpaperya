@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 from typing import Any
 
-import httpx
 import numpy as np
+from openai import OpenAI
 
 from .models import AnalysisDocument, EmbeddingArtifacts, EmbeddingClientConfig
 
@@ -33,17 +32,17 @@ def embed_documents(
             loaded_from_cache=True,
         )
 
+    client = _build_client(config)
     vectors: list[list[float]] = []
-    with httpx.Client(timeout=config.timeout_seconds) as client:
-        for start in range(0, len(documents), config.batch_size):
-            batch = documents[start : start + config.batch_size]
-            vectors.extend(
-                _request_embeddings(
-                    client,
-                    config=config,
-                    texts=[document.embedding_text for document in batch],
-                )
+    for start in range(0, len(documents), config.batch_size):
+        batch = documents[start : start + config.batch_size]
+        vectors.extend(
+            _request_embeddings(
+                client,
+                config=config,
+                texts=[document.embedding_text for document in batch],
             )
+        )
 
     matrix = np.asarray(vectors, dtype=np.float32)
     metadata = {
@@ -68,42 +67,19 @@ def embed_documents(
 
 
 def _request_embeddings(
-    client: httpx.Client,
+    client: OpenAI,
     *,
     config: EmbeddingClientConfig,
     texts: list[str],
 ) -> list[list[float]]:
-    url = f"{config.base_url.rstrip('/')}/embeddings"
-    headers = {
-        "Authorization": f"Bearer {config.api_key}",
-        "Content-Type": "application/json",
-    }
-    payload = {"model": config.model, "input": texts}
-
-    for attempt in range(config.max_retries + 1):
-        try:
-            response = client.post(url, headers=headers, json=payload)
-            if response.status_code in {429, 500, 502, 503, 504}:
-                raise httpx.HTTPStatusError(
-                    f"retryable status {response.status_code}",
-                    request=response.request,
-                    response=response,
-                )
-            response.raise_for_status()
-            raw = response.json()
-            embeddings = _parse_embeddings_response(raw)
-            if len(embeddings) != len(texts):
-                raise ValueError(
-                    "embedding response count "
-                    f"{len(embeddings)} did not match request count {len(texts)}"
-                )
-            return embeddings
-        except (httpx.HTTPError, ValueError) as exc:
-            if not _should_retry(exc) or attempt >= config.max_retries:
-                raise
-            time.sleep(2**attempt)
-
-    raise RuntimeError("unreachable: embedding request retry loop did not return")
+    response = client.embeddings.create(model=config.model, input=texts)
+    embeddings = _parse_embeddings_response(response.model_dump())
+    if len(embeddings) != len(texts):
+        raise ValueError(
+            "embedding response count "
+            f"{len(embeddings)} did not match request count {len(texts)}"
+        )
+    return embeddings
 
 
 def _parse_embeddings_response(payload: dict[str, Any]) -> list[list[float]]:
@@ -120,10 +96,13 @@ def _parse_embeddings_response(payload: dict[str, Any]) -> list[list[float]]:
     return embeddings
 
 
-def _should_retry(exc: Exception) -> bool:
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code in {429, 500, 502, 503, 504}
-    return isinstance(exc, (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError))
+def _build_client(config: EmbeddingClientConfig) -> OpenAI:
+    return OpenAI(
+        api_key=config.api_key,
+        base_url=config.base_url,
+        timeout=config.timeout_seconds,
+        max_retries=config.max_retries,
+    )
 
 
 def _load_cached_metadata(path: Path) -> dict[str, Any] | None:
