@@ -8,9 +8,21 @@ Common commands:
 
 ```bash
 uv run --project python paperfetch build-manifest
-uv run --project python paperfetch materialize ../assets/testsets/scijudgebench-diverse.toml
-uv run --project python paperfetch export ../assets/testsets/scijudgebench-diverse.toml ../tmp/scijudgebench
-uv run --project python --extra dev python -m pytest python/tests
+uv run --project python paperfetch materialize assets/testsets/scijudgebench-diverse.toml
+uv run --project python paperfetch export assets/testsets/scijudgebench-diverse.toml ./tmp/scijudgebench
+uv run --project python --extra analysis python python/scripts/analyze_scijudgebench_embeddings.py
+uv run --project python --extra analysis --extra dev python -m pytest python/tests
 ```
 
-By default, `materialize` and `export` use the shared repo-relative test-set cache from `../dev.toml`.
+By default, `materialize`, `export`, and the analysis script use the shared repo-relative test-set cache from `dev.toml`.
+
+The analysis script reads these environment variables:
+
+- `SYP_EMBEDDING_BASE_URL`
+- `SYP_EMBEDDING_MODEL`
+- `SYP_EMBEDDING_API_KEY`
+- `SYP_ANALYSIS_MANIFEST_PATH` (optional override)
+- `SYP_ANALYSIS_OUTPUT_DIR` (optional override)
+- `SYP_ANALYSIS_FORCE_DOWNLOAD` (optional boolean)
+- `SYP_ANALYSIS_MAX_EMBEDDING_CHARS` (optional integer, default `24000`)
+- `SYP_ANALYSIS_LDA_TOPICS` (optional integer, default `4`)

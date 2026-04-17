@@ -1,3 +1,4 @@
+- Add a Python embedding-analysis workflow that materializes the committed SciJudgeBench diverse set, extracts full PDF text with abstract fallback, benchmarks DBSCAN/OPTICS/HDBSCAN against top-level labels, and writes LDA/topic-quality artifacts plus plots for clustering review.
 - Let the session manager aggregate saved sessions across workspace directories so the TUI and session commands no longer hide runs just because they were created from a different working directory.
 - Clarify the placement-mode wording so it reads as a hard destination rule, not a duplicate of the separate output-folder hint toggle.
 - Open saved-session taxonomy review directly on the taxonomy tab instead of landing on the operation summary tab first.

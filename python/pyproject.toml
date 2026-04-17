@@ -11,6 +11,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+analysis = [
+  "hdbscan>=0.8.40",
+  "matplotlib>=3.10.0",
+  "numpy>=2.2.0",
+  "pandas>=2.2.0",
+  "pypdf>=5.4.0",
+  "scikit-learn>=1.7.0",
+]
 dev = [
   "pytest>=8.4.0",
 ]
