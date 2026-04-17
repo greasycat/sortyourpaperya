@@ -196,7 +196,11 @@ pub struct CliArgs {
     #[arg(long)]
     pub placement_assistance: Option<PlacementAssistance>,
 
-    #[arg(short = 'M', long)]
+    #[arg(
+        short = 'M',
+        long,
+        help = "Hard rule for final placement targets: existing-only restricts placements to folders already present in the output snapshot; allow-new lets placement introduce new destinations"
+    )]
     pub placement_mode: Option<PlacementMode>,
 
     #[arg(long)]

@@ -73,8 +73,8 @@ const RUN_FIELDS: [RunFieldDescriptor; 24] = [
     },
     RunFieldDescriptor {
         key: "placement_mode",
-        label: "Placement Policy",
-        help: "Whether placement must reuse existing folders or can introduce new ones.",
+        label: "Placement Targets",
+        help: "Hard rule for final destinations. Existing Folders Only limits placements to folders already present in the output snapshot, while Allow New Folders lets placement introduce new destinations. This is separate from output-folder hints, which only guide taxonomy naming.",
     },
     RunFieldDescriptor {
         key: "rebuild",
@@ -283,8 +283,8 @@ fn taxonomy_mode_label(value: TaxonomyMode) -> &'static str {
 
 fn placement_mode_label(value: PlacementMode) -> &'static str {
     match value {
-        PlacementMode::ExistingOnly => "existing-only",
-        PlacementMode::AllowNew => "allow-new",
+        PlacementMode::ExistingOnly => "existing folders only",
+        PlacementMode::AllowNew => "allow new folders",
     }
 }
 

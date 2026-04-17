@@ -1,3 +1,4 @@
+- Clarify the placement-mode wording so it reads as a hard destination rule, not a duplicate of the separate output-folder hint toggle.
 - Open saved-session taxonomy review directly on the taxonomy tab instead of landing on the operation summary tab first.
 - Rename the run-form and CLI output-tree toggles to clearer user-facing names: `Use Output Folders As Hints` and `Overwrite Output Folder`.
 - Replace generated session run IDs with readable animal-style names so saved runs are easier to scan and reference in the CLI and TUI.
