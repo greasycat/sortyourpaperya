@@ -135,4 +135,5 @@ def test_run_embedding_analysis_writes_artifacts(monkeypatch, tmp_path: Path) ->
     assert assignments["default_winner"] == "fine_grained"
     assert assignments["best_run"]["method"] == result.best_run.method
     assert assignments["winners"]["fine_grained"]["clusters"]
+    assert assignments["winners"]["agglomerative"]["clusters"]
     assert assignments["winners"]["label_recovery"]["clusters"]

@@ -42,6 +42,7 @@ class AnalysisRunResult:
     lda_topics: LdaTopicResult
     best_run: ClusteringRunResult
     fine_grained_best_run: ClusteringRunResult
+    agglomerative_best_run: ClusteringRunResult
     label_recovery_best_run: ClusteringRunResult
 
 
@@ -83,6 +84,19 @@ def run_embedding_analysis(
         clustering.runs,
         cluster_range=benchmark_config.fine_grained_cluster_range,
     )
+    agglomerative_runs = [
+        run
+        for run in clustering.runs
+        if run.method.startswith("agglomerative_")
+    ]
+    agglomerative_best_run = (
+        select_best_run(
+            agglomerative_runs,
+            cluster_range=benchmark_config.fine_grained_cluster_range,
+        )
+        if agglomerative_runs
+        else fine_grained_best_run
+    )
     label_recovery_best_run = select_label_recovery_run(clustering.runs)
     best_run = fine_grained_best_run
 
@@ -90,6 +104,7 @@ def run_embedding_analysis(
         output_dir,
         clustering,
         fine_grained_best_run=fine_grained_best_run,
+        agglomerative_best_run=agglomerative_best_run,
         label_recovery_best_run=label_recovery_best_run,
         benchmark_config=benchmark_config,
     )
@@ -97,6 +112,7 @@ def run_embedding_analysis(
     _write_best_cluster_assignments(
         output_dir / "best_cluster_assignments.json",
         fine_grained_best_run=fine_grained_best_run,
+        agglomerative_best_run=agglomerative_best_run,
         label_recovery_best_run=label_recovery_best_run,
         documents=documents,
         lda_result=lda_result,
@@ -107,6 +123,7 @@ def run_embedding_analysis(
         embeddings=embeddings,
         clustering=clustering,
         fine_grained_best_run=fine_grained_best_run,
+        agglomerative_best_run=agglomerative_best_run,
         label_recovery_best_run=label_recovery_best_run,
         lda_result=lda_result,
         benchmark_config=benchmark_config,
@@ -153,6 +170,7 @@ def run_embedding_analysis(
         lda_topics=lda_result,
         best_run=best_run,
         fine_grained_best_run=fine_grained_best_run,
+        agglomerative_best_run=agglomerative_best_run,
         label_recovery_best_run=label_recovery_best_run,
     )
 
@@ -169,6 +187,7 @@ def _write_cluster_artifacts(
     clustering: ClusteringEvaluation,
     *,
     fine_grained_best_run: ClusteringRunResult,
+    agglomerative_best_run: ClusteringRunResult,
     label_recovery_best_run: ClusteringRunResult,
     benchmark_config: ClusteringBenchmarkConfig,
 ) -> None:
@@ -183,6 +202,7 @@ def _write_cluster_artifacts(
                 "benchmark_config": benchmark_config.to_record(),
                 "best_run": _cluster_record(fine_grained_best_run),
                 "fine_grained_best_run": _cluster_record(fine_grained_best_run),
+                "agglomerative_best_run": _cluster_record(agglomerative_best_run),
                 "label_recovery_best_run": _cluster_record(label_recovery_best_run),
                 "runs": records,
             },
@@ -223,12 +243,14 @@ def _write_best_cluster_assignments(
     path: Path,
     *,
     fine_grained_best_run: ClusteringRunResult,
+    agglomerative_best_run: ClusteringRunResult,
     label_recovery_best_run: ClusteringRunResult,
     documents: list[AnalysisDocument],
     lda_result: LdaTopicResult,
 ) -> None:
     assignments = build_best_cluster_assignments(
         fine_grained_best_run=fine_grained_best_run,
+        agglomerative_best_run=agglomerative_best_run,
         label_recovery_best_run=label_recovery_best_run,
         documents=documents,
         lda_result=lda_result,
@@ -243,6 +265,7 @@ def _write_summary(
     embeddings: EmbeddingArtifacts,
     clustering: ClusteringEvaluation,
     fine_grained_best_run: ClusteringRunResult,
+    agglomerative_best_run: ClusteringRunResult,
     label_recovery_best_run: ClusteringRunResult,
     lda_result: LdaTopicResult,
     benchmark_config: ClusteringBenchmarkConfig,
@@ -287,6 +310,18 @@ def _write_summary(
         f"- NMI vs category: `{fine_grained_best_run.nmi:.4f}`",
         f"- Noise fraction: `{fine_grained_best_run.noise_fraction:.4f}`",
         f"- Topic purity: `{_format_optional(fine_grained_best_run.topic_purity)}`",
+        "",
+        "## Best Agglomerative Run",
+        "",
+        f"- Method: `{agglomerative_best_run.method}`",
+        f"- Transform: `{agglomerative_best_run.transform_name}`",
+        f"- Family: `{agglomerative_best_run.method_family}`",
+        f"- Params: `{json.dumps(agglomerative_best_run.params, sort_keys=True)}`",
+        f"- Non-noise clusters: `{agglomerative_best_run.non_noise_cluster_count}`",
+        f"- ARI vs category: `{agglomerative_best_run.ari:.4f}`",
+        f"- NMI vs category: `{agglomerative_best_run.nmi:.4f}`",
+        f"- Noise fraction: `{agglomerative_best_run.noise_fraction:.4f}`",
+        f"- Topic purity: `{_format_optional(agglomerative_best_run.topic_purity)}`",
         "",
         "## Best Label-Recovery Run",
         "",

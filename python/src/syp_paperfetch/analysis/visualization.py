@@ -30,13 +30,20 @@ class ClusterRecord:
 def build_best_cluster_assignments(
     *,
     fine_grained_best_run: ClusteringRunResult,
+    agglomerative_best_run: ClusteringRunResult,
     label_recovery_best_run: ClusteringRunResult,
     documents: list[AnalysisDocument],
     lda_result: LdaTopicResult,
 ) -> dict[str, object]:
     fine_grained = _winner_record(
-        winner_name="Best Fine-Grained Run",
+        winner_name="Best Overall Run",
         run=fine_grained_best_run,
+        documents=documents,
+        lda_result=lda_result,
+    )
+    agglomerative = _winner_record(
+        winner_name="Best Agglomerative Run",
+        run=agglomerative_best_run,
         documents=documents,
         lda_result=lda_result,
     )
@@ -58,6 +65,7 @@ def build_best_cluster_assignments(
         ],
         "winners": {
             "fine_grained": fine_grained,
+            "agglomerative": agglomerative,
             "label_recovery": label_recovery,
         },
     }
@@ -70,7 +78,7 @@ def render_markmap_markdown(assignments: dict[str, object], *, title: str) -> st
     }
 
     lines = [f"# {title}"]
-    for winner_key in ["fine_grained", "label_recovery"]:
+    for winner_key in ["fine_grained", "agglomerative", "label_recovery"]:
         winner = winners[winner_key]
         run = winner["run"]
         lines.extend(
@@ -219,11 +227,11 @@ def build_markmap_html(markdown: str, *, page_title: str) -> str:
     <main>
       <aside>
         <h1>{escaped_title}</h1>
-        <p>Mind map of the benchmark winners. Expand both leaderboards to inspect cluster membership, category mix, and LDA topic mix.</p>
+        <p>Mind map of the benchmark comparison set. Expand the overall winner, the best agglomerative contender, and the label-recovery winner to inspect cluster membership, category mix, and LDA topic mix.</p>
         <div class="chip">Drag to pan</div>
         <div class="chip">Scroll to zoom</div>
         <div class="chip">Toolbar enabled</div>
-        <div class="chip">Fine-grained + label-recovery</div>
+        <div class="chip">Overall + agglomerative + label-recovery</div>
         <p class="hint">The page is static except for the CDN-loaded <code>markmap</code> runtime. Regenerate <code>vis.html</code> after new analysis runs.</p>
       </aside>
       <section>

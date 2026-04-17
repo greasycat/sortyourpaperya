@@ -55,6 +55,7 @@ def test_build_best_cluster_assignments_groups_papers() -> None:
 
     assignments = build_best_cluster_assignments(
         fine_grained_best_run=run,
+        agglomerative_best_run=run,
         label_recovery_best_run=run,
         documents=documents,
         lda_result=lda_result,
@@ -64,6 +65,7 @@ def test_build_best_cluster_assignments_groups_papers() -> None:
     assert [cluster["label"] for cluster in assignments["winners"]["fine_grained"]["clusters"]] == [0, 1, -1]
     assert assignments["winners"]["fine_grained"]["clusters"][0]["papers"][0]["paper_id"] == "doc-1"
     assert assignments["winners"]["fine_grained"]["run"]["transform_name"] == "umap_10"
+    assert assignments["winners"]["agglomerative"]["run"]["transform_name"] == "umap_10"
 
 
 def test_markmap_rendering_includes_cluster_titles_and_papers() -> None:
@@ -83,7 +85,7 @@ def test_markmap_rendering_includes_cluster_titles_and_papers() -> None:
         "lda_topics": [{"topic_id": 0, "top_terms": ["graph", "learning"]}],
         "winners": {
             "fine_grained": {
-                "name": "Best Fine-Grained Run",
+                "name": "Best Overall Run",
                 "run": {
                     "method": "hdbscan",
                     "transform_name": "umap_10",
@@ -113,6 +115,21 @@ def test_markmap_rendering_includes_cluster_titles_and_papers() -> None:
                     }
                 ],
             },
+            "agglomerative": {
+                "name": "Best Agglomerative Run",
+                "run": {
+                    "method": "agglomerative_average",
+                    "transform_name": "umap_10",
+                    "method_family": "hierarchical",
+                    "params": {"n_clusters": 8, "linkage": "average"},
+                    "ari": 0.3,
+                    "nmi": 0.4,
+                    "noise_fraction": 0.0,
+                    "topic_purity": 0.55,
+                    "non_noise_cluster_count": 8,
+                },
+                "clusters": [],
+            },
             "label_recovery": {
                 "name": "Best Label-Recovery Run",
                 "run": {
@@ -134,7 +151,8 @@ def test_markmap_rendering_includes_cluster_titles_and_papers() -> None:
     markdown = render_markmap_markdown(assignments, title="Cluster Map")
     html = build_markmap_html(markdown, page_title="Cluster Map")
 
-    assert "## Best Fine-Grained Run" in markdown
+    assert "## Best Overall Run" in markdown
+    assert "## Best Agglomerative Run" in markdown
     assert "## Best Label-Recovery Run" in markdown
     assert "### Cluster 0 | 2 papers" in markdown
     assert "- Graph Models | Computer Science | 1234.5678" in markdown
