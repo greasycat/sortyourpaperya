@@ -115,6 +115,11 @@ def test_run_embedding_analysis_writes_artifacts(monkeypatch, tmp_path: Path) ->
     assert (result.output_dir / "cluster_runs.json").exists()
     assert (result.output_dir / "cluster_runs.csv").exists()
     assert (result.output_dir / "lda_topics.json").exists()
+    assert (result.output_dir / "best_cluster_assignments.json").exists()
     assert (result.output_dir / "summary.md").exists()
     assert (result.output_dir / "plot_true_categories.png").exists()
     assert (result.output_dir / "plot_best_clusters.png").exists()
+
+    assignments = json.loads((result.output_dir / "best_cluster_assignments.json").read_text())
+    assert assignments["best_run"]["method"] == result.best_run.method
+    assert assignments["clusters"]

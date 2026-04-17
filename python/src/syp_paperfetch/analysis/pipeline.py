@@ -18,6 +18,7 @@ from .dataset import DEFAULT_MAX_EMBEDDING_CHARS, build_analysis_corpus
 from .embeddings import embed_documents
 from .models import AnalysisDocument, ClusteringRunResult, EmbeddingArtifacts, EmbeddingClientConfig, LdaTopicResult
 from .topics import annotate_clusters_with_topics, fit_lda_topics
+from .visualization import build_best_cluster_assignments
 
 
 @dataclass(slots=True)
@@ -65,6 +66,12 @@ def run_embedding_analysis(
 
     _write_cluster_artifacts(output_dir, clustering, best_run)
     _write_lda_topics(output_dir / "lda_topics.json", lda_result, documents)
+    _write_best_cluster_assignments(
+        output_dir / "best_cluster_assignments.json",
+        best_run=best_run,
+        documents=documents,
+        lda_result=lda_result,
+    )
     _write_summary(
         output_dir / "summary.md",
         documents=documents,
@@ -145,6 +152,21 @@ def _write_lda_topics(
         json.dumps(lda_result.to_record(documents), indent=2, sort_keys=True),
         encoding="utf-8",
     )
+
+
+def _write_best_cluster_assignments(
+    path: Path,
+    *,
+    best_run: ClusteringRunResult,
+    documents: list[AnalysisDocument],
+    lda_result: LdaTopicResult,
+) -> None:
+    assignments = build_best_cluster_assignments(
+        best_run=best_run,
+        documents=documents,
+        lda_result=lda_result,
+    )
+    path.write_text(json.dumps(assignments, indent=2, sort_keys=True), encoding="utf-8")
 
 
 def _write_summary(

@@ -11,6 +11,7 @@ uv run --project python paperfetch build-manifest
 uv run --project python paperfetch materialize assets/testsets/scijudgebench-diverse.toml
 uv run --project python paperfetch export assets/testsets/scijudgebench-diverse.toml ./tmp/scijudgebench
 uv run --project python --extra analysis python python/scripts/analyze_scijudgebench_embeddings.py
+uv run --project python --extra analysis python python/scripts/render_embedding_cluster_vis.py ~/.cache/sortyourpapers/testsets/scijudgebench-diverse/analysis/prose-chunked-openai-sdk
 uv run --project python --extra analysis --extra dev python -m pytest python/tests
 ```
 

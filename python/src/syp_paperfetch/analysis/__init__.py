@@ -6,6 +6,7 @@ from .embeddings import EmbeddingClientConfig, EmbeddingArtifacts, embed_documen
 from .models import AnalysisDocument, ClusteringRunResult, LdaTopicResult
 from .pipeline import AnalysisRunResult, run_embedding_analysis
 from .topics import annotate_clusters_with_topics, fit_lda_topics
+from .visualization import build_best_cluster_assignments, write_markmap_html
 
 __all__ = [
     "AnalysisDocument",
@@ -17,6 +18,7 @@ __all__ = [
     "EmbeddingClientConfig",
     "LdaTopicResult",
     "annotate_clusters_with_topics",
+    "build_best_cluster_assignments",
     "build_analysis_corpus",
     "embed_documents",
     "extract_pdf_text",
@@ -24,4 +26,5 @@ __all__ = [
     "run_density_clustering",
     "run_embedding_analysis",
     "select_best_run",
+    "write_markmap_html",
 ]
