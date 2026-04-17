@@ -1,3 +1,4 @@
+- Remove the in-popup session action key legend from the session preview overview so the preview stays focused on saved session details and artifacts instead of duplicating command help.
 - Guard the next sessions-screen `Enter` after confirming destructive cleanup so delete and clear confirmations do not leak a second keypress into the refreshed TUI session view.
 - Expand `dev.toml` test-set cache paths with `~` home-directory support while keeping configured paths absolute across Rust and Python tooling.
 - Lock `syptui --debug` to the shared `dev.toml` PDF cache so the run form always uses the materialized test-set input while `--debug-tui` stays reserved for mock TUI behavior.

@@ -1518,6 +1518,33 @@ fn sessions_preview_popup_opens_switches_tabs_and_scrolls() {
 }
 
 #[test]
+fn sessions_preview_popup_hides_action_key_help() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open the preview popup");
+
+    let lines = render_lines(&app, 140, 32);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Available stage artifacts:"))
+    );
+    assert!(!lines.iter().any(|line| line.contains("Actions:")));
+    assert!(!lines.iter().any(|line| line.contains("resume preview")));
+    assert!(!lines.iter().any(|line| line.contains("clear incomplete")));
+}
+
+#[test]
 fn sessions_preview_popup_remaps_number_keys_to_tabs() {
     let mut app = test_app();
     app.screen = Screen::Sessions;

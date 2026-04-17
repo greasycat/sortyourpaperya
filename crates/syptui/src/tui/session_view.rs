@@ -677,18 +677,6 @@ impl SessionView {
             }
         }
 
-        lines.extend([
-            String::new(),
-            "Actions:".to_string(),
-            "  p resume preview".to_string(),
-            "  a resume apply".to_string(),
-            "  r rerun preview".to_string(),
-            "  x rerun apply".to_string(),
-            "  v review taxonomy".to_string(),
-            "  d delete selected".to_string(),
-            "  c clear incomplete".to_string(),
-            "  C clear all".to_string(),
-        ]);
         lines
     }
 }
