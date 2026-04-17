@@ -1,0 +1,312 @@
+use super::*;
+
+#[test]
+fn sessions_screen_renders_filters_and_preview_hint() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+
+    let lines = render_lines(&app, 160, 32);
+
+    assert!(lines.iter().any(|line| line.contains("Filters")));
+    assert!(lines.iter().any(|line| line.contains("1 All")));
+    assert!(lines.iter().any(|line| line.contains("Selected Session")));
+    assert!(lines.iter().any(|line| line.contains("Enter: preview")));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("provider: gemini / gemini-3-flash-preview"))
+    );
+}
+
+#[test]
+fn sessions_filter_hotkeys_change_visible_runs() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let completed = sample_session_run("run-complete", Some(RunStage::Completed));
+    let incomplete = sample_session_run("run-open", Some(RunStage::ExtractText));
+    app.session_view
+        .replace_runs_for_tests(vec![completed.clone(), incomplete.clone()]);
+    app.session_view
+        .set_status_for_tests(&completed.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_status_for_tests(&incomplete.run_id, sample_session_status(false, true, true));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(completed.clone()));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE)))
+        .expect("completed filter should be handled");
+    let completed_lines = render_lines(&app, 120, 32);
+    assert!(
+        completed_lines
+            .iter()
+            .any(|line| line.contains("run-complete"))
+    );
+    assert!(!completed_lines.iter().any(|line| line.contains("run-open")));
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE)))
+        .expect("incomplete filter should be handled");
+    let incomplete_lines = render_lines(&app, 120, 32);
+    assert!(
+        incomplete_lines
+            .iter()
+            .any(|line| line.contains("run-open"))
+    );
+    assert!(
+        !incomplete_lines
+            .iter()
+            .any(|line| line.contains("run-complete"))
+    );
+}
+
+#[test]
+fn sessions_preview_popup_opens_switches_tabs_and_scrolls() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open the preview popup");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)))
+        .expect("tab should switch to report preview");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)))
+        .expect("page down should scroll report preview");
+
+    assert!(app.session_view.preview_popup_is_open_for_tests());
+    assert_eq!(app.session_view.preview_tab_label_for_tests(), "Report");
+    assert!(app.session_view.preview_scroll_for_tests() > 0);
+
+    let lines = render_lines(&app, 140, 32);
+    assert!(lines.iter().any(|line| line.contains("Session Preview")));
+}
+
+#[test]
+fn sessions_preview_popup_hides_action_key_help() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open the preview popup");
+
+    let lines = render_lines(&app, 140, 32);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Available stage artifacts:"))
+    );
+    assert!(!lines.iter().any(|line| line.contains("Actions:")));
+    assert!(!lines.iter().any(|line| line.contains("resume preview")));
+    assert!(!lines.iter().any(|line| line.contains("clear incomplete")));
+}
+
+#[test]
+fn sessions_preview_popup_remaps_number_keys_to_tabs() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let completed = sample_session_run("run-complete", Some(RunStage::Completed));
+    let incomplete = sample_session_run("run-open", Some(RunStage::ExtractText));
+    app.session_view
+        .replace_runs_for_tests(vec![completed.clone(), incomplete.clone()]);
+    app.session_view
+        .set_status_for_tests(&completed.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_status_for_tests(&incomplete.run_id, sample_session_status(false, true, true));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(completed));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open the preview popup");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE)))
+        .expect("popup should treat 3 as a preview tab switch");
+
+    assert_eq!(app.session_view.preview_tab_label_for_tests(), "Taxonomy");
+    assert_eq!(
+        app.session_view.visible_run_ids_for_tests(),
+        vec!["run-complete", "run-open"]
+    );
+}
+
+#[test]
+fn sessions_preview_popup_escape_closes_before_leaving_sessions() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open the preview popup");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)))
+        .expect("escape should close the popup first");
+
+    assert!(matches!(app.screen, Screen::Sessions));
+    assert!(!app.session_view.preview_popup_is_open_for_tests());
+}
+
+#[test]
+fn sessions_run_action_hotkeys_open_dedicated_popup() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE)))
+        .expect("r should open the run-action popup");
+
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::SelectSessionAction { selected, .. })
+            if selected == SessionRunAction::ResumePreview.index()
+    ));
+
+    let lines = render_lines(&app, 120, 32);
+    assert!(lines.iter().any(|line| line.contains("Resume Or Rerun")));
+    assert!(lines.iter().any(|line| line.contains("Preview keeps")));
+}
+
+#[test]
+fn sessions_non_r_run_hotkeys_no_longer_open_run_popup() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)))
+        .expect("x should be ignored on the sessions screen");
+
+    assert!(app.overlay.is_none());
+    assert!(matches!(app.screen, Screen::Sessions));
+}
+
+#[test]
+fn sessions_run_action_popup_number_keys_retarget_selection() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    app.overlay = Some(Overlay::SelectSessionAction {
+        run_id: "run-complete".to_string(),
+        selected: SessionRunAction::ResumePreview.index(),
+    });
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE)))
+        .expect("4 should switch to rerun apply");
+
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::SelectSessionAction { selected, .. })
+            if selected == SessionRunAction::RerunApply.index()
+    ));
+}
+
+#[test]
+fn sessions_run_action_popup_enter_starts_resume_operation() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    app.overlay = Some(Overlay::SelectSessionAction {
+        run_id: "run-complete".to_string(),
+        selected: SessionRunAction::ResumeApply.index(),
+    });
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should confirm the selected action");
+
+    assert!(matches!(app.screen, Screen::Operation));
+    assert_eq!(app.operation.title, "Resume Session");
+    assert!(matches!(app.operation.state, OperationState::Running));
+    assert!(app.overlay.is_none());
+}
+
+#[test]
+fn sessions_screen_capital_c_opens_clear_all_confirmation() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT)))
+        .expect("capital C should open clear-all confirmation");
+
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::Confirm {
+            action: super::model::ConfirmAction::ClearAll,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn sessions_screen_guarded_enter_is_ignored_once_after_confirmation() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    app.guard_follow_up_enter = true;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("guarded enter should be ignored once");
+
+    assert!(!app.guard_follow_up_enter);
+    assert!(!app.session_view.preview_popup_is_open_for_tests());
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("next enter should behave normally");
+
+    assert!(app.session_view.preview_popup_is_open_for_tests());
+}

@@ -1,3 +1,4 @@
+- Split oversized `syptui`, taxonomy, and placement unit-test files into focused submodules so shared fixtures stay in slim root test hubs and each test subject is easier to navigate and maintain.
 - Remove the in-popup session action key legend from the session preview overview so the preview stays focused on saved session details and artifacts instead of duplicating command help.
 - Guard the next sessions-screen `Enter` after confirming destructive cleanup so delete and clear confirmations do not leak a second keypress into the refreshed TUI session view.
 - Expand `dev.toml` test-set cache paths with `~` home-directory support while keeping configured paths absolute across Rust and Python tooling.
