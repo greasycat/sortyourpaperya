@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
+
 from syp_paperfetch.analysis.models import AnalysisDocument, ClusteringRunResult
 from syp_paperfetch.analysis.topics import fit_lda_topics
 from syp_paperfetch.analysis.visualization import (
+    build_agglomerative_hierarchy_view,
     build_best_cluster_assignments,
     build_markmap_html,
     render_markmap_markdown,
+    render_agglomerative_hierarchy_markdown,
 )
 
 
@@ -158,3 +162,99 @@ def test_markmap_rendering_includes_cluster_titles_and_papers() -> None:
     assert "- Graph Models | Computer Science | 1234.5678" in markdown
     assert "markmap-autoloader" in html
     assert "Cluster Map" in html
+
+
+def test_agglomerative_hierarchy_rendering_includes_nested_flat_clusters() -> None:
+    documents = [
+        _document(paper_id="doc-1", category="Computer Science", text="graph networks learning"),
+        _document(paper_id="doc-2", category="Computer Science", text="graph transformers learning"),
+        _document(paper_id="doc-3", category="Physics", text="quantum field theory"),
+        _document(paper_id="doc-4", category="Physics", text="quantum particles energy"),
+    ]
+    lda_result = fit_lda_topics(documents, n_topics=2)
+    agglomerative_winner = {
+        "name": "Best Agglomerative Run",
+        "run": {
+            "method": "agglomerative_ward",
+            "transform_name": "umap_10",
+            "method_family": "hierarchical",
+            "params": {"n_clusters": 2, "linkage": "ward"},
+            "ari": 0.5,
+            "nmi": 0.6,
+            "noise_fraction": 0.0,
+            "non_noise_cluster_count": 2,
+        },
+        "clusters": [
+            {
+                "label": 0,
+                "paper_count": 2,
+                "category_breakdown": {"Computer Science": 2},
+                "topic_breakdown": {"0": 2},
+                "papers": [
+                    {
+                        "paper_id": "doc-1",
+                        "title": "doc-1",
+                        "category": "Computer Science",
+                        "subcategory": "Computer Science",
+                        "arxiv_id": "doc-1",
+                    },
+                    {
+                        "paper_id": "doc-2",
+                        "title": "doc-2",
+                        "category": "Computer Science",
+                        "subcategory": "Computer Science",
+                        "arxiv_id": "doc-2",
+                    },
+                ],
+            },
+            {
+                "label": 1,
+                "paper_count": 2,
+                "category_breakdown": {"Physics": 2},
+                "topic_breakdown": {"1": 2},
+                "papers": [
+                    {
+                        "paper_id": "doc-3",
+                        "title": "doc-3",
+                        "category": "Physics",
+                        "subcategory": "Physics",
+                        "arxiv_id": "doc-3",
+                    },
+                    {
+                        "paper_id": "doc-4",
+                        "title": "doc-4",
+                        "category": "Physics",
+                        "subcategory": "Physics",
+                        "arxiv_id": "doc-4",
+                    },
+                ],
+            },
+        ],
+    }
+    embeddings = np.asarray(
+        [
+            [0.0, 0.0],
+            [0.0, 0.2],
+            [10.0, 10.0],
+            [10.0, 10.2],
+        ],
+        dtype=float,
+    )
+
+    hierarchy_view = build_agglomerative_hierarchy_view(
+        agglomerative_winner=agglomerative_winner,
+        documents=documents,
+        lda_result=lda_result,
+        transformed_embeddings=embeddings,
+        distance_metric="euclidean",
+    )
+    markdown = render_agglomerative_hierarchy_markdown(
+        hierarchy_view,
+        title="Agglomerative Tree",
+    )
+
+    assert "## Whole Hierarchy Tree" in markdown
+    assert "Flat Cluster 0" in markdown
+    assert "Flat Cluster 1" in markdown
+    assert "doc-1 | Computer Science | flat cluster 0" in markdown
+    assert "doc-4 | Physics | flat cluster 1" in markdown
