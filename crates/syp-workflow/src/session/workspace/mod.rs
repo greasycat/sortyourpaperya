@@ -11,7 +11,7 @@ pub use types::{
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{fs, thread::sleep, time::Duration};
 
     use serde_json::Value;
     use tempfile::tempdir;
@@ -256,6 +256,42 @@ mod tests {
         assert_eq!(runs[1].run_id, first.run_id());
         assert_eq!(runs[1].last_completed_stage, Some(RunStage::ExtractText));
         assert!(!runs[1].is_latest);
+    }
+
+    #[test]
+    fn lists_runs_across_workspace_roots() {
+        let dir = tempdir().expect("tempdir");
+        let workspace_a = dir.path().join("workspace-a");
+        let workspace_b = dir.path().join("workspace-b");
+        fs::create_dir_all(&workspace_a).expect("create workspace a");
+        fs::create_dir_all(&workspace_b).expect("create workspace b");
+
+        let resume_root = dir.path().join("resume");
+        let cache_root_a = resume_root.join("cache-a");
+        let cache_root_b = resume_root.join("cache-b");
+        let cfg = sample_config();
+
+        let first = RunWorkspace::create_with_cache_root(&workspace_a, &cache_root_a, &cfg)
+            .expect("create first workspace run");
+        sleep(Duration::from_millis(2));
+        let second = RunWorkspace::create_with_cache_root(&workspace_b, &cache_root_b, &cfg)
+            .expect("create second workspace run");
+
+        let runs =
+            RunWorkspace::list_runs_with_resume_root_for_tests(&resume_root).expect("list runs");
+
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].run_id, second.run_id());
+        assert_eq!(runs[0].cwd, workspace_b);
+        assert!(runs[0].is_latest);
+        assert_eq!(runs[1].run_id, first.run_id());
+        assert_eq!(runs[1].cwd, workspace_a);
+        assert!(runs[1].is_latest);
+
+        let resolved =
+            RunWorkspace::resolve_run_with_resume_root_for_tests(second.run_id(), &resume_root)
+                .expect("resolve run");
+        assert_eq!(resolved.cwd, workspace_b);
     }
 
     #[test]

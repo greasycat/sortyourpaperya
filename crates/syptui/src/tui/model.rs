@@ -7,7 +7,10 @@ use std::{
 use ratatui::prelude::{Color, Style};
 
 use crate::{
-    config::AppConfig, papers::taxonomy::CategoryTree, session::RunStage, terminal::AlertSeverity,
+    config::AppConfig,
+    papers::taxonomy::CategoryTree,
+    session::{RunStage, RunSummary},
+    terminal::AlertSeverity,
 };
 
 use super::taxonomy_tree::TaxonomyTreeState;
@@ -329,7 +332,7 @@ impl SessionRunAction {
 pub(super) enum ConfirmAction {
     Quit,
     SaveRunConfig(AppConfig),
-    RemoveRun(String),
+    RemoveRun(RunSummary),
     ClearIncomplete,
     ClearAll,
     AcceptTaxonomyBaseline,

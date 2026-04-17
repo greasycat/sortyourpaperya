@@ -332,6 +332,55 @@ fn sessions_run_action_popup_enter_starts_resume_operation() {
 }
 
 #[test]
+fn session_refresh_lists_runs_from_multiple_workspaces() {
+    with_temp_xdg_cache_home(|_| {
+        struct CurrentDirGuard(std::path::PathBuf);
+
+        impl Drop for CurrentDirGuard {
+            fn drop(&mut self) {
+                std::env::set_current_dir(&self.0).expect("restore cwd");
+            }
+        }
+
+        let workspace_a = tempfile::tempdir().expect("workspace a");
+        let workspace_b = tempfile::tempdir().expect("workspace b");
+        let _cwd_guard = CurrentDirGuard(std::env::current_dir().expect("current cwd"));
+
+        let mut config = AppConfig::default();
+        config.input = "/tmp/papers".into();
+        config.output = "/tmp/sorted".into();
+
+        std::env::set_current_dir(workspace_a.path()).expect("switch to workspace a");
+        let first = RunWorkspace::create(&config).expect("create first run");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        std::env::set_current_dir(workspace_b.path()).expect("switch to workspace b");
+        let second = RunWorkspace::create(&config).expect("create second run");
+
+        std::env::set_current_dir(workspace_a.path()).expect("switch back to workspace a");
+
+        let mut app = test_app();
+        app.screen = Screen::Sessions;
+        app.session_view.refresh().expect("load session list");
+
+        assert_eq!(app.session_view.visible_run_ids_for_tests().len(), 2);
+        assert_eq!(
+            app.session_view.selected_run_id().as_deref(),
+            Some(second.run_id())
+        );
+        assert!(
+            app.session_view
+                .visible_run_ids_for_tests()
+                .contains(&first.run_id())
+        );
+        assert!(
+            app.session_view
+                .visible_run_ids_for_tests()
+                .contains(&second.run_id())
+        );
+    });
+}
+
+#[test]
 fn confirming_remove_session_stays_on_sessions_screen_and_refreshes_list() {
     with_temp_xdg_cache_home(|_| {
         let mut app = test_app();

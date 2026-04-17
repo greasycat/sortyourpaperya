@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -139,7 +140,7 @@ impl SessionPreviewTab {
 #[derive(Default)]
 pub(super) struct SessionView {
     runs: Vec<RunSummary>,
-    statuses: HashMap<String, SessionStatusSummary>,
+    statuses: HashMap<(PathBuf, String), SessionStatusSummary>,
     visible_runs: Vec<RunSummary>,
     selected: usize,
     filter: SessionFilter,
@@ -152,7 +153,7 @@ pub(super) struct SessionView {
 
 impl SessionView {
     pub(super) fn refresh(&mut self) -> crate::error::Result<()> {
-        let selected_run_id = self.selected_run_id();
+        let selected_run = self.selected_run();
         self.runs = RunWorkspace::list_runs()?;
         self.statuses = self
             .runs
@@ -160,10 +161,10 @@ impl SessionView {
             .map(|run| {
                 let status =
                     RunWorkspace::inspect_run_status(run).unwrap_or_else(|_| fallback_status(run));
-                (run.run_id.clone(), status)
+                (run_key(run), status)
             })
             .collect();
-        self.apply_filter(selected_run_id.as_deref());
+        self.apply_filter(selected_run.as_ref());
         Ok(())
     }
 
@@ -183,7 +184,8 @@ impl SessionView {
     pub(super) fn set_filter_for_key(&mut self, key: char) {
         if let Some(filter) = SessionFilter::from_key(key) {
             self.filter = filter;
-            self.apply_filter(self.selected_run_id().as_deref());
+            let selected_run = self.selected_run();
+            self.apply_filter(selected_run.as_ref());
         }
     }
 
@@ -228,9 +230,11 @@ impl SessionView {
     }
 
     pub(super) fn selected_run_id(&self) -> Option<String> {
-        self.visible_runs
-            .get(self.selected)
-            .map(|run| run.run_id.clone())
+        self.selected_run().map(|run| run.run_id)
+    }
+
+    pub(super) fn selected_run(&self) -> Option<RunSummary> {
+        self.visible_runs.get(self.selected).cloned()
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, area: Rect, theme: ThemePalette) {
@@ -261,7 +265,7 @@ impl SessionView {
         self.runs = runs.clone();
         self.statuses = runs
             .iter()
-            .map(|run| (run.run_id.clone(), fallback_status(run)))
+            .map(|run| (run_key(run), fallback_status(run)))
             .collect();
         self.visible_runs = runs;
         self.selected = 0;
@@ -271,8 +275,11 @@ impl SessionView {
 
     #[cfg(test)]
     pub(super) fn set_status_for_tests(&mut self, run_id: &str, status: SessionStatusSummary) {
-        self.statuses.insert(run_id.to_string(), status);
-        self.apply_filter(self.selected_run_id().as_deref());
+        if let Some(run) = self.runs.iter().find(|run| run.run_id == run_id) {
+            self.statuses.insert(run_key(run), status);
+        }
+        let selected_run = self.selected_run();
+        self.apply_filter(selected_run.as_ref());
     }
 
     #[cfg(test)]
@@ -305,23 +312,23 @@ impl SessionView {
             .collect()
     }
 
-    fn apply_filter(&mut self, preferred_run_id: Option<&str>) {
+    fn apply_filter(&mut self, preferred_run: Option<&RunSummary>) {
         self.visible_runs = self
             .runs
             .iter()
             .filter(|run| {
                 self.statuses
-                    .get(&run.run_id)
+                    .get(&run_key(run))
                     .is_some_and(|status| self.filter.matches(run, status))
             })
             .cloned()
             .collect();
 
-        self.selected = preferred_run_id
-            .and_then(|run_id| {
+        self.selected = preferred_run
+            .and_then(|preferred| {
                 self.visible_runs
                     .iter()
-                    .position(|run| run.run_id == run_id)
+                    .position(|run| same_run(run, preferred))
             })
             .unwrap_or(0);
         if self.selected >= self.visible_runs.len() {
@@ -389,7 +396,7 @@ impl SessionView {
                 .map(|(index, run)| {
                     let status = self
                         .statuses
-                        .get(&run.run_id)
+                        .get(&run_key(run))
                         .cloned()
                         .unwrap_or_else(|| fallback_status(run));
                     let line = format_run_summary(index, run, &status, now_unix_ms);
@@ -526,7 +533,7 @@ impl SessionView {
         };
         let status = self
             .statuses
-            .get(&run.run_id)
+            .get(&run_key(run))
             .cloned()
             .unwrap_or_else(|| fallback_status(run));
         let relative_age = format_relative_age(run.created_unix_ms, now_unix_ms);
@@ -690,6 +697,14 @@ impl SessionView {
 
         lines
     }
+}
+
+fn run_key(run: &RunSummary) -> (PathBuf, String) {
+    (run.cwd.clone(), run.run_id.clone())
+}
+
+fn same_run(left: &RunSummary, right: &RunSummary) -> bool {
+    left.run_id == right.run_id && left.cwd == right.cwd
 }
 
 fn format_run_summary(

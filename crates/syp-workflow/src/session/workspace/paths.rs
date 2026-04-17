@@ -23,10 +23,12 @@ pub(super) fn resume_cache_root() -> Result<PathBuf> {
         .ok_or_else(|| AppError::Config("could not resolve XDG cache directory".to_string()))
 }
 
+pub(super) fn resume_workspaces_root() -> Result<PathBuf> {
+    Ok(resume_cache_root()?.join(RESUME_ROOT_DIR))
+}
+
 pub(super) fn resume_workspace_root(base_dir: &Path) -> Result<PathBuf> {
-    Ok(resume_cache_root()?
-        .join(RESUME_ROOT_DIR)
-        .join(workspace_cache_key(base_dir)))
+    Ok(resume_workspaces_root()?.join(workspace_cache_key(base_dir)))
 }
 
 pub(super) fn runs_root_in(base_dir: &Path) -> Result<PathBuf> {
@@ -49,7 +51,7 @@ pub(super) fn unique_run_dir(runs_root: &Path) -> (String, PathBuf) {
     for _ in 0..MAX_RANDOM_RUN_ID_ATTEMPTS {
         let run_id = generate_run_id();
         let root_dir = runs_root.join(&run_id);
-        if !root_dir.exists() {
+        if !run_id_exists_anywhere(runs_root, &run_id) {
             return (run_id, root_dir);
         }
     }
@@ -58,7 +60,7 @@ pub(super) fn unique_run_dir(runs_root: &Path) -> (String, PathBuf) {
     for suffix in 2usize.. {
         let run_id = format!("{base_id}-{suffix}");
         let root_dir = runs_root.join(&run_id);
-        if !root_dir.exists() {
+        if !run_id_exists_anywhere(runs_root, &run_id) {
             return (run_id, root_dir);
         }
     }
@@ -71,4 +73,31 @@ fn generate_run_id() -> String {
         .generate()
         .replace('_', "-")
         .to_ascii_lowercase()
+}
+
+fn run_id_exists_anywhere(runs_root: &Path, run_id: &str) -> bool {
+    if runs_root.join(run_id).exists() {
+        return true;
+    }
+
+    let Some(resume_root) = runs_root.parent().and_then(Path::parent) else {
+        return false;
+    };
+
+    let Ok(entries) = std::fs::read_dir(resume_root) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        if entry.path().join(RUNS_DIR).join(run_id).exists() {
+            return true;
+        }
+    }
+
+    false
 }

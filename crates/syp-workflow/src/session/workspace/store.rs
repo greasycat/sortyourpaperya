@@ -17,7 +17,7 @@ use super::{
         CONFIG_FILE, LATEST_RUN_FILE, MANIFEST_FILE, REPORT_FILE, latest_run_path_in,
         resume_workspace_root, runs_root_in, unique_run_dir,
     },
-    types::{RunManifest, RunStage, RunWorkspace},
+    types::{RunManifest, RunStage, RunSummary, RunWorkspace},
 };
 
 impl RunWorkspace {
@@ -32,8 +32,12 @@ impl RunWorkspace {
     }
 
     pub fn open(run_id: &str) -> Result<Self> {
-        let cwd = env::current_dir()?;
-        Self::open_in(&cwd, run_id)
+        let run = Self::resolve_run(run_id)?;
+        Self::open_summary(&run)
+    }
+
+    pub fn open_summary(run: &RunSummary) -> Result<Self> {
+        Self::open_in(&run.cwd, &run.run_id)
     }
 
     pub fn load_config(&self) -> Result<AppConfig> {

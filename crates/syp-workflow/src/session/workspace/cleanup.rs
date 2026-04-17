@@ -1,79 +1,51 @@
-use std::{env, fs, path::Path};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::error::{AppError, Result};
 
 use super::{
     paths::{LATEST_RUN_FILE, MANIFEST_FILE, resume_workspace_root, runs_root_in},
-    queries::{list_runs_from_cache_root, list_runs_in},
+    queries::list_runs_from_cache_root,
     store::read_json,
     types::{RunManifest, RunStage, RunWorkspace},
 };
 
 impl RunWorkspace {
     pub fn remove_runs(run_ids: &[String]) -> Result<Vec<String>> {
-        let cwd = env::current_dir()?;
-        Self::remove_runs_in(&cwd, run_ids)
-    }
-
-    pub fn clear_incomplete_runs() -> Result<Vec<String>> {
-        let cwd = env::current_dir()?;
-        Self::clear_incomplete_runs_in(&cwd)
-    }
-
-    pub fn clear_all_runs() -> Result<Vec<String>> {
-        let cwd = env::current_dir()?;
-        Self::clear_all_runs_in(&cwd)
-    }
-
-    fn remove_runs_in(base_dir: &Path, run_ids: &[String]) -> Result<Vec<String>> {
         if run_ids.is_empty() {
             return Ok(Vec::new());
         }
 
-        let runs_root = runs_root_in(base_dir)?;
-        let mut removed = Vec::with_capacity(run_ids.len());
+        let mut runs = Vec::with_capacity(run_ids.len());
+        let mut seen = HashSet::new();
         for run_id in run_ids {
-            let root_dir = runs_root.join(run_id);
-            if !root_dir.exists() {
-                return Err(AppError::Execution(format!(
-                    "run state '{}' not found under {}",
-                    run_id,
-                    root_dir.display()
-                )));
+            let run = Self::resolve_run(run_id)?;
+            let key = run_key(&run);
+            if seen.insert(key) {
+                runs.push(run);
             }
-
-            let manifest: RunManifest = read_json(&root_dir.join(MANIFEST_FILE))?;
-            if manifest.cwd != base_dir {
-                return Err(AppError::Execution(format!(
-                    "run '{}' does not belong to working directory {}",
-                    run_id,
-                    base_dir.display()
-                )));
-            }
-
-            fs::remove_dir_all(&root_dir)?;
-            removed.push(run_id.clone());
         }
 
-        refresh_latest_run(base_dir)?;
-        Ok(removed)
+        remove_run_summaries(&runs)
     }
 
-    fn clear_incomplete_runs_in(base_dir: &Path) -> Result<Vec<String>> {
-        let run_ids = list_runs_in(base_dir)?
+    pub fn clear_incomplete_runs() -> Result<Vec<String>> {
+        let runs = Self::list_runs()?
             .into_iter()
             .filter(|run| run.last_completed_stage != Some(RunStage::Completed))
-            .map(|run| run.run_id)
             .collect::<Vec<_>>();
-        Self::remove_runs_in(base_dir, &run_ids)
+        remove_run_summaries(&runs)
     }
 
-    fn clear_all_runs_in(base_dir: &Path) -> Result<Vec<String>> {
-        let run_ids = list_runs_in(base_dir)?
-            .into_iter()
-            .map(|run| run.run_id)
-            .collect::<Vec<_>>();
-        Self::remove_runs_in(base_dir, &run_ids)
+    pub fn clear_all_runs() -> Result<Vec<String>> {
+        remove_run_summaries(&Self::list_runs()?)
+    }
+
+    pub fn remove_run(run: &super::types::RunSummary) -> Result<()> {
+        remove_run_summaries(std::slice::from_ref(run)).map(|_| ())
     }
 
     #[cfg(test)]
@@ -129,6 +101,47 @@ fn refresh_latest_run(base_dir: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn remove_run_summaries(runs: &[super::types::RunSummary]) -> Result<Vec<String>> {
+    if runs.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut removed = Vec::with_capacity(runs.len());
+    let mut touched_workspaces = HashSet::<PathBuf>::new();
+    for run in runs {
+        let root_dir = runs_root_in(&run.cwd)?.join(&run.run_id);
+        if !root_dir.exists() {
+            return Err(AppError::Execution(format!(
+                "run state '{}' not found under {}",
+                run.run_id,
+                root_dir.display()
+            )));
+        }
+
+        let manifest: RunManifest = read_json(&root_dir.join(MANIFEST_FILE))?;
+        if manifest.cwd != run.cwd || manifest.run_id != run.run_id {
+            return Err(AppError::Execution(format!(
+                "run '{}' no longer matches its saved workspace",
+                run.run_id
+            )));
+        }
+
+        fs::remove_dir_all(&root_dir)?;
+        removed.push(run.run_id.clone());
+        touched_workspaces.insert(run.cwd.clone());
+    }
+
+    for workspace in touched_workspaces {
+        refresh_latest_run(&workspace)?;
+    }
+
+    Ok(removed)
+}
+
+fn run_key(run: &super::types::RunSummary) -> (PathBuf, String) {
+    (run.cwd.clone(), run.run_id.clone())
 }
 
 #[cfg(test)]

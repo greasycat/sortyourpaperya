@@ -1,11 +1,14 @@
-use std::{env, fs, path::Path};
+use std::{fs, path::Path};
 
 use crate::{
-    error::Result, llm::LlmProvider, papers::SynthesizeCategoriesState, report::RunReport,
+    error::{AppError, Result},
+    llm::LlmProvider,
+    papers::SynthesizeCategoriesState,
+    report::RunReport,
 };
 
 use super::{
-    paths::{LATEST_RUN_FILE, MANIFEST_FILE, resume_workspace_root, runs_root_in},
+    paths::{LATEST_RUN_FILE, MANIFEST_FILE, resume_workspaces_root},
     store::read_json,
     types::{
         RunManifest, RunStage, RunSummary, RunWorkspace, SessionConfigSummary, SessionDetails,
@@ -15,13 +18,15 @@ use super::{
 
 impl RunWorkspace {
     pub fn list_runs() -> Result<Vec<RunSummary>> {
-        let cwd = env::current_dir()?;
-        list_runs_in(&cwd)
+        list_runs_from_resume_root(&resume_workspaces_root()?)
     }
 
     pub fn runs_root() -> Result<std::path::PathBuf> {
-        let cwd = env::current_dir()?;
-        runs_root_in(&cwd)
+        resume_workspaces_root()
+    }
+
+    pub fn resolve_run(run_id: &str) -> Result<RunSummary> {
+        resolve_run_in_resume_root(run_id, &resume_workspaces_root()?)
     }
 
     pub fn inspect_run(run: &RunSummary) -> Result<SessionDetails> {
@@ -82,19 +87,51 @@ impl RunWorkspace {
     ) -> Result<Vec<RunSummary>> {
         list_runs_from_cache_root(base_dir, cache_root)
     }
-}
 
-pub(super) fn list_runs_in(base_dir: &Path) -> Result<Vec<RunSummary>> {
-    let runs_root = runs_root_in(base_dir)?;
-    if !runs_root.exists() {
-        return Ok(Vec::new());
+    #[cfg(test)]
+    pub(crate) fn list_runs_with_resume_root_for_tests(
+        resume_root: &Path,
+    ) -> Result<Vec<RunSummary>> {
+        list_runs_from_resume_root(resume_root)
     }
-    list_runs_from_cache_root(base_dir, &resume_workspace_root(base_dir)?)
+
+    #[cfg(test)]
+    pub(crate) fn resolve_run_with_resume_root_for_tests(
+        run_id: &str,
+        resume_root: &Path,
+    ) -> Result<RunSummary> {
+        resolve_run_in_resume_root(run_id, resume_root)
+    }
 }
 
 pub(super) fn list_runs_from_cache_root(
     base_dir: &Path,
     cache_root: &Path,
+) -> Result<Vec<RunSummary>> {
+    list_runs_from_cache_root_filtered(cache_root, Some(base_dir))
+}
+
+fn list_runs_from_resume_root(resume_root: &Path) -> Result<Vec<RunSummary>> {
+    if !resume_root.exists() {
+        return Ok(Vec::new());
+    }
+
+    let mut runs = Vec::new();
+    for entry in fs::read_dir(resume_root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        runs.extend(list_runs_from_cache_root_filtered(&entry.path(), None)?);
+    }
+
+    runs.sort_by(|left, right| right.created_unix_ms.cmp(&left.created_unix_ms));
+    Ok(runs)
+}
+
+fn list_runs_from_cache_root_filtered(
+    cache_root: &Path,
+    cwd_filter: Option<&Path>,
 ) -> Result<Vec<RunSummary>> {
     let runs_root = cache_root.join(super::paths::RUNS_DIR);
     if !runs_root.exists() {
@@ -118,7 +155,7 @@ pub(super) fn list_runs_from_cache_root(
         }
 
         let manifest: RunManifest = read_json(&manifest_path)?;
-        if manifest.cwd != base_dir {
+        if cwd_filter.is_some_and(|base_dir| manifest.cwd != base_dir) {
             continue;
         }
 
@@ -136,6 +173,21 @@ pub(super) fn list_runs_from_cache_root(
 
     runs.sort_by(|left, right| right.created_unix_ms.cmp(&left.created_unix_ms));
     Ok(runs)
+}
+
+fn resolve_run_in_resume_root(run_id: &str, resume_root: &Path) -> Result<RunSummary> {
+    let matches = list_runs_from_resume_root(resume_root)?
+        .into_iter()
+        .filter(|run| run.run_id == run_id)
+        .collect::<Vec<_>>();
+
+    match matches.as_slice() {
+        [] => Err(AppError::Execution(format!("run '{run_id}' was not found"))),
+        [run] => Ok(run.clone()),
+        _ => Err(AppError::Execution(format!(
+            "run '{run_id}' matched multiple saved sessions; pick it from the interactive list by number"
+        ))),
+    }
 }
 
 fn available_stage_artifacts(root_dir: &Path) -> Vec<RunStage> {

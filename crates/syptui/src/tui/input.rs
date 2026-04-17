@@ -192,12 +192,13 @@ impl App {
                 }
             }
             KeyCode::Char('v') => {
-                if let Some(run_id) = self.session_view.selected_run_id() {
+                if let Some(run) = self.session_view.selected_run() {
                     self.start_blocking_operation("Review Session", move || {
-                        let workspace = RunWorkspace::open(&run_id)?;
+                        let workspace = RunWorkspace::open_summary(&run)?;
                         if workspace.last_completed_stage() != Some(WorkspaceRunStage::Completed) {
                             return Err(AppError::Execution(format!(
-                                "run '{run_id}' is not completed"
+                                "run '{}' is not completed",
+                                run.run_id
                             )));
                         }
                         let categories = workspace
@@ -206,12 +207,13 @@ impl App {
                             )?
                             .ok_or_else(|| {
                                 AppError::Execution(format!(
-                                    "run '{run_id}' has no saved synthesized categories"
+                                    "run '{}' has no saved synthesized categories",
+                                    run.run_id
                                 ))
                             })?;
                         Ok(OperationOutcome::success(
                             "Review Session",
-                            format!("loaded taxonomy for {run_id}"),
+                            format!("loaded taxonomy for {}", run.run_id),
                             OperationDetail::Tree(categories.categories),
                         )
                         .with_preferred_tab(OperationTab::Taxonomy))
@@ -219,11 +221,11 @@ impl App {
                 }
             }
             KeyCode::Char('d') => {
-                if let Some(run_id) = self.session_view.selected_run_id() {
+                if let Some(run) = self.session_view.selected_run() {
                     self.overlay = Some(Overlay::Confirm {
                         title: "Remove Session".to_string(),
-                        message: format!("Remove saved session {run_id}?"),
-                        action: ConfirmAction::RemoveRun(run_id),
+                        message: format!("Remove saved session {}?", run.run_id),
+                        action: ConfirmAction::RemoveRun(run),
                     });
                 }
             }
@@ -704,9 +706,9 @@ impl App {
                     message: format!("Saved current run parameters to {}", path.display()),
                 });
             }
-            ConfirmAction::RemoveRun(run_id) => {
+            ConfirmAction::RemoveRun(run) => {
                 self.guard_follow_up_enter = true;
-                match RunWorkspace::remove_runs(&[run_id]) {
+                match RunWorkspace::remove_run(&run) {
                     Ok(_) => {
                         self.screen = Screen::Sessions;
                         if let Err(err) = self.session_view.refresh() {
@@ -786,7 +788,12 @@ impl App {
     }
 
     fn open_rerun_overlay_for_run(&mut self, run_id: String, apply: bool) -> Result<()> {
-        let workspace = RunWorkspace::open(&run_id)?;
+        let run = self
+            .session_view
+            .selected_run()
+            .filter(|selected| selected.run_id == run_id)
+            .ok_or_else(|| AppError::Execution(format!("run '{run_id}' is no longer selected")))?;
+        let workspace = RunWorkspace::open_summary(&run)?;
         let config = workspace.load_config()?;
         let stages = stage_sequence(config.rebuild && config.output.exists(), true);
         self.overlay = Some(Overlay::SelectRerunStage {
