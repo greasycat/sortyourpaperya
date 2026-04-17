@@ -126,6 +126,55 @@ fn sessions_preview_popup_hides_action_key_help() {
 }
 
 #[test]
+fn sessions_selected_panel_colors_key_hints() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(sample_session_details(run));
+
+    assert!(row_contains_symbol_with_style(
+        &app,
+        160,
+        32,
+        "open preview popup",
+        "E",
+        app.theme.info,
+        app.theme.panel_bg,
+    ));
+    assert!(row_contains_symbol_with_style(
+        &app,
+        160,
+        32,
+        "run-action popup",
+        "r",
+        app.theme.accent,
+        app.theme.panel_bg,
+    ));
+    assert!(row_contains_symbol_with_style(
+        &app,
+        160,
+        32,
+        "delete session",
+        "d",
+        app.theme.accent,
+        app.theme.panel_bg,
+    ));
+    assert!(row_contains_symbol_with_style(
+        &app,
+        160,
+        32,
+        "clear all",
+        "C",
+        app.theme.accent,
+        app.theme.panel_bg,
+    ));
+}
+
+#[test]
 fn sessions_preview_popup_remaps_number_keys_to_tabs() {
     let mut app = test_app();
     app.screen = Screen::Sessions;

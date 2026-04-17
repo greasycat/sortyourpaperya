@@ -21,6 +21,7 @@ use super::taxonomy_tree::{TaxonomyTreeState, render_category_tree, reset_state_
 use super::theme::ThemePalette;
 use super::ui_widgets::{
     muted_style, render_scrolled_paragraph, render_selectable_list, render_tabs,
+    stylized_body_lines,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -436,7 +437,7 @@ impl SessionView {
             frame,
             chunks[1],
             theme.block("Selected Session"),
-            self.selected_session_lines(),
+            self.selected_session_lines(theme),
             0,
             true,
             theme,
@@ -573,21 +574,28 @@ impl SessionView {
         lines
     }
 
-    fn selected_session_lines(&self) -> Vec<Line<'static>> {
+    fn selected_session_lines(&self, theme: ThemePalette) -> Vec<Line<'static>> {
         if let Some(error) = &self.selected_error {
-            return vec![
-                Line::from(format!("Could not load selected session details: {error}")),
-                Line::from(""),
-                Line::from("`Enter` opens the preview popup when session data is available."),
-            ];
+            return stylized_body_lines(
+                [
+                    format!("Could not load selected session details: {error}"),
+                    String::new(),
+                    "`Enter` opens the preview popup when session data is available.".to_string(),
+                ],
+                theme,
+            );
         }
 
         let Some(details) = &self.selected_details else {
-            return vec![
-                Line::from("Select a saved session to inspect its summary."),
-                Line::from(""),
-                Line::from("`Enter` opens the preview popup for overview, report, and taxonomy."),
-            ];
+            return stylized_body_lines(
+                [
+                    "Select a saved session to inspect its summary.".to_string(),
+                    String::new(),
+                    "`Enter` opens the preview popup for overview, report, and taxonomy."
+                        .to_string(),
+                ],
+                theme,
+            );
         };
 
         let artifact_summary = if details.available_stage_artifacts.is_empty() {
@@ -601,23 +609,26 @@ impl SessionView {
                 .join(", ")
         };
 
-        vec![
-            Line::from(format!("workspace: {}", details.run.cwd.display())),
-            Line::from(format!(
-                "saved mode: {}",
-                if details.config.dry_run {
-                    "preview"
-                } else {
-                    "apply"
-                }
-            )),
-            Line::from(format!("artifacts: {artifact_summary}")),
-            Line::from(""),
-            Line::from("`Enter` open preview popup"),
-            Line::from("`r` open the run-action popup"),
-            Line::from("`v` review taxonomy  `d` delete session"),
-            Line::from("`c` clear incomplete `C` clear all"),
-        ]
+        stylized_body_lines(
+            [
+                format!("workspace: {}", details.run.cwd.display()),
+                format!(
+                    "saved mode: {}",
+                    if details.config.dry_run {
+                        "preview"
+                    } else {
+                        "apply"
+                    }
+                ),
+                format!("artifacts: {artifact_summary}"),
+                String::new(),
+                "`Enter` open preview popup".to_string(),
+                "`r` open the run-action popup".to_string(),
+                "`v` review taxonomy  `d` delete session".to_string(),
+                "`c` clear incomplete `C` clear all".to_string(),
+            ],
+            theme,
+        )
     }
 
     fn preview_lines(&self) -> Vec<String> {
