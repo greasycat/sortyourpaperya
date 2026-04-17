@@ -52,6 +52,8 @@ def test_cluster_topic_purity_and_annotation() -> None:
     lda_result = fit_lda_topics(documents, n_topics=2)
     run = ClusteringRunResult.from_labels(
         method="dbscan",
+        method_family="density",
+        transform_name="pca_20",
         params={"eps": 0.5},
         labels=[0, 0, 1, 1],
         ari=1.0,

@@ -121,11 +121,29 @@ class EmbeddingArtifacts:
 
 
 @dataclass(slots=True)
+class ClusteringBenchmarkConfig:
+    profile: str = "full"
+    fine_grained_cluster_range: tuple[int, int] = (6, 16)
+
+    def to_record(self) -> dict[str, object]:
+        return {
+            "profile": self.profile,
+            "fine_grained_cluster_range": [
+                int(self.fine_grained_cluster_range[0]),
+                int(self.fine_grained_cluster_range[1]),
+            ],
+        }
+
+
+@dataclass(slots=True)
 class ClusteringRunResult:
     method: str
+    method_family: str
+    transform_name: str
     params: dict[str, object]
     labels: list[int]
     cluster_count: int
+    cluster_count_excluding_noise: int
     non_noise_cluster_count: int
     noise_fraction: float
     ari: float
@@ -135,6 +153,8 @@ class ClusteringRunResult:
     completeness: float
     silhouette_score: float | None
     cluster_sizes: dict[str, int]
+    largest_cluster_fraction: float
+    smallest_non_noise_cluster_size: int
     topic_ari: float | None = None
     topic_nmi: float | None = None
     topic_purity: float | None = None
@@ -145,6 +165,8 @@ class ClusteringRunResult:
         cls,
         *,
         method: str,
+        method_family: str,
+        transform_name: str,
         params: dict[str, object],
         labels: list[int],
         ari: float,
@@ -153,16 +175,33 @@ class ClusteringRunResult:
         homogeneity: float,
         completeness: float,
         silhouette_score: float | None,
+        noise_label: int | None = -1,
     ) -> "ClusteringRunResult":
         label_counts = Counter(labels)
-        non_noise_labels = sorted(label for label in label_counts if label != -1)
+        non_noise_labels = sorted(
+            label
+            for label in label_counts
+            if noise_label is None or label != noise_label
+        )
+        non_noise_sizes = [label_counts[label] for label in non_noise_labels]
+        largest_cluster_fraction = (
+            (max(non_noise_sizes) / len(labels)) if labels and non_noise_sizes else 1.0
+        )
+        smallest_non_noise_cluster_size = min(non_noise_sizes) if non_noise_sizes else 0
         return cls(
             method=method,
+            method_family=method_family,
+            transform_name=transform_name,
             params=params,
             labels=labels,
             cluster_count=len(label_counts),
+            cluster_count_excluding_noise=len(non_noise_labels),
             non_noise_cluster_count=len(non_noise_labels),
-            noise_fraction=(label_counts.get(-1, 0) / len(labels)) if labels else 0.0,
+            noise_fraction=(
+                0.0
+                if noise_label is None or not labels
+                else (label_counts.get(noise_label, 0) / len(labels))
+            ),
             ari=ari,
             nmi=nmi,
             v_measure=v_measure,
@@ -170,11 +209,36 @@ class ClusteringRunResult:
             completeness=completeness,
             silhouette_score=silhouette_score,
             cluster_sizes={str(key): value for key, value in sorted(label_counts.items())},
+            largest_cluster_fraction=largest_cluster_fraction,
+            smallest_non_noise_cluster_size=smallest_non_noise_cluster_size,
         )
 
-    def ranking_key(self) -> tuple[float, float, float, float]:
+    def label_recovery_ranking_key(self) -> tuple[float, float, float, float]:
         purity = self.topic_purity if self.topic_purity is not None else -1.0
         return (self.ari, self.nmi, -self.noise_fraction, purity)
+
+    def fine_grained_ranking_key(
+        self,
+        cluster_range: tuple[int, int] = (6, 16),
+    ) -> tuple[bool, int, float, float, float, float, float]:
+        low, high = cluster_range
+        in_band = low <= self.non_noise_cluster_count <= high
+        if in_band:
+            band_proximity = 0
+        elif self.non_noise_cluster_count < low:
+            band_proximity = -(low - self.non_noise_cluster_count)
+        else:
+            band_proximity = -(self.non_noise_cluster_count - high)
+        purity = self.topic_purity if self.topic_purity is not None else -1.0
+        return (
+            in_band,
+            band_proximity,
+            -self.largest_cluster_fraction,
+            purity,
+            self.ari,
+            self.nmi,
+            -self.noise_fraction,
+        )
 
     def to_record(self) -> dict[str, object]:
         payload = asdict(self)
@@ -185,6 +249,9 @@ class ClusteringRunResult:
 @dataclass(slots=True)
 class ClusteringEvaluation:
     normalized_embeddings: np.ndarray
+    transform_embeddings: dict[str, np.ndarray]
+    transform_projections: dict[str, np.ndarray]
+    transform_metrics: dict[str, str]
     reduced_embeddings: np.ndarray
     projection_2d: np.ndarray
     runs: list[ClusteringRunResult]

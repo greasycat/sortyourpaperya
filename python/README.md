@@ -28,3 +28,5 @@ The analysis script reads these environment variables:
 - `SYP_ANALYSIS_MAX_EMBEDDING_CHARS` (optional integer preview cap for stored cleaned prose, default `24000`)
 - `SYP_ANALYSIS_MAX_EMBEDDING_CHUNK_CHARS` (optional integer chunk size for embedding requests, default `4000`)
 - `SYP_ANALYSIS_LDA_TOPICS` (optional integer, default `4`)
+- `SYP_ANALYSIS_CLUSTERING_PROFILE` (optional `full|fast`, default `full`)
+- `SYP_ANALYSIS_FINE_GRAINED_CLUSTER_RANGE` (optional `LOW,HIGH`, default `6,16`)

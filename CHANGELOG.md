@@ -1,3 +1,4 @@
+- Broaden the Python embedding-analysis benchmark from PCA-only density clustering to a transform-aware mixed benchmark with raw/PCA/UMAP branches, graph/centroid/hierarchical/mixture methods, dual leaderboards, and richer cluster artifacts for visualization.
 - Export best-run paper-to-cluster assignments from the Python embedding analysis and add a markmap-based `vis.html` generator so clustering results can be browsed as an interactive mind map with per-cluster paper titles.
 - Split the Python embedding-analysis text prep into prose-preserving chunked embeddings plus separate topic-model cleaning so clustering runs now mean-pool cleaned PDF chunks while LDA still uses compact Rust-style terms.
 - Align the Python embedding-analysis input prep with Rust’s `preprocess_for_llm` flow by repairing hyphenation, stripping repeated headers and references, and embedding a deduplicated term list instead of raw truncated PDF prose.

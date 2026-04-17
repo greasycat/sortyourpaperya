@@ -6,7 +6,12 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from syp_paperfetch.analysis.models import AnalysisDocument, EmbeddingArtifacts, EmbeddingClientConfig
+from syp_paperfetch.analysis.models import (
+    AnalysisDocument,
+    ClusteringBenchmarkConfig,
+    EmbeddingArtifacts,
+    EmbeddingClientConfig,
+)
 from syp_paperfetch.analysis.pipeline import run_embedding_analysis
 
 
@@ -106,6 +111,10 @@ def test_run_embedding_analysis_writes_artifacts(monkeypatch, tmp_path: Path) ->
         ),
         output_root=tmp_path / "artifacts",
         lda_topics=2,
+        clustering_config=ClusteringBenchmarkConfig(
+            profile="fast",
+            fine_grained_cluster_range=(2, 4),
+        ),
     )
 
     assert result.output_dir == tmp_path / "artifacts"
@@ -119,7 +128,11 @@ def test_run_embedding_analysis_writes_artifacts(monkeypatch, tmp_path: Path) ->
     assert (result.output_dir / "summary.md").exists()
     assert (result.output_dir / "plot_true_categories.png").exists()
     assert (result.output_dir / "plot_best_clusters.png").exists()
+    assert (result.output_dir / "plot_best_fine_grained_clusters.png").exists()
+    assert (result.output_dir / "plot_best_label_recovery_clusters.png").exists()
 
     assignments = json.loads((result.output_dir / "best_cluster_assignments.json").read_text())
+    assert assignments["default_winner"] == "fine_grained"
     assert assignments["best_run"]["method"] == result.best_run.method
-    assert assignments["clusters"]
+    assert assignments["winners"]["fine_grained"]["clusters"]
+    assert assignments["winners"]["label_recovery"]["clusters"]

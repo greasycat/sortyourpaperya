@@ -29,59 +29,26 @@ class ClusterRecord:
 
 def build_best_cluster_assignments(
     *,
-    best_run: ClusteringRunResult,
+    fine_grained_best_run: ClusteringRunResult,
+    label_recovery_best_run: ClusteringRunResult,
     documents: list[AnalysisDocument],
     lda_result: LdaTopicResult,
 ) -> dict[str, object]:
-    clusters: list[ClusterRecord] = []
-    unique_labels = sorted({label for label in best_run.labels if label != -1})
-    if -1 in best_run.labels:
-        unique_labels.append(-1)
-
-    for label in unique_labels:
-        cluster_documents = [
-            (document, lda_result.dominant_topics[index])
-            for index, (document, cluster_label) in enumerate(
-                zip(documents, best_run.labels, strict=True)
-            )
-            if cluster_label == label
-        ]
-        category_counts = Counter(document.category for document, _ in cluster_documents)
-        topic_counts = Counter(topic for _, topic in cluster_documents)
-        papers = [
-            {
-                "paper_id": document.paper_id,
-                "title": document.title,
-                "category": document.category,
-                "subcategory": document.subcategory,
-                "arxiv_id": document.arxiv_id,
-            }
-            for document, _ in cluster_documents
-        ]
-        papers.sort(key=lambda item: (item["category"], item["title"].lower()))
-        clusters.append(
-            ClusterRecord(
-                label=label,
-                paper_count=len(cluster_documents),
-                category_breakdown={key: category_counts[key] for key in sorted(category_counts)},
-                topic_breakdown={str(key): topic_counts[key] for key in sorted(topic_counts)},
-                papers=papers,
-            )
-        )
-
+    fine_grained = _winner_record(
+        winner_name="Best Fine-Grained Run",
+        run=fine_grained_best_run,
+        documents=documents,
+        lda_result=lda_result,
+    )
+    label_recovery = _winner_record(
+        winner_name="Best Label-Recovery Run",
+        run=label_recovery_best_run,
+        documents=documents,
+        lda_result=lda_result,
+    )
     return {
-        "best_run": {
-            "method": best_run.method,
-            "params": best_run.params,
-            "ari": best_run.ari,
-            "nmi": best_run.nmi,
-            "noise_fraction": best_run.noise_fraction,
-            "topic_purity": best_run.topic_purity,
-            "topic_ari": best_run.topic_ari,
-            "topic_nmi": best_run.topic_nmi,
-            "cluster_count": best_run.cluster_count,
-            "non_noise_cluster_count": best_run.non_noise_cluster_count,
-        },
+        "default_winner": "fine_grained",
+        "best_run": fine_grained["run"],
         "lda_topics": [
             {
                 "topic_id": topic.topic_id,
@@ -89,48 +56,58 @@ def build_best_cluster_assignments(
             }
             for topic in lda_result.topics
         ],
-        "clusters": [cluster.to_record() for cluster in clusters],
+        "winners": {
+            "fine_grained": fine_grained,
+            "label_recovery": label_recovery,
+        },
     }
 
 
 def render_markmap_markdown(assignments: dict[str, object], *, title: str) -> str:
-    best_run = assignments["best_run"]
-    clusters = assignments["clusters"]
+    winners = assignments["winners"]
     lda_topics = {
         str(item["topic_id"]): item["top_terms"] for item in assignments.get("lda_topics", [])
     }
 
-    lines = [
-        f"# {title}",
-        "## Best Run",
-        f"- Method: {best_run['method']}",
-        f"- Params: {json.dumps(best_run['params'], sort_keys=True)}",
-        f"- ARI: {best_run['ari']:.4f}",
-        f"- NMI: {best_run['nmi']:.4f}",
-        f"- Noise fraction: {best_run['noise_fraction']:.4f}",
-    ]
-    if best_run.get("topic_purity") is not None:
-        lines.append(f"- Topic purity: {best_run['topic_purity']:.4f}")
+    lines = [f"# {title}"]
+    for winner_key in ["fine_grained", "label_recovery"]:
+        winner = winners[winner_key]
+        run = winner["run"]
+        lines.extend(
+            [
+                f"## {winner['name']}",
+                f"- Method: {run['method']}",
+                f"- Transform: {run['transform_name']}",
+                f"- Family: {run['method_family']}",
+                f"- Params: {json.dumps(run['params'], sort_keys=True)}",
+                f"- ARI: {run['ari']:.4f}",
+                f"- NMI: {run['nmi']:.4f}",
+                f"- Noise fraction: {run['noise_fraction']:.4f}",
+                f"- Non-noise clusters: {run['non_noise_cluster_count']}",
+            ]
+        )
+        if run.get("topic_purity") is not None:
+            lines.append(f"- Topic purity: {run['topic_purity']:.4f}")
 
-    for cluster in clusters:
-        label = cluster["label"]
-        cluster_title = "Noise" if label == -1 else f"Cluster {label}"
-        lines.append(f"## {cluster_title} | {cluster['paper_count']} papers")
-        lines.append("### Category Mix")
-        for category, count in cluster["category_breakdown"].items():
-            lines.append(f"- {category}: {count}")
-        if cluster["topic_breakdown"]:
-            lines.append("### Topic Mix")
-            for topic_id, count in cluster["topic_breakdown"].items():
-                topic_terms = ", ".join(lda_topics.get(topic_id, []))
-                suffix = f" | {topic_terms}" if topic_terms else ""
-                lines.append(f"- Topic {topic_id}: {count}{suffix}")
-        lines.append("### Papers")
-        for paper in cluster["papers"]:
-            paper_title = _escape_markdown_text(paper["title"])
-            category = _escape_markdown_text(paper["category"])
-            arxiv_id = _escape_markdown_text(paper["arxiv_id"])
-            lines.append(f"- {paper_title} | {category} | {arxiv_id}")
+        for cluster in winner["clusters"]:
+            label = cluster["label"]
+            cluster_title = "Noise" if label == -1 else f"Cluster {label}"
+            lines.append(f"### {cluster_title} | {cluster['paper_count']} papers")
+            lines.append("#### Category Mix")
+            for category, count in cluster["category_breakdown"].items():
+                lines.append(f"- {category}: {count}")
+            if cluster["topic_breakdown"]:
+                lines.append("#### Topic Mix")
+                for topic_id, count in cluster["topic_breakdown"].items():
+                    topic_terms = ", ".join(lda_topics.get(topic_id, []))
+                    suffix = f" | {topic_terms}" if topic_terms else ""
+                    lines.append(f"- Topic {topic_id}: {count}{suffix}")
+            lines.append("#### Papers")
+            for paper in cluster["papers"]:
+                paper_title = _escape_markdown_text(paper["title"])
+                category = _escape_markdown_text(paper["category"])
+                arxiv_id = _escape_markdown_text(paper["arxiv_id"])
+                lines.append(f"- {paper_title} | {category} | {arxiv_id}")
 
     return "\n".join(lines) + "\n"
 
@@ -242,10 +219,11 @@ def build_markmap_html(markdown: str, *, page_title: str) -> str:
     <main>
       <aside>
         <h1>{escaped_title}</h1>
-        <p>Mind map of the best density-clustering run. Expand clusters to inspect paper titles, category mix, and LDA topic mix.</p>
+        <p>Mind map of the benchmark winners. Expand both leaderboards to inspect cluster membership, category mix, and LDA topic mix.</p>
         <div class="chip">Drag to pan</div>
         <div class="chip">Scroll to zoom</div>
         <div class="chip">Toolbar enabled</div>
+        <div class="chip">Fine-grained + label-recovery</div>
         <p class="hint">The page is static except for the CDN-loaded <code>markmap</code> runtime. Regenerate <code>vis.html</code> after new analysis runs.</p>
       </aside>
       <section>
@@ -288,3 +266,69 @@ def _escape_markdown_text(value: str) -> str:
     for old, new in replacements.items():
         output = output.replace(old, new)
     return output
+
+
+def _winner_record(
+    *,
+    winner_name: str,
+    run: ClusteringRunResult,
+    documents: list[AnalysisDocument],
+    lda_result: LdaTopicResult,
+) -> dict[str, object]:
+    clusters: list[ClusterRecord] = []
+    unique_labels = sorted({label for label in run.labels if label != -1})
+    if -1 in run.labels:
+        unique_labels.append(-1)
+
+    for label in unique_labels:
+        cluster_documents = [
+            (document, lda_result.dominant_topics[index])
+            for index, (document, cluster_label) in enumerate(
+                zip(documents, run.labels, strict=True)
+            )
+            if cluster_label == label
+        ]
+        category_counts = Counter(document.category for document, _ in cluster_documents)
+        topic_counts = Counter(topic for _, topic in cluster_documents)
+        papers = [
+            {
+                "paper_id": document.paper_id,
+                "title": document.title,
+                "category": document.category,
+                "subcategory": document.subcategory,
+                "arxiv_id": document.arxiv_id,
+            }
+            for document, _ in cluster_documents
+        ]
+        papers.sort(key=lambda item: (item["category"], item["title"].lower()))
+        clusters.append(
+            ClusterRecord(
+                label=label,
+                paper_count=len(cluster_documents),
+                category_breakdown={key: category_counts[key] for key in sorted(category_counts)},
+                topic_breakdown={str(key): topic_counts[key] for key in sorted(topic_counts)},
+                papers=papers,
+            )
+        )
+
+    return {
+        "name": winner_name,
+        "run": {
+            "method": run.method,
+            "method_family": run.method_family,
+            "transform_name": run.transform_name,
+            "params": run.params,
+            "ari": run.ari,
+            "nmi": run.nmi,
+            "noise_fraction": run.noise_fraction,
+            "topic_purity": run.topic_purity,
+            "topic_ari": run.topic_ari,
+            "topic_nmi": run.topic_nmi,
+            "cluster_count": run.cluster_count,
+            "cluster_count_excluding_noise": run.cluster_count_excluding_noise,
+            "non_noise_cluster_count": run.non_noise_cluster_count,
+            "largest_cluster_fraction": run.largest_cluster_fraction,
+            "smallest_non_noise_cluster_size": run.smallest_non_noise_cluster_size,
+        },
+        "clusters": [cluster.to_record() for cluster in clusters],
+    }

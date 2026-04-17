@@ -19,6 +19,7 @@ analysis = [
   "pandas>=2.2.0",
   "pypdf>=5.4.0",
   "scikit-learn>=1.7.0",
+  "umap-learn>=0.5.7",
 ]
 dev = [
   "pytest>=8.4.0",
