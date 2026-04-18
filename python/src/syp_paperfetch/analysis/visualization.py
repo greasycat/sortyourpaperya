@@ -260,6 +260,8 @@ def render_agglomerative_hierarchy_markdown(
     title: str,
     cut_height: float | None = None,
     max_depth: int | None = None,
+    auto_jump_cut: bool = False,
+    jump_ratio: float = 1.5,
 ) -> str:
     run = hierarchy_view["run"]
     source = hierarchy_view["tree_source"]
@@ -281,6 +283,8 @@ def render_agglomerative_hierarchy_markdown(
         hierarchy_view["tree"],
         effective_cut_height,
         max_depth=effective_max_depth,
+        auto_jump_cut=auto_jump_cut,
+        jump_ratio=jump_ratio,
     )
 
     lines = [
@@ -297,6 +301,8 @@ def render_agglomerative_hierarchy_markdown(
         f"- Hierarchy rebuild: {source['linkage']} linkage with {source['metric']} distance",
         f"- Cut height: {effective_cut_height:.3f}",
         f"- Max visible depth: {effective_max_depth}",
+        f"- Auto jump cut: {'on' if auto_jump_cut else 'off'}",
+        f"- Jump ratio threshold: {jump_ratio:.2f}x",
         f"- Visible groups at cut: {visible_group_count}",
     ]
     if source.get("graph_constraint_relaxed"):
@@ -312,6 +318,8 @@ def render_agglomerative_hierarchy_markdown(
         depth=0,
         cut_height=effective_cut_height,
         max_depth=effective_max_depth,
+        auto_jump_cut=auto_jump_cut,
+        jump_ratio=jump_ratio,
     )
     return "\n".join(lines) + "\n"
 
@@ -512,6 +520,7 @@ def build_agglomerative_hierarchy_html(
     default_cut_height = float(hierarchy_view["default_cut_height"])
     max_depth = int(hierarchy_view["max_depth"])
     default_depth = int(hierarchy_view["default_depth"])
+    jump_ratio = 1.5
     slider_step = max(max_height / 400.0, 0.001)
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -663,7 +672,14 @@ def build_agglomerative_hierarchy_html(
           <div class="metric"><strong>Visible groups:</strong> <span id="visible-group-count"></span></div>
           <div class="metric"><strong>Reference flat cut:</strong> <span id="reference-flat-count">{int(hierarchy_view['run']['non_noise_cluster_count'])}</span></div>
         </div>
-        <p class="hint">A branch collapses into one merged group when it falls below the selected distance cut or when its depth reaches the selected max depth. The merged node lists category mix, topic mix, and all paper-title members.</p>
+        <div class="control">
+          <label for="jump-cut-toggle">Auto-cut large parent/child jumps</label>
+          <div class="metric">
+            <label><input id="jump-cut-toggle" type="checkbox" /> Enable jump heuristic</label>
+          </div>
+          <div class="metric"><strong>Jump threshold:</strong> <span id="jump-ratio-value">{jump_ratio:.2f}x</span></div>
+        </div>
+        <p class="hint">A branch collapses into one merged group when it falls below the selected distance cut, when its depth reaches the selected max depth, or when the jump toggle is enabled and the parent/child merge-height ratio reaches the configured threshold.</p>
       </aside>
       <section>
         <div class="markmap-shell">
@@ -677,11 +693,14 @@ def build_agglomerative_hierarchy_html(
       const hierarchyView = {hierarchy_json};
       const slider = document.getElementById('cut-height');
       const depthSlider = document.getElementById('depth-cut');
+      const jumpToggle = document.getElementById('jump-cut-toggle');
       const cutHeightValue = document.getElementById('cut-height-value');
       const depthCutValue = document.getElementById('depth-cut-value');
       const visibleGroupCount = document.getElementById('visible-group-count');
+      const jumpRatioValue = document.getElementById('jump-ratio-value');
       const svgEl = document.getElementById('markmap');
       const toolbarSlot = document.getElementById('toolbar-slot');
+      const jumpRatio = {jump_ratio:.6f};
       const ldaTopics = Object.fromEntries(
         (hierarchyView.lda_topics || []).map((item) => [Number(item.topic_id), item.top_terms]),
       );
@@ -741,6 +760,17 @@ def build_agglomerative_hierarchy_html(
         return `${{label}} | ${{pieces.join(' | ')}}`;
       }}
 
+      function shouldAutoJumpCut(node, parentHeight, enabled) {{
+        if (!enabled) return false;
+        if (node.node_type === 'leaf') return false;
+        if (parentHeight === null || parentHeight === undefined) return false;
+        const nodeHeight = Number(node.height);
+        const parent = Number(parentHeight);
+        if (!(parent > 0)) return false;
+        if (nodeHeight <= 0) return true;
+        return (parent / nodeHeight) >= jumpRatio;
+      }}
+
       function collectLeaves(node, output = []) {{
         if (node.node_type === 'leaf') {{
           output.push(node);
@@ -750,13 +780,17 @@ def build_agglomerative_hierarchy_html(
         return output;
       }}
 
-      function appendCutNode(lines, node, depth, cutHeight, maxDepth) {{
+      function appendCutNode(lines, node, depth, cutHeight, maxDepth, autoJumpCut, parentHeight = null) {{
         const prefix = '  '.repeat(depth) + '- ';
         if (node.node_type === 'leaf') {{
           lines.push(prefix + formatLeaf(node));
           return;
         }}
-        if (Number(node.height) <= cutHeight || depth >= maxDepth) {{
+        if (
+          Number(node.height) <= cutHeight ||
+          depth >= maxDepth ||
+          shouldAutoJumpCut(node, parentHeight, autoJumpCut)
+        ) {{
           lines.push(prefix + formatBranch(node));
           const categories = Object.entries(node.category_breakdown || {{}})
             .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]));
@@ -792,17 +826,24 @@ def build_agglomerative_hierarchy_html(
         }}
         lines.push(prefix + formatBranch(node));
         for (const child of node.children || []) {{
-          appendCutNode(lines, child, depth + 1, cutHeight, maxDepth);
+          appendCutNode(lines, child, depth + 1, cutHeight, maxDepth, autoJumpCut, Number(node.height));
         }}
       }}
 
-      function countVisibleGroups(node, cutHeight, maxDepth, depth = 0) {{
+      function countVisibleGroups(node, cutHeight, maxDepth, autoJumpCut, depth = 0, parentHeight = null) {{
         if (node.node_type === 'leaf') return 1;
-        if (Number(node.height) <= cutHeight || depth >= maxDepth) return 1;
-        return (node.children || []).reduce((total, child) => total + countVisibleGroups(child, cutHeight, maxDepth, depth + 1), 0);
+        if (
+          Number(node.height) <= cutHeight ||
+          depth >= maxDepth ||
+          shouldAutoJumpCut(node, parentHeight, autoJumpCut)
+        ) return 1;
+        return (node.children || []).reduce(
+          (total, child) => total + countVisibleGroups(child, cutHeight, maxDepth, autoJumpCut, depth + 1, Number(node.height)),
+          0,
+        );
       }}
 
-      function buildMarkdown(cutHeight, maxDepth) {{
+      function buildMarkdown(cutHeight, maxDepth, autoJumpCut) {{
         const run = hierarchyView.run;
         const source = hierarchyView.tree_source;
         const lines = [
@@ -819,13 +860,15 @@ def build_agglomerative_hierarchy_html(
           `- Hierarchy rebuild: ${{source.linkage}} linkage with ${{source.metric}} distance`,
           `- Cut height: ${{Number(cutHeight).toFixed(3)}}`,
           `- Max visible depth: ${{maxDepth}}`,
-          `- Visible groups at cut: ${{countVisibleGroups(hierarchyView.tree, cutHeight, maxDepth)}}`,
+          `- Auto jump cut: ${{autoJumpCut ? 'on' : 'off'}}`,
+          `- Jump ratio threshold: ${{jumpRatio.toFixed(2)}}x`,
+          `- Visible groups at cut: ${{countVisibleGroups(hierarchyView.tree, cutHeight, maxDepth, autoJumpCut)}}`,
         ];
         if (source.graph_constraint_relaxed) {{
           lines.push('- Note: this winner used a graph-constrained flat cut; the hierarchy below rebuilds the same linkage on the saved transform without the graph constraint.');
         }}
         lines.push('', '## Whole Hierarchy Tree');
-        appendCutNode(lines, hierarchyView.tree, 0, cutHeight, maxDepth);
+        appendCutNode(lines, hierarchyView.tree, 0, cutHeight, maxDepth, autoJumpCut);
         return lines.join('\\n') + '\\n';
       }}
 
@@ -844,14 +887,15 @@ def build_agglomerative_hierarchy_html(
         return transformed.root;
       }}
 
-      async function renderAtControls(cutHeight, maxDepth) {{
+      async function renderAtControls(cutHeight, maxDepth, autoJumpCut) {{
         const ticket = ++renderTicket;
-        const markdown = buildMarkdown(cutHeight, maxDepth);
+        const markdown = buildMarkdown(cutHeight, maxDepth, autoJumpCut);
         const root = await ensureAssets(markdown);
         if (ticket !== renderTicket) return;
         cutHeightValue.textContent = Number(cutHeight).toFixed(3);
         depthCutValue.textContent = String(maxDepth);
-        visibleGroupCount.textContent = String(countVisibleGroups(hierarchyView.tree, cutHeight, maxDepth));
+        jumpRatioValue.textContent = `${{jumpRatio.toFixed(2)}}x`;
+        visibleGroupCount.textContent = String(countVisibleGroups(hierarchyView.tree, cutHeight, maxDepth, autoJumpCut));
         if (!mm) {{
           mm = Markmap.create(svgEl, {{ duration: 0, maxInitialScale: 4 }}, root);
           const toolbar = Toolbar.create(mm);
@@ -864,11 +908,12 @@ def build_agglomerative_hierarchy_html(
       }}
 
       function renderFromInputs() {{
-        renderAtControls(Number(slider.value), Number(depthSlider.value));
+        renderAtControls(Number(slider.value), Number(depthSlider.value), Boolean(jumpToggle.checked));
       }}
 
       slider.addEventListener('input', renderFromInputs);
       depthSlider.addEventListener('input', renderFromInputs);
+      jumpToggle.addEventListener('input', renderFromInputs);
 
       renderFromInputs();
     </script>
@@ -1024,6 +1069,9 @@ def _append_hierarchy_markdown(
     depth: int,
     cut_height: float | None = None,
     max_depth: int | None = None,
+    auto_jump_cut: bool = False,
+    jump_ratio: float = 1.5,
+    parent_height: float | None = None,
 ) -> None:
     prefix = "  " * depth + "- "
     if node["node_type"] == "leaf":
@@ -1033,6 +1081,12 @@ def _append_hierarchy_markdown(
     if (
         (cut_height is not None and float(node["height"]) <= cut_height)
         or (max_depth is not None and depth >= max_depth)
+        or _should_auto_jump_cut(
+            node,
+            parent_height=parent_height,
+            auto_jump_cut=auto_jump_cut,
+            jump_ratio=jump_ratio,
+        )
     ):
         lines.append(prefix + _format_hierarchy_branch(node, lda_topics=lda_topics))
         _append_cut_cluster_details(
@@ -1052,6 +1106,9 @@ def _append_hierarchy_markdown(
             depth=depth + 1,
             cut_height=cut_height,
             max_depth=max_depth,
+            auto_jump_cut=auto_jump_cut,
+            jump_ratio=jump_ratio,
+            parent_height=float(node["height"]),
         )
 
 
@@ -1153,14 +1210,34 @@ def _count_visible_groups(
     cut_height: float,
     *,
     max_depth: int,
+    auto_jump_cut: bool = False,
+    jump_ratio: float = 1.5,
     depth: int = 0,
+    parent_height: float | None = None,
 ) -> int:
     if node["node_type"] == "leaf":
         return 1
-    if float(node["height"]) <= cut_height or depth >= max_depth:
+    if (
+        float(node["height"]) <= cut_height
+        or depth >= max_depth
+        or _should_auto_jump_cut(
+            node,
+            parent_height=parent_height,
+            auto_jump_cut=auto_jump_cut,
+            jump_ratio=jump_ratio,
+        )
+    ):
         return 1
     return sum(
-        _count_visible_groups(child, cut_height, max_depth=max_depth, depth=depth + 1)
+        _count_visible_groups(
+            child,
+            cut_height,
+            max_depth=max_depth,
+            auto_jump_cut=auto_jump_cut,
+            jump_ratio=jump_ratio,
+            depth=depth + 1,
+            parent_height=float(node["height"]),
+        )
         for child in node["children"]
     )
 
@@ -1236,6 +1313,25 @@ def _tree_max_depth(node: dict[str, object]) -> int:
     if node["node_type"] == "leaf":
         return 0
     return 1 + max(_tree_max_depth(child) for child in node["children"])
+
+
+def _should_auto_jump_cut(
+    node: dict[str, object],
+    *,
+    parent_height: float | None,
+    auto_jump_cut: bool,
+    jump_ratio: float,
+) -> bool:
+    if not auto_jump_cut:
+        return False
+    if node["node_type"] == "leaf":
+        return False
+    if parent_height is None or parent_height <= 0:
+        return False
+    node_height = float(node["height"])
+    if node_height <= 0:
+        return True
+    return (parent_height / node_height) >= jump_ratio
 
 
 def _summarize_breakdown(counts: dict[str, int], *, limit: int = 2) -> str:
