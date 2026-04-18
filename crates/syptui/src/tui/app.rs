@@ -21,7 +21,7 @@ use super::{
     forms::{ExtractForm, RunForm},
     model::{
         HomeAction, OperationAlert, OperationDetail, OperationOutcome, OperationState,
-        OperationTab, Overlay, ProgressEntry, Screen, StageTiming,
+        OperationTab, Overlay, ProgressEntry, RunFormMode, Screen, StageTiming,
     },
     session_view::SessionView,
     taxonomy_review::TaxonomyReviewView,
@@ -38,6 +38,8 @@ pub(super) struct App {
     pub(super) screen: Screen,
     pub(super) home_index: usize,
     pub(super) run_form: RunForm,
+    pub(super) embedding_run_form: RunForm,
+    pub(super) run_form_mode: RunFormMode,
     pub(super) extract_form: ExtractForm,
     pub(super) session_view: SessionView,
     pub(super) overlay: Option<Overlay>,
@@ -78,11 +80,15 @@ impl App {
             None
         };
         let run_form = RunForm::from_config(&base_config);
+        let embedding_run_form =
+            RunForm::from_config_for_mode(&base_config, RunFormMode::EmbeddingAssisted);
 
         Ok(Self {
             screen: Screen::Home,
             home_index: 0,
             run_form,
+            embedding_run_form,
+            run_form_mode: RunFormMode::PureLlm,
             extract_form: ExtractForm::default(),
             session_view,
             overlay: None,
@@ -107,6 +113,21 @@ impl App {
     pub(super) fn enforce_debug_input(&mut self) {
         if let Some(input) = self.debug_input.as_ref() {
             self.run_form.input = input.clone();
+            self.embedding_run_form.input = input.clone();
+        }
+    }
+
+    pub(super) fn active_run_form(&self) -> &RunForm {
+        match self.run_form_mode {
+            RunFormMode::PureLlm => &self.run_form,
+            RunFormMode::EmbeddingAssisted => &self.embedding_run_form,
+        }
+    }
+
+    pub(super) fn active_run_form_mut(&mut self) -> &mut RunForm {
+        match self.run_form_mode {
+            RunFormMode::PureLlm => &mut self.run_form,
+            RunFormMode::EmbeddingAssisted => &mut self.embedding_run_form,
         }
     }
 
@@ -230,7 +251,7 @@ impl App {
     pub(super) fn apply_edit(&mut self, value: String) -> Result<()> {
         match self.screen {
             Screen::RunForm => {
-                self.run_form.apply_edit(value)?;
+                self.active_run_form_mut().apply_edit(value)?;
                 self.enforce_debug_input();
             }
             Screen::ExtractForm => self.extract_form.apply_edit(value)?,
@@ -512,7 +533,8 @@ impl App {
 
     pub(super) fn home_actions(&self) -> Vec<HomeAction> {
         let mut actions = vec![
-            HomeAction::RunPapers,
+            HomeAction::CategorizePureLlm,
+            HomeAction::CategorizeEmbeddingAssisted,
             HomeAction::ExtractText,
             HomeAction::Sessions,
         ];
@@ -525,7 +547,7 @@ impl App {
         actions
             .get(self.home_index.min(actions.len().saturating_sub(1)))
             .copied()
-            .unwrap_or(HomeAction::RunPapers)
+            .unwrap_or(HomeAction::CategorizePureLlm)
     }
 
     pub(super) fn clamp_home_index(&mut self) {

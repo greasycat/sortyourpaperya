@@ -42,7 +42,8 @@ impl App {
             [
                 "`syp` is the interactive terminal frontend.",
                 "",
-                "Run Papers: configure and launch the full sorting workflow.",
+                "Categorize (pure llm-based): run the categorization workflow with LLM-only taxonomy and placement assistance.",
+                "Categorize (embedding assisted): run the categorization workflow with embedding-guided taxonomy and embedding-primary placement.",
                 "Extract Text: preview raw and LLM-ready text without running the full pipeline.",
                 "Sessions: resume, rerun, review, remove, or clear saved runs.",
                 "Quit: exit after confirmation.",

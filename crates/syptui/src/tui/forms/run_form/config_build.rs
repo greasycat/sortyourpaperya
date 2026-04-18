@@ -25,7 +25,7 @@ impl RunForm {
             )?),
             category_depth: Some(parse_u8("category_depth", &self.category_depth)?),
             taxonomy_mode: Some(self.taxonomy_mode),
-            taxonomy_assistance: None,
+            taxonomy_assistance: Some(self.taxonomy_assistance()),
             taxonomy_batch_size: Some(parse_usize(
                 "taxonomy_batch_size",
                 &self.taxonomy_batch_size,
@@ -37,7 +37,7 @@ impl RunForm {
                 "placement_batch_size",
                 &self.placement_batch_size,
             )?),
-            placement_assistance: None,
+            placement_assistance: Some(self.placement_assistance()),
             placement_mode: Some(self.placement_mode),
             placement_reference_top_k: None,
             placement_candidate_top_k: None,

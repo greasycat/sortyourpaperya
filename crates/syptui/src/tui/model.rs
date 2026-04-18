@@ -27,7 +27,8 @@ pub(super) enum Screen {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HomeAction {
-    RunPapers,
+    CategorizePureLlm,
+    CategorizeEmbeddingAssisted,
     ExtractText,
     Sessions,
     Quit,
@@ -36,10 +37,26 @@ pub(super) enum HomeAction {
 impl HomeAction {
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::RunPapers => "Run Papers",
+            Self::CategorizePureLlm => "Categorize (pure llm-based)",
+            Self::CategorizeEmbeddingAssisted => "Categorize (embedding assisted)",
             Self::ExtractText => "Extract Text",
             Self::Sessions => "Sessions",
             Self::Quit => "Quit",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RunFormMode {
+    PureLlm,
+    EmbeddingAssisted,
+}
+
+impl RunFormMode {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::PureLlm => "Categorize (pure llm-based)",
+            Self::EmbeddingAssisted => "Categorize (embedding assisted)",
         }
     }
 }

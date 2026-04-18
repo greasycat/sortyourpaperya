@@ -7,7 +7,16 @@ fn home_screen_lists_remaining_actions() {
 
     let lines = render_lines(&app, 120, 28);
 
-    assert!(lines.iter().any(|line| line.contains("Run Papers")));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Categorize (pure llm-based)"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Categorize (embedding assisted)"))
+    );
     assert!(lines.iter().any(|line| line.contains("Extract Text")));
     assert!(lines.iter().any(|line| line.contains("Sessions")));
     assert!(lines.iter().any(|line| line.contains("Quit")));
@@ -130,23 +139,7 @@ fn confirm_overlay_adds_inner_padding() {
     });
 
     let lines = render_lines(&app, 80, 24);
-    let title_y = lines
-        .iter()
-        .position(|line| line.contains("Quit") && line.contains('┌') && line.contains('┐'))
-        .expect("overlay title should be rendered");
-    let title_line = &lines[title_y];
-    let chars = title_line.chars().collect::<Vec<_>>();
-    let title_byte_index = title_line.find("Quit").expect("title should be rendered");
-    let title_x = title_line[..title_byte_index].chars().count();
-    let start = chars[..=title_x]
-        .iter()
-        .rposition(|ch| *ch == '┌')
-        .expect("overlay should have a top border");
-    let end = chars[title_x..]
-        .iter()
-        .position(|ch| *ch == '┐')
-        .map(|offset| title_x + offset)
-        .expect("overlay should have a top border");
+    let (title_y, start, end) = overlay_title_row_bounds(&lines, "Quit");
     let padded_line = &lines[title_y + 1];
     let padded_chars = padded_line.chars().collect::<Vec<_>>();
 
@@ -228,6 +221,24 @@ fn selecting_quit_from_home_requires_confirmation() {
         })
     ));
     assert!(!app.should_quit);
+}
+
+#[test]
+fn selecting_embedding_assisted_home_action_activates_embedding_panel() {
+    let mut app = test_app();
+    app.screen = Screen::Home;
+    app.home_index = 1;
+
+    let runtime = test_runtime();
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open embedding assisted panel");
+
+    assert!(matches!(app.screen, Screen::RunForm));
+    assert_eq!(
+        app.run_form_mode,
+        super::model::RunFormMode::EmbeddingAssisted
+    );
 }
 
 #[test]

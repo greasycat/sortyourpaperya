@@ -190,3 +190,20 @@ fn path_overlay_renders_relative_folder_list() {
     assert!(lines.iter().any(|line| line.contains("papers/ml")));
     assert!(lines.iter().any(|line| line.contains("papers/nlp")));
 }
+
+#[test]
+fn categorize_panels_keep_separate_form_state() {
+    let mut app = test_app();
+    app.run_form.input = "pure-papers".to_string();
+    app.embedding_run_form.input = "embedding-papers".to_string();
+
+    app.run_form_mode = super::model::RunFormMode::PureLlm;
+    assert_eq!(app.active_run_form().input, "pure-papers");
+
+    app.run_form_mode = super::model::RunFormMode::EmbeddingAssisted;
+    assert_eq!(app.active_run_form().input, "embedding-papers");
+
+    app.active_run_form_mut().input = "embedding-updated".to_string();
+    assert_eq!(app.embedding_run_form.input, "embedding-updated");
+    assert_eq!(app.run_form.input, "pure-papers");
+}

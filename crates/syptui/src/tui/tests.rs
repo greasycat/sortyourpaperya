@@ -26,7 +26,7 @@ use super::{
     forms::{ExtractForm, RunForm, UiVerbosity, ValidationSeverity},
     model::{
         OperationDetail, OperationState, OperationTab, OperationView, Overlay, ProgressEntry,
-        Screen, SessionRunAction, StageTiming,
+        RunFormMode, Screen, SessionRunAction, StageTiming,
     },
     render::stage_timing_bars,
     session_view::SessionView,
@@ -44,6 +44,11 @@ fn test_app() -> App {
         screen: Screen::Operation,
         home_index: 0,
         run_form: RunForm::default(),
+        embedding_run_form: RunForm {
+            panel_mode: RunFormMode::EmbeddingAssisted,
+            ..RunForm::default()
+        },
+        run_form_mode: RunFormMode::PureLlm,
         extract_form: ExtractForm::default(),
         session_view: SessionView::default(),
         overlay: None,
@@ -137,23 +142,27 @@ fn with_temp_xdg_home<T>(var_name: &str, action: impl FnOnce(&std::path::Path) -
     result
 }
 
+fn overlay_title_row_bounds(lines: &[String], title: &str) -> (usize, usize, usize) {
+    lines
+        .iter()
+        .enumerate()
+        .find_map(|(y, line)| {
+            let chars = line.chars().collect::<Vec<_>>();
+            line.match_indices(title).find_map(|(title_byte_index, _)| {
+                let title_index = line[..title_byte_index].chars().count();
+                let start = chars[..=title_index].iter().rposition(|ch| *ch == '┌')?;
+                let end = chars[title_index..]
+                    .iter()
+                    .position(|ch| *ch == '┐')
+                    .map(|offset| title_index + offset)?;
+                Some((y, start, end))
+            })
+        })
+        .expect("overlay title should be rendered on a bordered title row")
+}
+
 fn overlay_width(lines: &[String], title: &str) -> usize {
-    let line = lines
-        .iter()
-        .find(|line| line.contains(title) && line.contains('┌') && line.contains('┐'))
-        .expect("overlay title should be rendered");
-    let chars = line.chars().collect::<Vec<_>>();
-    let title_byte_index = line.find(title).expect("overlay title should be rendered");
-    let title_index = line[..title_byte_index].chars().count();
-    let start = chars[..=title_index]
-        .iter()
-        .rposition(|ch| *ch == '┌')
-        .expect("overlay should have a top border");
-    let end = chars[title_index..]
-        .iter()
-        .position(|ch| *ch == '┐')
-        .map(|offset| title_index + offset)
-        .expect("overlay should have a top border");
+    let (_, start, end) = overlay_title_row_bounds(lines, title);
     end - start + 1
 }
 

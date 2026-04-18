@@ -57,7 +57,7 @@ impl RunForm {
         analysis: &RunFormAnalysis,
         theme: ThemePalette,
     ) {
-        let outer = theme.block("Run Setup");
+        let outer = theme.block(self.panel_label());
         let inner = outer.inner(area);
         frame.render_widget(outer, area);
 
@@ -285,7 +285,7 @@ impl RunForm {
                 .wrap(Wrap { trim: false })
                 .block(
                     theme
-                        .block("Launch Preview")
+                        .block(format!("{} Preview", self.panel_label()))
                         .border_style(Style::default().fg(readiness_color).bg(theme.panel_bg)),
                 ),
             area,

@@ -77,6 +77,36 @@ fn run_form_can_be_hydrated_from_saved_config() {
 }
 
 #[test]
+fn pure_llm_panel_forces_llm_only_assistance() {
+    let form = RunForm::default();
+    let config = form.build_config().expect("default form should build");
+
+    assert_eq!(
+        config.taxonomy_assistance,
+        crate::papers::taxonomy::TaxonomyAssistance::LlmOnly
+    );
+    assert_eq!(config.placement_assistance, PlacementAssistance::LlmOnly);
+}
+
+#[test]
+fn embedding_panel_forces_embedding_assistance() {
+    let form = RunForm {
+        panel_mode: super::model::RunFormMode::EmbeddingAssisted,
+        ..RunForm::default()
+    };
+    let config = form.build_config().expect("default form should build");
+
+    assert_eq!(
+        config.taxonomy_assistance,
+        crate::papers::taxonomy::TaxonomyAssistance::EmbeddingGuided
+    );
+    assert_eq!(
+        config.placement_assistance,
+        PlacementAssistance::EmbeddingPrimary
+    );
+}
+
+#[test]
 fn resolve_debug_input_path_uses_manifest_set_id_and_cache_root() {
     let dir = tempdir().expect("tempdir should build");
     let nested = dir.path().join("crates").join("syptui");
@@ -209,8 +239,16 @@ fn run_form_renders_workspace_with_preview_and_selected_field_panels() {
     assert!(lines.iter().any(|line| line.contains("Placement")));
     assert!(lines.iter().any(|line| line.contains("LLM & API")));
     assert!(lines.iter().any(|line| line.contains("Run")));
-    assert!(lines.iter().any(|line| line.contains("Run Setup")));
-    assert!(lines.iter().any(|line| line.contains("Launch Preview")));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Categorize (pure llm-based)"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Categorize (pure llm-based) Preview"))
+    );
     assert!(lines.iter().any(|line| line.contains("STATUS")));
     assert!(lines.iter().any(|line| line.contains("Pipeline")));
     assert!(lines.iter().any(|line| line.contains("Launch")));
@@ -293,13 +331,33 @@ fn run_form_stacks_side_panels_on_narrow_width() {
     app.screen = Screen::RunForm;
 
     let lines = render_lines(&app, 100, 40);
-    let (_, setup_y) =
-        find_text_position(&lines, "Run Setup").expect("run setup panel should render");
-    let (_, preview_y) =
-        find_text_position(&lines, "Launch Preview").expect("launch preview panel should render");
+    let (_, setup_y) = find_text_position(&lines, "Categorize (pure llm-based)")
+        .expect("run setup panel should render");
+    let (_, preview_y) = find_text_position(&lines, "Categorize (pure llm-based) Preview")
+        .expect("launch preview panel should render");
     let (_, selected_y) =
         find_text_position(&lines, "Selected Field").expect("selected field panel should render");
 
     assert!(preview_y > setup_y + 2);
     assert!(selected_y > preview_y + 2);
+}
+
+#[test]
+fn embedding_assisted_panel_uses_mode_specific_titles() {
+    let mut app = test_app();
+    app.screen = Screen::RunForm;
+    app.run_form_mode = super::model::RunFormMode::EmbeddingAssisted;
+
+    let lines = render_lines(&app, 140, 40);
+
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Categorize (embedding assisted)"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Categorize (embedding assisted) Preview"))
+    );
 }

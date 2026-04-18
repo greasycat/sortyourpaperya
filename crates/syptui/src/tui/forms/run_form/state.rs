@@ -8,8 +8,9 @@ use crate::{
     config::AppConfig,
     error::Result,
     llm::LlmProvider,
-    papers::placement::PlacementMode,
-    papers::taxonomy::TaxonomyMode,
+    papers::placement::{PlacementAssistance, PlacementMode},
+    papers::taxonomy::{TaxonomyAssistance, TaxonomyMode},
+    tui::model::RunFormMode,
 };
 
 use crate::tui::forms::{
@@ -71,6 +72,7 @@ pub(crate) struct RunFormAnalysis {
 }
 
 pub(crate) struct RunForm {
+    pub(crate) panel_mode: RunFormMode,
     pub(crate) selected: usize,
     pub(crate) input: String,
     pub(crate) output: String,
@@ -100,6 +102,7 @@ pub(crate) struct RunForm {
 impl Default for RunForm {
     fn default() -> Self {
         Self {
+            panel_mode: RunFormMode::PureLlm,
             selected: 0,
             input: DEFAULT_INPUT.to_string(),
             output: DEFAULT_OUTPUT.to_string(),
@@ -165,7 +168,12 @@ impl RunForm {
     ];
 
     pub(crate) fn from_config(config: &AppConfig) -> Self {
+        Self::from_config_for_mode(config, RunFormMode::PureLlm)
+    }
+
+    pub(crate) fn from_config_for_mode(config: &AppConfig, panel_mode: RunFormMode) -> Self {
         Self {
+            panel_mode,
             selected: 0,
             input: config.input.display().to_string(),
             output: config.output.display().to_string(),
@@ -205,6 +213,24 @@ impl RunForm {
                 UiVerbosity::Normal
             },
             quiet: config.quiet,
+        }
+    }
+
+    pub(crate) fn panel_label(&self) -> &'static str {
+        self.panel_mode.label()
+    }
+
+    pub(crate) fn taxonomy_assistance(&self) -> TaxonomyAssistance {
+        match self.panel_mode {
+            RunFormMode::PureLlm => TaxonomyAssistance::LlmOnly,
+            RunFormMode::EmbeddingAssisted => TaxonomyAssistance::EmbeddingGuided,
+        }
+    }
+
+    pub(crate) fn placement_assistance(&self) -> PlacementAssistance {
+        match self.panel_mode {
+            RunFormMode::PureLlm => PlacementAssistance::LlmOnly,
+            RunFormMode::EmbeddingAssisted => PlacementAssistance::EmbeddingPrimary,
         }
     }
 

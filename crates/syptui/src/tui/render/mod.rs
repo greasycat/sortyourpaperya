@@ -33,7 +33,7 @@ impl App {
         self.draw_header(frame, chunks[0]);
         match self.screen {
             Screen::Home => self.draw_home(frame, chunks[1]),
-            Screen::RunForm => self.run_form.draw(frame, chunks[1], self.theme),
+            Screen::RunForm => self.active_run_form().draw(frame, chunks[1], self.theme),
             Screen::ExtractForm => self.draw_extract(frame, chunks[1]),
             Screen::Sessions => self.session_view.draw(frame, chunks[1], self.theme),
             Screen::Operation => self.draw_operation(frame, chunks[1]),

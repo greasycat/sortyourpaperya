@@ -16,7 +16,7 @@ use super::{
     forms::{extract_field_label, list_relative_directories, run_field_label},
     model::{
         ConfirmAction, HomeAction, OperationDetail, OperationOutcome, OperationState, OperationTab,
-        Overlay, Screen, SessionRunAction,
+        Overlay, RunFormMode, Screen, SessionRunAction,
     },
     session_view::rerun_stage_name,
     taxonomy_review::ReviewPhase,
@@ -65,7 +65,14 @@ impl App {
             }
             KeyCode::Enter => {
                 self.screen = match self.selected_home_action() {
-                    HomeAction::RunPapers => Screen::RunForm,
+                    HomeAction::CategorizePureLlm => {
+                        self.run_form_mode = RunFormMode::PureLlm;
+                        Screen::RunForm
+                    }
+                    HomeAction::CategorizeEmbeddingAssisted => {
+                        self.run_form_mode = RunFormMode::EmbeddingAssisted;
+                        Screen::RunForm
+                    }
                     HomeAction::ExtractText => Screen::ExtractForm,
                     HomeAction::Sessions => {
                         self.session_view.refresh()?;
@@ -257,24 +264,24 @@ impl App {
             KeyCode::Char('t') => self.cycle_theme(),
             KeyCode::Esc => self.screen = Screen::Home,
             KeyCode::Down | KeyCode::Char('j') => {
-                self.run_form.select_next();
+                self.active_run_form_mut().select_next();
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                self.run_form.select_previous();
+                self.active_run_form_mut().select_previous();
             }
-            KeyCode::Left | KeyCode::Char('h') => self.run_form.move_column_left(),
-            KeyCode::Right | KeyCode::Char('l') => self.run_form.move_column_right(),
+            KeyCode::Left | KeyCode::Char('h') => self.active_run_form_mut().move_column_left(),
+            KeyCode::Right | KeyCode::Char('l') => self.active_run_form_mut().move_column_right(),
             KeyCode::Char(' ') => {
-                if self.run_form.run_button_selected() {
+                if self.active_run_form().run_button_selected() {
                     self.launch_run_from_form();
                 } else {
-                    self.run_form.toggle_selected();
+                    self.active_run_form_mut().toggle_selected();
                 }
             }
             KeyCode::Char('r') => self.launch_run_from_form(),
             KeyCode::Char('s') => {
                 self.enforce_debug_input();
-                let analysis = self.run_form.analysis();
+                let analysis = self.active_run_form().analysis();
                 if analysis.has_errors() {
                     self.overlay = Some(Overlay::Notice {
                         title: "Fix Validation Errors".to_string(),
@@ -300,7 +307,7 @@ impl App {
                 };
 
                 self.overlay = Some(Overlay::Confirm {
-                    title: "Save Config".to_string(),
+                    title: format!("Save {}", self.active_run_form().panel_label()),
                     message: format!(
                         "Save the current run parameters to {}?\nThis overwrites the existing config file.",
                         path.display()
@@ -309,26 +316,30 @@ impl App {
                 });
             }
             KeyCode::Enter => {
-                if self.run_form.run_button_selected() {
+                if self.active_run_form().run_button_selected() {
                     self.launch_run_from_form();
-                } else if self.run_form.editable(self.run_form.selected) {
-                    if self.run_form.selected == 0 && self.debug_input.is_some() {
+                } else if self
+                    .active_run_form()
+                    .editable(self.active_run_form().selected)
+                {
+                    if self.active_run_form().selected == 0 && self.debug_input.is_some() {
                         self.overlay = Some(Overlay::Notice {
                             title: "Debug Input".to_string(),
                             message: self.debug_input_notice_message().unwrap_or_else(|| {
                                 "Debug mode locks the input folder.".to_string()
                             }),
                         });
-                    } else if self.run_form.selected <= 1 {
+                    } else if self.active_run_form().selected <= 1 {
                         self.open_run_path_overlay()?;
                     } else {
+                        let selected = self.active_run_form().selected;
                         self.overlay = Some(Overlay::EditField {
-                            label: run_field_label(self.run_form.selected).to_string(),
-                            buffer: self.run_form.value(self.run_form.selected),
+                            label: run_field_label(selected).to_string(),
+                            buffer: self.active_run_form().value(selected),
                         });
                     }
                 } else {
-                    self.run_form.toggle_selected();
+                    self.active_run_form_mut().toggle_selected();
                 }
             }
             _ => {}
@@ -338,7 +349,8 @@ impl App {
 
     fn launch_run_from_form(&mut self) {
         self.enforce_debug_input();
-        let analysis = self.run_form.analysis();
+        let panel_title = self.active_run_form().panel_label().to_string();
+        let analysis = self.active_run_form().analysis();
         if analysis.has_errors() {
             self.overlay = Some(Overlay::Notice {
                 title: "Fix Validation Errors".to_string(),
@@ -356,19 +368,20 @@ impl App {
         };
         let use_debug_tui = self.debug_tui;
         let op_tx = self.op_tx.clone();
-        self.start_async_operation("Run Papers", move |_tx| async move {
+        let operation_title = panel_title.clone();
+        self.start_async_operation(&operation_title, move |_tx| async move {
             let outcome = match if use_debug_tui {
                 crate::app::run_debug_tui(config).await
             } else {
                 crate::run(config).await
             } {
                 Ok(_) => OperationOutcome::success(
-                    "Run Papers",
-                    "run completed".to_string(),
+                    &panel_title,
+                    "categorization completed".to_string(),
                     OperationDetail::None,
                 ),
                 Err(err) => {
-                    OperationOutcome::failure("Run Papers", err.to_string(), OperationDetail::None)
+                    OperationOutcome::failure(&panel_title, err.to_string(), OperationDetail::None)
                 }
             };
             let _ = op_tx.send(outcome);
@@ -855,10 +868,11 @@ impl App {
     }
 
     fn open_run_path_overlay(&mut self) -> Result<()> {
-        let buffer = self.run_form.value(self.run_form.selected);
+        let selected = self.active_run_form().selected;
+        let buffer = self.active_run_form().value(selected);
         let directories = Self::path_overlay_directories(&buffer)?;
         self.overlay = Some(Overlay::SelectPath {
-            label: run_field_label(self.run_form.selected).to_string(),
+            label: run_field_label(selected).to_string(),
             buffer,
             selected: 0,
             directories,
