@@ -107,7 +107,7 @@ def run_genre_tree_analysis(
 
     _write_lda_topics(output_dir / "lda_topics.json", lda_result, documents)
     write_genre_tree_text(
-        output_dir / "genre_tree.txt",
+        output_dir / "genre_tree.md",
         hierarchy_view,
         title=title or f"{manifest_path.stem} genre tree",
     )

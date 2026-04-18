@@ -56,7 +56,7 @@ def main() -> None:
         ),
     )
 
-    print(f"Genre tree complete: {result.output_dir / 'genre_tree.txt'}")
+    print(f"Genre tree complete: {result.output_dir / 'genre_tree.md'}")
     print(
         "Agglomerative run: "
         f"{result.agglomerative_run.method} "

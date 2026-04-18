@@ -259,9 +259,9 @@ def test_run_genre_tree_analysis_writes_text_artifact(monkeypatch, tmp_path: Pat
     assert (result.output_dir / "embeddings.npy").exists()
     assert (result.output_dir / "embeddings.metadata.json").exists()
     assert (result.output_dir / "lda_topics.json").exists()
-    assert (result.output_dir / "genre_tree.txt").exists()
+    assert (result.output_dir / "genre_tree.md").exists()
 
-    rendered = (result.output_dir / "genre_tree.txt").read_text(encoding="utf-8")
+    rendered = (result.output_dir / "genre_tree.md").read_text(encoding="utf-8")
     assert "Genre 1" in rendered
     assert "Level 1" in rendered
     assert "Representative titles" in rendered

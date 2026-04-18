@@ -1,3 +1,4 @@
+- Switch the genre-tree inspection artifact from `genre_tree.txt` to Markdown `genre_tree.md` so the LLM-labeled hierarchy exports as a directly readable Markdown tree instead of plain text.
 - Add a Python genre-tree pipeline that reuses the cleaned embedding/LDA corpus, runs the fixed best agglomerative setup on `umap_10`, labels the first split levels with an OpenAI-backed genre annotator, and writes an inspectable `genre_tree.txt`.
 - Add bottom-up jump-cut handling to `vis_agg.html` so deeper qualifying subtrees win over root-level height jumps instead of the first large split collapsing the whole agglomerative hierarchy.
 - Add a `1.0..3.0` jump-threshold slider to `vis_agg.html` so the parent/child height-jump heuristic can be tuned interactively instead of being fixed at one ratio.
