@@ -450,6 +450,7 @@ impl App {
     }
 
     fn prepare_operation(&mut self, title: &str) {
+        crate::terminal::current_backend().clear_cancel();
         let origin = self.screen;
         self.screen = Screen::Operation;
         self.overlay = None;

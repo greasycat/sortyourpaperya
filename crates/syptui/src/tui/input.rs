@@ -536,7 +536,15 @@ impl App {
                 }
             }
             KeyCode::Esc => {
-                if !matches!(self.operation.state, OperationState::Running) {
+                if matches!(self.operation.state, OperationState::Running) {
+                    self.overlay = Some(Overlay::Confirm {
+                        title: "Abort Operation".to_string(),
+                        message:
+                            "Abort the current operation? Running work will stop at the next safe cancellation point."
+                                .to_string(),
+                        action: ConfirmAction::AbortOperation,
+                    });
+                } else {
                     if matches!(self.operation.origin, Screen::Sessions) {
                         self.session_view.refresh()?;
                     }
@@ -834,6 +842,9 @@ impl App {
         match action {
             ConfirmAction::Quit => {
                 self.should_quit = true;
+            }
+            ConfirmAction::AbortOperation => {
+                crate::terminal::current_backend().request_cancel();
             }
             ConfirmAction::SaveRunConfig(config) => {
                 let path = crate::config::save_xdg_config(&config)?;

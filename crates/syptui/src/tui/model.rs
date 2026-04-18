@@ -348,6 +348,7 @@ impl SessionRunAction {
 #[derive(Clone)]
 pub(super) enum ConfirmAction {
     Quit,
+    AbortOperation,
     SaveRunConfig(AppConfig),
     SaveEmbeddingAssistedConfig,
     RemoveRun(RunSummary),

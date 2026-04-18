@@ -3,7 +3,7 @@ use std::fs;
 use crate::{
     error::{AppError, Result},
     report::{FileAction, PlanAction},
-    terminal::{ProgressTracker, Verbosity},
+    terminal::{ProgressTracker, Verbosity, check_for_abort},
 };
 
 pub fn execute_plan(actions: &[PlanAction], dry_run: bool, verbosity: Verbosity) -> Result<usize> {
@@ -15,6 +15,7 @@ pub fn execute_plan(actions: &[PlanAction], dry_run: bool, verbosity: Verbosity)
     let mut progress = ProgressTracker::new(verbosity, actions.len(), "applying moves", false);
 
     for action in actions {
+        check_for_abort()?;
         if !action.source.exists() {
             if action.destination.exists() {
                 progress.inc(1);

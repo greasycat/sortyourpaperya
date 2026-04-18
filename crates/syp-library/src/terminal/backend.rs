@@ -102,6 +102,11 @@ pub trait TerminalBackend: Send + Sync {
     fn finish_progress(&self, id: u64);
     fn show_report(&self, report: &RunReport, verbosity: Verbosity);
     fn show_category_tree(&self, categories: &[CategoryTree], verbosity: Verbosity);
+    fn cancel_requested(&self) -> bool {
+        false
+    }
+    fn request_cancel(&self) {}
+    fn clear_cancel(&self) {}
     fn update_stage_status(&self, _stage: &str, _message: &str) {}
     fn record_alert(&self, _severity: AlertSeverity, _label: &str, _message: &str) {}
     fn prompt_inspect_review_action(

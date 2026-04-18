@@ -25,7 +25,7 @@ use crate::{
         },
         extract::ExtractorMode,
     },
-    terminal::Verbosity,
+    terminal::{Verbosity, check_for_abort},
     testsets::{load_manifest_from_path, shared_cache_root},
 };
 
@@ -326,6 +326,7 @@ async fn extract_paper_keywords(
     let mut by_paper_id = HashMap::<String, PaperKeywordRecord>::with_capacity(requests.len());
 
     for batch in requests.chunks(batch_size) {
+        check_for_abort()?;
         let (records, batch_usage) =
             request_paper_keywords(client, batch, max_keywords_per_paper, verbosity).await?;
         usage.merge(&batch_usage);
@@ -643,6 +644,7 @@ async fn annotate_keyword_genre_tree(
     let mut usage = LlmUsageSummary::default();
 
     for tree_level in 1..=max_level {
+        check_for_abort()?;
         let mut batch = Vec::<NodeKeywordRequest>::new();
         collect_node_requests_for_level(
             root,

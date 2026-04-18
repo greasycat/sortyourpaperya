@@ -16,7 +16,7 @@ use tokio::{sync::Semaphore, task::JoinSet};
 use crate::{
     error::AppError,
     papers::{PaperText, PdfCandidate, preprocess::preprocess_for_llm},
-    terminal::{ProgressTracker, Verbosity},
+    terminal::{ProgressTracker, Verbosity, check_for_abort},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -59,7 +59,7 @@ pub async fn extract_text_batch(
     debug: bool,
     workers: usize,
     verbosity: Verbosity,
-) -> (Vec<PaperText>, Vec<(std::path::PathBuf, String)>) {
+) -> Result<(Vec<PaperText>, Vec<(std::path::PathBuf, String)>), AppError> {
     let max_workers = workers.max(1);
     let semaphore = Arc::new(Semaphore::new(max_workers));
     let mut join_set = JoinSet::new();
@@ -68,6 +68,7 @@ pub async fn extract_text_batch(
     let mut progress = ProgressTracker::new(verbosity, candidates.len(), "preprocessing", true);
 
     for (index, candidate) in candidates.iter().cloned().enumerate() {
+        check_for_abort()?;
         let permit = semaphore
             .clone()
             .acquire_owned()
@@ -88,6 +89,11 @@ pub async fn extract_text_batch(
     }
 
     while let Some(join_result) = join_set.join_next().await {
+        if let Err(err) = check_for_abort() {
+            join_set.abort_all();
+            progress.finish();
+            return Err(err);
+        }
         match join_result {
             Ok((index, _path, Ok(paper))) => papers.push((index, paper)),
             Ok((index, path, Err(err))) => failures.push((index, path, err.to_string())),
@@ -108,13 +114,13 @@ pub async fn extract_text_batch(
 
     progress.finish();
 
-    (
+    Ok((
         papers.into_iter().map(|(_, paper)| paper).collect(),
         failures
             .into_iter()
             .map(|(_, path, reason)| (path, reason))
             .collect(),
-    )
+    ))
 }
 
 pub fn extract_text_from_path(

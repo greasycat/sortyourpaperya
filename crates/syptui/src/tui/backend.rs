@@ -1,4 +1,8 @@
-use std::sync::mpsc::{self, Sender};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Sender},
+};
 
 use crate::{
     papers::taxonomy::CategoryTree,
@@ -45,11 +49,15 @@ pub(super) enum BackendEvent {
 #[derive(Clone)]
 pub(super) struct TuiBackend {
     tx: Sender<BackendEvent>,
+    cancel_requested: Arc<AtomicBool>,
 }
 
 impl TuiBackend {
     pub(super) fn new(tx: Sender<BackendEvent>) -> Self {
-        Self { tx }
+        Self {
+            tx,
+            cancel_requested: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     fn send(&self, event: BackendEvent) {
@@ -119,6 +127,18 @@ impl TerminalBackend for TuiBackend {
 
     fn show_category_tree(&self, categories: &[CategoryTree], _verbosity: Verbosity) {
         self.send(BackendEvent::CategoryTree(categories.to_vec()));
+    }
+
+    fn cancel_requested(&self) -> bool {
+        self.cancel_requested.load(Ordering::Relaxed)
+    }
+
+    fn request_cancel(&self) {
+        self.cancel_requested.store(true, Ordering::Relaxed);
+    }
+
+    fn clear_cancel(&self) {
+        self.cancel_requested.store(false, Ordering::Relaxed);
     }
 
     fn prompt_inspect_review_action(

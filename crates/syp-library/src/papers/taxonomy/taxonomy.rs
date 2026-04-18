@@ -14,7 +14,7 @@ use crate::{
     },
     papers::PreliminaryCategoryPair,
     papers::taxonomy::{CategoryTree, TaxonomyReferenceEvidence},
-    terminal::{ProgressTracker, Verbosity, format_duration},
+    terminal::{ProgressTracker, Verbosity, check_for_abort, format_duration},
 };
 
 use super::{
@@ -202,6 +202,7 @@ where
         .iter()
         .filter(|batch| !completed_indexes.contains(&batch.batch_index))
     {
+        check_for_abort()?;
         wait_for_dispatch_slot(&mut next_dispatch_at, dispatch_spacing).await;
         let started_at = Instant::now();
         let label = format!("taxonomy/batch {}", batch.batch_index);

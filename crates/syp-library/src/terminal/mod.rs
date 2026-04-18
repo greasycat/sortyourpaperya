@@ -223,6 +223,18 @@ pub fn prompt_continue_improving() -> Result<bool> {
     current_backend().prompt_continue_improving()
 }
 
+pub fn abort_requested() -> bool {
+    current_backend().cancel_requested()
+}
+
+pub fn check_for_abort() -> Result<()> {
+    if abort_requested() {
+        Err(AppError::Execution("operation aborted by user".to_string()))
+    } else {
+        Ok(())
+    }
+}
+
 fn next_progress_id() -> u64 {
     static NEXT_PROGRESS_ID: AtomicU64 = AtomicU64::new(1);
     NEXT_PROGRESS_ID.fetch_add(1, Ordering::Relaxed)

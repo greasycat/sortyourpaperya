@@ -142,7 +142,7 @@ impl App {
                 ("g/G", "start/end"),
                 ("s", "sessions"),
                 ("t", "theme"),
-                ("Esc", "back when idle"),
+                ("Esc", "abort/back"),
             ],
             Screen::TaxonomyReview => self
                 .taxonomy_review

@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 
 #[test]
 fn progress_events_add_advance_and_remove_entries() {
@@ -496,4 +497,47 @@ fn operation_sessions_shortcut_requires_idle_state() {
         .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE)))
         .expect("idle operation should open sessions");
     assert!(matches!(app.screen, Screen::Sessions));
+}
+
+#[test]
+fn escape_while_running_operation_opens_abort_confirmation() {
+    let mut app = test_app();
+    app.screen = Screen::Operation;
+    app.operation.state = OperationState::Running;
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)))
+        .expect("escape should open abort confirmation");
+
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::Confirm {
+            action: super::model::ConfirmAction::AbortOperation,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn confirming_abort_requests_backend_cancellation() {
+    let mut app = test_app();
+    app.screen = Screen::Operation;
+    app.operation.state = OperationState::Running;
+    let (tx, _rx) = mpsc::channel();
+    let backend = Arc::new(super::super::backend::TuiBackend::new(tx));
+    let _guard = crate::terminal::install_backend(backend);
+    crate::terminal::current_backend().clear_cancel();
+
+    let runtime = test_runtime();
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)))
+        .expect("escape should open abort confirmation");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should confirm abort");
+
+    assert!(crate::terminal::current_backend().cancel_requested());
+    assert!(app.overlay.is_none());
+    assert!(matches!(app.operation.state, OperationState::Running));
 }

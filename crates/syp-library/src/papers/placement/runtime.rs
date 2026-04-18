@@ -29,7 +29,7 @@ use crate::{
         },
         taxonomy::CategoryTree,
     },
-    terminal::{ProgressTracker, format_duration},
+    terminal::{ProgressTracker, check_for_abort, format_duration},
     testsets::{CuratedPaper, load_manifest_from_path},
 };
 
@@ -241,6 +241,7 @@ where
         .iter()
         .filter(|batch| !completed_indexes.contains(&batch.batch_index))
     {
+        check_for_abort()?;
         wait_for_dispatch_slot(&mut next_dispatch_at, dispatch_spacing).await;
         let started_at = Instant::now();
         let batch_span = format_paper_batch_span(&batch.papers);

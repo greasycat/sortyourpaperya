@@ -46,7 +46,7 @@ pub(super) async fn collect_extract_preview(args: ExtractTextArgs) -> Result<Ext
         args.pdf_extract_workers,
         verbosity,
     )
-    .await;
+    .await?;
     Ok(ExtractPreview { papers, failures })
 }
 

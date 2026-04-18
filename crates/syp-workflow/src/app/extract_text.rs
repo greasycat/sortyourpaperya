@@ -44,7 +44,7 @@ pub async fn run_extract_text(args: ExtractTextRequest) -> Result<()> {
         args.pdf_extract_workers,
         verbosity,
     )
-    .await;
+    .await?;
 
     let failure_count = failures.len();
     for (index, paper) in papers.iter().enumerate() {

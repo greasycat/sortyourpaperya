@@ -421,7 +421,7 @@ async fn extract_text_stage(
         config.pdf_extract_workers,
         verbosity,
     )
-    .await;
+    .await?;
     let state = ExtractTextState {
         papers,
         failures: failures

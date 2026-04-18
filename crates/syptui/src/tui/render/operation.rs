@@ -290,6 +290,7 @@ impl App {
                     "Use `3` {} or `4` Planned Actions as artifacts arrive.",
                     self.operation.detail.tab_label()
                 ),
+                "`Esc` asks for confirmation before aborting the current operation.".to_string(),
             ],
             OperationState::Success => vec![
                 format!(

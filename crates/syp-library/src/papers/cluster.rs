@@ -30,7 +30,7 @@ use crate::{
         embedding_support::{build_embedding_config, embedding_model_id},
         extract::{ExtractorMode, extract_text_batch},
     },
-    terminal::Verbosity,
+    terminal::{Verbosity, check_for_abort},
     testsets::{CuratedTestSet, load_manifest_from_path, materialized_pdf_path, shared_cache_root},
 };
 
@@ -337,7 +337,7 @@ pub(crate) async fn analyze_reference_manifest(
         options.pdf_extract_workers,
         verbosity,
     )
-    .await;
+    .await?;
     if !failures.is_empty() {
         let summary = failures
             .into_iter()
@@ -558,6 +558,7 @@ async fn embed_reference_documents(
     let mut usage = LlmUsageSummary::default();
     let mut chunk_vectors = Vec::<Vec<f32>>::with_capacity(chunk_texts.len());
     for batch in chunk_texts.chunks(EMBEDDING_BATCH_SIZE) {
+        check_for_abort()?;
         let response = client
             .embed(&EmbeddingRequest::from_texts(batch.iter().cloned()))
             .await?;
