@@ -3,7 +3,10 @@ use std::{env, path::PathBuf};
 use crate::{
     config::AppConfig,
     error::Result,
-    papers::cluster::{ClusterLinkage, ReferenceClusterOptions, cluster_reference_manifest},
+    papers::cluster::{
+        ClusterLinkage, DEFAULT_FAST_UMAP_COMPONENTS, DEFAULT_FAST_UMAP_NEIGHBORS,
+        ReferenceClusterOptions, cluster_reference_manifest,
+    },
     papers::extract::ExtractorMode,
     terminal::Verbosity,
 };
@@ -35,6 +38,8 @@ pub async fn cluster_reference_manifest_report(
             pdf_extract_workers: config.pdf_extract_workers,
             cluster_count,
             linkage,
+            umap_n_components: DEFAULT_FAST_UMAP_COMPONENTS,
+            umap_n_neighbors: DEFAULT_FAST_UMAP_NEIGHBORS,
             output_dir,
         },
         verbosity,

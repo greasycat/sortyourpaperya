@@ -35,13 +35,12 @@ use crate::{
 };
 
 pub const DEFAULT_REFERENCE_CLUSTER_COUNT: usize = 16;
+pub const DEFAULT_FAST_UMAP_COMPONENTS: usize = 10;
+pub const DEFAULT_FAST_UMAP_NEIGHBORS: usize = 10;
 const DEFAULT_OUTPUT_SUBDIR: &str = "rust-clustering";
 const REPORT_JSON_FILE: &str = "cluster_tree.json";
 const REPORT_MD_FILE: &str = "cluster_tree.md";
-const FAST_UMAP_COMPONENTS: usize = 10;
-const FAST_UMAP_NEIGHBORS: usize = 10;
 const FAST_UMAP_TIMEOUT_SECS: u64 = 120;
-const FAST_UMAP_TRANSFORM: &str = "fast-umap-10";
 const FAST_UMAP_ATTEMPTS: usize = 3;
 const FULL_DOCUMENT_PAGE_CUTOFF: u8 = u8::MAX;
 const EMBEDDING_STRATEGY: &str = "cleaned-prose-chunked-mean-pool-v1";
@@ -108,6 +107,8 @@ pub struct ReferenceClusterOptions {
     pub pdf_extract_workers: usize,
     pub cluster_count: usize,
     pub linkage: ClusterLinkage,
+    pub umap_n_components: usize,
+    pub umap_n_neighbors: usize,
     pub output_dir: Option<PathBuf>,
 }
 
@@ -173,6 +174,8 @@ pub struct ReferenceClusterReport {
     pub provider: String,
     pub model: String,
     pub transform: String,
+    pub umap_n_components: usize,
+    pub umap_n_neighbors: usize,
     pub paper_count: usize,
     pub requested_cluster_count: usize,
     pub cluster_count: usize,
@@ -286,6 +289,16 @@ pub(crate) async fn analyze_reference_manifest(
             "cluster_count must be greater than 0".to_string(),
         ));
     }
+    if options.umap_n_components == 0 {
+        return Err(AppError::Validation(
+            "umap_n_components must be greater than 0".to_string(),
+        ));
+    }
+    if options.umap_n_neighbors == 0 {
+        return Err(AppError::Validation(
+            "umap_n_neighbors must be greater than 0".to_string(),
+        ));
+    }
 
     verbosity.stage_line(
         "reference-cluster",
@@ -364,6 +377,8 @@ pub(crate) async fn analyze_reference_manifest(
         &truth,
         options.linkage,
         options.cluster_count,
+        options.umap_n_components,
+        options.umap_n_neighbors,
         verbosity,
     )
     .await?;
@@ -405,7 +420,9 @@ pub(crate) async fn analyze_reference_manifest(
         set_id: manifest.set_id,
         provider: model_id.provider,
         model: model_id.model,
-        transform: FAST_UMAP_TRANSFORM.to_string(),
+        transform: fast_umap_transform_name(options.umap_n_components),
+        umap_n_components: options.umap_n_components,
+        umap_n_neighbors: options.umap_n_neighbors,
         paper_count: prepared.len(),
         requested_cluster_count: options.cluster_count,
         cluster_count: clusters.len(),
@@ -766,7 +783,15 @@ fn stable_text_hash(value: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-async fn reduce_embeddings_with_fast_umap(vectors: Vec<Vec<f64>>) -> Result<Vec<Vec<f64>>> {
+fn fast_umap_transform_name(n_components: usize) -> String {
+    format!("fast-umap-{n_components}")
+}
+
+async fn reduce_embeddings_with_fast_umap(
+    vectors: Vec<Vec<f64>>,
+    n_components: usize,
+    n_neighbors: usize,
+) -> Result<Vec<Vec<f64>>> {
     if vectors.len() < 2 {
         return Err(AppError::Validation(
             "fast-umap reduction requires at least 2 embeddings".to_string(),
@@ -784,9 +809,9 @@ async fn reduce_embeddings_with_fast_umap(vectors: Vec<Vec<f64>>) -> Result<Vec<
         ));
     }
 
-    let n_neighbors = FAST_UMAP_NEIGHBORS.min(vectors.len().saturating_sub(1).max(1));
+    let n_neighbors = n_neighbors.min(vectors.len().saturating_sub(1).max(1));
     let config = UmapConfig {
-        n_components: FAST_UMAP_COMPONENTS,
+        n_components,
         manifold: ManifoldParams {
             min_dist: 0.0,
             ..Default::default()
@@ -819,11 +844,15 @@ async fn select_best_fast_umap_reduction(
     truth: &[&str],
     linkage: ClusterLinkage,
     cluster_count: usize,
+    umap_n_components: usize,
+    umap_n_neighbors: usize,
     verbosity: Verbosity,
 ) -> Result<Vec<Vec<f64>>> {
     let mut best = None::<(Vec<Vec<f64>>, f64, f64)>;
     for attempt in 1..=FAST_UMAP_ATTEMPTS {
-        let reduced = reduce_embeddings_with_fast_umap(vectors.clone()).await?;
+        let reduced =
+            reduce_embeddings_with_fast_umap(vectors.clone(), umap_n_components, umap_n_neighbors)
+                .await?;
         let (ari, nmi) = evaluate_reduction_candidate(&reduced, truth, linkage, cluster_count);
         verbosity.stage_line(
             "reference-cluster",
@@ -1364,6 +1393,10 @@ fn render_report_markdown(report: &ReferenceClusterReport) -> String {
         format!("- Embedding provider: `{}`", report.provider),
         format!("- Embedding model: `{}`", report.model),
         format!("- Transform: `{}`", report.transform),
+        format!(
+            "- UMAP: {} component(s), {} neighbor(s)",
+            report.umap_n_components, report.umap_n_neighbors
+        ),
         format!("- Embedding strategy: `{}`", report.embedding_strategy),
         format!("- Max chunk chars: {}", report.max_chunk_chars),
         format!("- Papers: {}", report.paper_count),
@@ -1593,6 +1626,8 @@ mod tests {
             provider: "openai".to_string(),
             model: "text-embedding-3-large".to_string(),
             transform: "fast-umap-10".to_string(),
+            umap_n_components: 10,
+            umap_n_neighbors: 10,
             paper_count: 4,
             requested_cluster_count: 2,
             cluster_count: 2,

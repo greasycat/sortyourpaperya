@@ -349,6 +349,7 @@ impl SessionRunAction {
 pub(super) enum ConfirmAction {
     Quit,
     SaveRunConfig(AppConfig),
+    SaveEmbeddingAssistedConfig,
     RemoveRun(RunSummary),
     ClearIncomplete,
     ClearAll,

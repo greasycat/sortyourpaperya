@@ -10,8 +10,16 @@ use syp_core::{
     error::{AppError, Result},
     inputs::{ExtractTextRequest, RunOverrides},
     llm::LlmProvider,
-    papers::cluster::{ClusterLinkage, DEFAULT_REFERENCE_CLUSTER_COUNT},
+    papers::cluster::{
+        ClusterLinkage, DEFAULT_FAST_UMAP_COMPONENTS, DEFAULT_FAST_UMAP_NEIGHBORS,
+        DEFAULT_REFERENCE_CLUSTER_COUNT,
+    },
     papers::extract::ExtractorMode,
+    papers::genre_tree::{
+        DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE,
+        DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE,
+        DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER,
+    },
     papers::placement::{PlacementAssistance, PlacementMode},
     papers::taxonomy::{TaxonomyAssistance, TaxonomyMode},
     session::RunStage,
@@ -120,8 +128,23 @@ pub struct ReferenceGenreTreeArgs {
     #[arg(long)]
     pub output_dir: Option<PathBuf>,
 
-    #[arg(long, default_value_t = 20)]
+    #[arg(long, default_value_t = DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE)]
     pub paper_keyword_batch_size: usize,
+
+    #[arg(long, default_value_t = DEFAULT_FAST_UMAP_COMPONENTS)]
+    pub umap_n_components: usize,
+
+    #[arg(long, default_value_t = DEFAULT_FAST_UMAP_NEIGHBORS)]
+    pub umap_n_neighbors: usize,
+
+    #[arg(long)]
+    pub merge_depth: Option<usize>,
+
+    #[arg(long, default_value_t = DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER)]
+    pub max_keywords_per_paper: usize,
+
+    #[arg(long, default_value_t = DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE)]
+    pub max_child_keywords_per_merge_node: usize,
 }
 
 #[derive(Debug, Subcommand)]
@@ -621,6 +644,16 @@ mod tests {
             "tmp/rust-genre-tree",
             "--paper-keyword-batch-size",
             "12",
+            "--umap-n-components",
+            "8",
+            "--umap-n-neighbors",
+            "15",
+            "--merge-depth",
+            "4",
+            "--max-keywords-per-paper",
+            "9",
+            "--max-child-keywords-per-merge-node",
+            "22",
         ]);
 
         match cli.command {
@@ -634,6 +667,11 @@ mod tests {
                     assert_eq!(genre_tree.linkage, ClusterLinkage::Ward);
                     assert_eq!(genre_tree.output_dir, Some("tmp/rust-genre-tree".into()));
                     assert_eq!(genre_tree.paper_keyword_batch_size, 12);
+                    assert_eq!(genre_tree.umap_n_components, 8);
+                    assert_eq!(genre_tree.umap_n_neighbors, 15);
+                    assert_eq!(genre_tree.merge_depth, Some(4));
+                    assert_eq!(genre_tree.max_keywords_per_paper, 9);
+                    assert_eq!(genre_tree.max_child_keywords_per_merge_node, 22);
                 }
                 other => panic!("expected reference genre-tree command, got {other:?}"),
             },

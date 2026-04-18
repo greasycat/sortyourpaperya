@@ -161,3 +161,47 @@ fn debug_save_uses_locked_input_even_after_form_input_changes() {
         }) if config.input == locked_input
     ));
 }
+
+#[test]
+fn embedding_assisted_save_hotkey_opens_preferences_confirmation() {
+    let temp = tempdir().expect("tempdir should build");
+    let manifest_path = temp.path().join("demo.toml");
+    std::fs::write(&manifest_path, "set_id = \"demo\"\n").expect("manifest should exist");
+
+    let mut app = test_app();
+    app.screen = Screen::RunForm;
+    app.run_form_mode = super::model::RunFormMode::EmbeddingAssisted;
+    app.embedding_form.reference_manifest_path = manifest_path.display().to_string();
+
+    let runtime = test_runtime();
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE)))
+        .expect("save hotkey should be handled");
+
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::Confirm {
+            action: super::model::ConfirmAction::SaveEmbeddingAssistedConfig,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn embedding_assisted_run_with_missing_manifest_opens_notice() {
+    let temp = tempdir().expect("tempdir should build");
+
+    let mut app = test_app();
+    app.screen = Screen::RunForm;
+    app.run_form_mode = super::model::RunFormMode::EmbeddingAssisted;
+    app.embedding_form.reference_manifest_path =
+        temp.path().join("missing.toml").display().to_string();
+
+    let runtime = test_runtime();
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE)))
+        .expect("run hotkey should be handled");
+
+    assert!(matches!(app.screen, Screen::RunForm));
+    assert!(matches!(app.overlay, Some(Overlay::Notice { .. })));
+}

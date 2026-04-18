@@ -49,7 +49,7 @@ fn home_overview_no_longer_duplicates_key_help() {
     assert!(
         lines
             .iter()
-            .any(|line| line.contains("Quit: exit after confirmation."))
+            .any(|line| line.contains("Categorize (embedding assisted):"))
     );
 }
 

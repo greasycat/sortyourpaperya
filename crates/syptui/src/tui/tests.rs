@@ -23,7 +23,7 @@ pub(super) use super::{app, model, render};
 use super::{
     app::App,
     backend::BackendEvent,
-    forms::{ExtractForm, RunForm, UiVerbosity, ValidationSeverity},
+    forms::{EmbeddingGenreTreeForm, ExtractForm, RunForm, UiVerbosity, ValidationSeverity},
     model::{
         OperationDetail, OperationState, OperationTab, OperationView, Overlay, ProgressEntry,
         RunFormMode, Screen, SessionRunAction, StageTiming,
@@ -44,10 +44,7 @@ fn test_app() -> App {
         screen: Screen::Operation,
         home_index: 0,
         run_form: RunForm::default(),
-        embedding_run_form: RunForm {
-            panel_mode: RunFormMode::EmbeddingAssisted,
-            ..RunForm::default()
-        },
+        embedding_form: EmbeddingGenreTreeForm::from_config(&AppConfig::default()),
         run_form_mode: RunFormMode::PureLlm,
         extract_form: ExtractForm::default(),
         session_view: SessionView::default(),

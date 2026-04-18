@@ -1,14 +1,21 @@
+mod embedding_form;
 mod extract_form;
 mod run_form;
 
 use crate::{
     error::{AppError, Result},
     llm::LlmProvider,
+    papers::cluster::ClusterLinkage,
     papers::extract::ExtractorMode,
     papers::placement::PlacementMode,
     papers::taxonomy::TaxonomyMode,
 };
+use serde::{Deserialize, Serialize};
 
+pub(crate) use self::embedding_form::EmbeddingGenreTreeFormPrefs;
+pub(super) use self::embedding_form::{
+    EmbeddingGenreTreeForm, embedding_field_help, embedding_field_label,
+};
 pub(super) use self::extract_form::ExtractForm;
 #[cfg(test)]
 pub(super) use self::run_form::ValidationSeverity;
@@ -167,8 +174,9 @@ pub(super) fn extract_field_label(index: usize) -> &'static str {
     EXTRACT_FIELD_LABELS[index]
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) enum UiVerbosity {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum UiVerbosity {
     Normal,
     Verbose,
     Debug,
@@ -233,8 +241,9 @@ fn provider_label(value: LlmProvider) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ApiKeySourceMode {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ApiKeySourceMode {
     Text,
     Command,
     Env,
@@ -293,6 +302,25 @@ fn cycle_provider(value: LlmProvider, direction: i8) -> LlmProvider {
         LlmProvider::Openai,
         LlmProvider::Ollama,
         LlmProvider::Gemini,
+    ];
+    cycle_enum(value, &all, direction)
+}
+
+fn linkage_label(value: ClusterLinkage) -> &'static str {
+    match value {
+        ClusterLinkage::Average => "average",
+        ClusterLinkage::Complete => "complete",
+        ClusterLinkage::Single => "single",
+        ClusterLinkage::Ward => "ward",
+    }
+}
+
+fn cycle_linkage(value: ClusterLinkage, direction: i8) -> ClusterLinkage {
+    let all = [
+        ClusterLinkage::Average,
+        ClusterLinkage::Complete,
+        ClusterLinkage::Single,
+        ClusterLinkage::Ward,
     ];
     cycle_enum(value, &all, direction)
 }

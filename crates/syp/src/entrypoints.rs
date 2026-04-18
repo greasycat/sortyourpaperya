@@ -43,6 +43,11 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
                         args.cluster_count,
                         args.linkage,
                         Some(args.paper_keyword_batch_size),
+                        Some(args.umap_n_components),
+                        Some(args.umap_n_neighbors),
+                        args.merge_depth,
+                        Some(args.max_keywords_per_paper),
+                        Some(args.max_child_keywords_per_merge_node),
                     )
                     .await?;
                 }

@@ -194,16 +194,22 @@ fn path_overlay_renders_relative_folder_list() {
 #[test]
 fn categorize_panels_keep_separate_form_state() {
     let mut app = test_app();
+    app.screen = Screen::RunForm;
     app.run_form.input = "pure-papers".to_string();
-    app.embedding_run_form.input = "embedding-papers".to_string();
+    app.embedding_form.output_dir = "embedding-output".to_string();
 
     app.run_form_mode = super::model::RunFormMode::PureLlm;
-    assert_eq!(app.active_run_form().input, "pure-papers");
+    app.run_form.selected = 1;
+    app.apply_edit("pure-output".to_string())
+        .expect("pure form edit should apply");
+    assert_eq!(app.run_form.output, "pure-output");
+    assert_eq!(app.embedding_form.output_dir, "embedding-output");
 
     app.run_form_mode = super::model::RunFormMode::EmbeddingAssisted;
-    assert_eq!(app.active_run_form().input, "embedding-papers");
-
-    app.active_run_form_mut().input = "embedding-updated".to_string();
-    assert_eq!(app.embedding_run_form.input, "embedding-updated");
+    app.embedding_form.selected = 1;
+    app.apply_edit("embedding-updated".to_string())
+        .expect("embedding form edit should apply");
+    assert_eq!(app.embedding_form.output_dir, "embedding-updated");
+    assert_eq!(app.run_form.output, "pure-output");
     assert_eq!(app.run_form.input, "pure-papers");
 }

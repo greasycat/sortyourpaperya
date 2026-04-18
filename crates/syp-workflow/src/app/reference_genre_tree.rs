@@ -5,10 +5,13 @@ use crate::{
     error::Result,
     papers::{
         cluster::ClusterLinkage,
+        cluster::{DEFAULT_FAST_UMAP_COMPONENTS, DEFAULT_FAST_UMAP_NEIGHBORS},
         extract::ExtractorMode,
         genre_tree::{
-            DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE, ReferenceGenreTreeOptions,
-            build_reference_genre_tree,
+            DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE,
+            DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE,
+            DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER, ReferenceGenreTreeOptions,
+            ReferenceGenreTreeReport, build_reference_genre_tree,
         },
     },
     terminal::Verbosity,
@@ -23,7 +26,12 @@ pub async fn build_reference_genre_tree_report(
     cluster_count: usize,
     linkage: ClusterLinkage,
     paper_keyword_batch_size: Option<usize>,
-) -> Result<()> {
+    umap_n_components: Option<usize>,
+    umap_n_neighbors: Option<usize>,
+    merge_depth: Option<usize>,
+    max_keywords_per_paper: Option<usize>,
+    max_child_keywords_per_merge_node: Option<usize>,
+) -> Result<ReferenceGenreTreeReport> {
     let config = absolutize_config(config)?;
     let cwd = env::current_dir()?;
     let manifest_path = manifest_path.unwrap_or_else(|| config.reference_manifest_path.clone());
@@ -46,8 +54,15 @@ pub async fn build_reference_genre_tree_report(
             cluster_count,
             linkage,
             output_dir,
+            umap_n_components: umap_n_components.unwrap_or(DEFAULT_FAST_UMAP_COMPONENTS),
+            umap_n_neighbors: umap_n_neighbors.unwrap_or(DEFAULT_FAST_UMAP_NEIGHBORS),
+            merge_depth,
             paper_keyword_batch_size: paper_keyword_batch_size
                 .unwrap_or(DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE),
+            max_keywords_per_paper: max_keywords_per_paper
+                .unwrap_or(DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER),
+            max_child_keywords_per_merge_node: max_child_keywords_per_merge_node
+                .unwrap_or(DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE),
         },
         verbosity,
     )
@@ -64,7 +79,7 @@ pub async fn build_reference_genre_tree_report(
     println!("Paper keywords: {}", report.paper_keywords_path.display());
     println!("Genre tree JSON: {}", report.json_path.display());
     println!("Genre tree Markdown: {}", report.markdown_path.display());
-    Ok(())
+    Ok(report)
 }
 
 fn absolutize_path(cwd: &std::path::Path, path: PathBuf) -> PathBuf {

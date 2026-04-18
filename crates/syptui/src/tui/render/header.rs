@@ -22,7 +22,7 @@ impl App {
         let actions = self.shortcut_actions();
         let title = match self.screen {
             Screen::Home => "Home",
-            Screen::RunForm => "Run Configuration",
+            Screen::RunForm => self.run_form_mode.label(),
             Screen::ExtractForm => "Extract Text",
             Screen::Sessions => "Sessions",
             Screen::Operation => &self.operation.title,

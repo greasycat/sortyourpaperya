@@ -30,6 +30,8 @@ use crate::{
 };
 
 pub const DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE: usize = 20;
+pub const DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER: usize = 12;
+pub const DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE: usize = 40;
 const DEFAULT_OUTPUT_SUBDIR: &str = "rust-genre-tree";
 const PAPER_KEYWORDS_FILE: &str = "paper_keywords.json";
 const GENRE_TREE_JSON_FILE: &str = "genre_tree.json";
@@ -37,7 +39,6 @@ const GENRE_TREE_MD_FILE: &str = "genre_tree.md";
 const MAX_JSON_ATTEMPTS: usize = 3;
 const MAX_SEMANTIC_ATTEMPTS: usize = 3;
 const MAX_SAMPLE_TITLES: usize = 5;
-const MAX_NODE_KEYWORD_INPUTS: usize = 40;
 const MAX_MARKDOWN_KEYWORD_COUNTS: usize = 10;
 
 #[derive(Debug, Clone)]
@@ -55,7 +56,12 @@ pub struct ReferenceGenreTreeOptions {
     pub cluster_count: usize,
     pub linkage: ClusterLinkage,
     pub output_dir: Option<PathBuf>,
+    pub umap_n_components: usize,
+    pub umap_n_neighbors: usize,
+    pub merge_depth: Option<usize>,
     pub paper_keyword_batch_size: usize,
+    pub max_keywords_per_paper: usize,
+    pub max_child_keywords_per_merge_node: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -104,6 +110,8 @@ pub struct ReferenceGenreTreeReport {
     pub genre_provider: String,
     pub genre_model: String,
     pub transform: String,
+    pub umap_n_components: usize,
+    pub umap_n_neighbors: usize,
     pub linkage: String,
     pub distance_metric: String,
     pub embedding_strategy: String,
@@ -112,8 +120,13 @@ pub struct ReferenceGenreTreeReport {
     pub flat_cluster_count: usize,
     pub ari: f64,
     pub nmi: f64,
+    pub full_tree_level_count: usize,
     pub tree_level_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_depth: Option<usize>,
     pub paper_keyword_batch_size: usize,
+    pub max_keywords_per_paper: usize,
+    pub max_child_keywords_per_merge_node: usize,
     pub embedding_usage: LlmUsageSummary,
     pub paper_keyword_usage: LlmUsageSummary,
     pub node_keyword_usage: LlmUsageSummary,
@@ -183,6 +196,16 @@ pub async fn build_reference_genre_tree(
             "paper_keyword_batch_size must be greater than 0".to_string(),
         ));
     }
+    if options.max_keywords_per_paper == 0 {
+        return Err(AppError::Validation(
+            "max_keywords_per_paper must be greater than 0".to_string(),
+        ));
+    }
+    if options.max_child_keywords_per_merge_node == 0 {
+        return Err(AppError::Validation(
+            "max_child_keywords_per_merge_node must be greater than 0".to_string(),
+        ));
+    }
 
     let manifest = load_manifest_from_path(manifest_path)?;
     let output_dir = match &options.output_dir {
@@ -203,6 +226,8 @@ pub async fn build_reference_genre_tree(
             pdf_extract_workers: options.pdf_extract_workers,
             cluster_count: options.cluster_count,
             linkage: options.linkage,
+            umap_n_components: options.umap_n_components,
+            umap_n_neighbors: options.umap_n_neighbors,
             output_dir: Some(output_dir.clone()),
         },
         verbosity,
@@ -221,6 +246,7 @@ pub async fn build_reference_genre_tree(
         &cluster_artifacts.prepared_papers,
         &cluster_artifacts.extracted_papers,
         options.paper_keyword_batch_size,
+        options.max_keywords_per_paper,
         verbosity,
     )
     .await?;
@@ -236,9 +262,17 @@ pub async fn build_reference_genre_tree(
         &cluster_artifacts.frontier_labels,
         cluster_artifacts.root_label,
     )?;
-    let node_keyword_usage =
-        annotate_keyword_genre_tree(client.as_ref(), &mut tree, &paper_keywords_by_id, verbosity)
-            .await?;
+    let node_keyword_usage = annotate_keyword_genre_tree(
+        client.as_ref(),
+        &mut tree,
+        &paper_keywords_by_id,
+        options.max_child_keywords_per_merge_node,
+        verbosity,
+    )
+    .await?;
+    let full_tree_level_count = tree.tree_level;
+    let mut rendered_tree = truncate_tree_for_depth(&tree, options.merge_depth);
+    assign_tree_levels(&mut rendered_tree);
 
     let report = ReferenceGenreTreeReport {
         manifest_path: manifest_path.to_path_buf(),
@@ -252,6 +286,8 @@ pub async fn build_reference_genre_tree(
         genre_provider: provider_name(options.genre_provider).to_string(),
         genre_model: options.genre_model.clone(),
         transform: cluster_artifacts.report.transform.clone(),
+        umap_n_components: options.umap_n_components,
+        umap_n_neighbors: options.umap_n_neighbors,
         linkage: cluster_artifacts.report.linkage.clone(),
         distance_metric: cluster_artifacts.report.distance_metric.clone(),
         embedding_strategy: cluster_artifacts.report.embedding_strategy.clone(),
@@ -260,13 +296,17 @@ pub async fn build_reference_genre_tree(
         flat_cluster_count: cluster_artifacts.report.cluster_count,
         ari: cluster_artifacts.report.ari,
         nmi: cluster_artifacts.report.nmi,
-        tree_level_count: tree.tree_level,
+        full_tree_level_count,
+        tree_level_count: rendered_tree.tree_level,
+        merge_depth: options.merge_depth,
         paper_keyword_batch_size: options.paper_keyword_batch_size,
+        max_keywords_per_paper: options.max_keywords_per_paper,
+        max_child_keywords_per_merge_node: options.max_child_keywords_per_merge_node,
         embedding_usage: cluster_artifacts.report.embedding_usage.clone(),
         paper_keyword_usage,
         node_keyword_usage,
         paper_keywords,
-        tree,
+        tree: rendered_tree,
     };
 
     write_report_artifacts(&report, verbosity)?;
@@ -278,6 +318,7 @@ async fn extract_paper_keywords(
     papers: &[PreparedPaper],
     extracted: &[PaperText],
     batch_size: usize,
+    max_keywords_per_paper: usize,
     verbosity: Verbosity,
 ) -> Result<(Vec<PaperKeywordRecord>, LlmUsageSummary)> {
     let requests = build_paper_keyword_requests(papers, extracted);
@@ -285,7 +326,8 @@ async fn extract_paper_keywords(
     let mut by_paper_id = HashMap::<String, PaperKeywordRecord>::with_capacity(requests.len());
 
     for batch in requests.chunks(batch_size) {
-        let (records, batch_usage) = request_paper_keywords(client, batch, verbosity).await?;
+        let (records, batch_usage) =
+            request_paper_keywords(client, batch, max_keywords_per_paper, verbosity).await?;
         usage.merge(&batch_usage);
         for record in records {
             by_paper_id.insert(record.paper_id.clone(), record);
@@ -336,10 +378,11 @@ fn build_paper_keyword_requests(
 async fn request_paper_keywords(
     client: &dyn LlmClient,
     batch: &[PaperKeywordRequest],
+    max_keywords_per_paper: usize,
     verbosity: Verbosity,
 ) -> Result<(Vec<PaperKeywordRecord>, LlmUsageSummary)> {
     let system = "You extract concise topical keywords from academic paper abstracts. Return strict JSON only.";
-    let base_user = build_paper_keyword_prompt(batch)?;
+    let base_user = build_paper_keyword_prompt(batch, max_keywords_per_paper)?;
     let schema = paper_keyword_response_schema();
     let mut usage = LlmUsageSummary::default();
     let mut user = base_user.clone();
@@ -347,7 +390,8 @@ async fn request_paper_keywords(
     for attempt in 1..=MAX_SEMANTIC_ATTEMPTS {
         let mut response: crate::llm::ParsedLlmResponse<PaperKeywordResponse> =
             call_json_with_retry(client, system, &user, &schema, MAX_JSON_ATTEMPTS).await?;
-        match validate_paper_keyword_response(&response.value.papers, batch) {
+        match validate_paper_keyword_response(&response.value.papers, batch, max_keywords_per_paper)
+        {
             Ok(records) => {
                 usage.record_call(&response.metrics);
                 return Ok((records, usage));
@@ -381,7 +425,10 @@ async fn request_paper_keywords(
     ))
 }
 
-fn build_paper_keyword_prompt(batch: &[PaperKeywordRequest]) -> Result<String> {
+fn build_paper_keyword_prompt(
+    batch: &[PaperKeywordRequest],
+    max_keywords_per_paper: usize,
+) -> Result<String> {
     let papers = batch
         .iter()
         .map(|paper| {
@@ -394,8 +441,9 @@ fn build_paper_keyword_prompt(batch: &[PaperKeywordRequest]) -> Result<String> {
         })
         .collect::<Vec<_>>();
     Ok(format!(
-        "Return JSON with this exact schema:\n{{\"papers\":[{{\"paper_id\":\"...\",\"keywords\":[\"...\"]}}]}}\nRules:\n- Return exactly {} paper entries\n- Include every paper_id exactly once\n- Keywords must be short noun phrases\n- Prefer fewer keywords over many, but never return an empty list\n- Use only evidence present in each paper's provided text\n- No markdown\n\npapers:\n{}",
+        "Return JSON with this exact schema:\n{{\"papers\":[{{\"paper_id\":\"...\",\"keywords\":[\"...\"]}}]}}\nRules:\n- Return exactly {} paper entries\n- Include every paper_id exactly once\n- Keywords must be short noun phrases\n- Return between 1 and {} keywords per paper\n- Prefer fewer keywords over many, but never return an empty list\n- Use only evidence present in each paper's provided text\n- No markdown\n\npapers:\n{}",
         batch.len(),
+        max_keywords_per_paper,
         serde_json::to_string_pretty(&papers).map_err(AppError::from)?
     ))
 }
@@ -403,6 +451,7 @@ fn build_paper_keyword_prompt(batch: &[PaperKeywordRequest]) -> Result<String> {
 fn validate_paper_keyword_response(
     response_papers: &[PaperKeywordResponseEntry],
     batch: &[PaperKeywordRequest],
+    max_keywords_per_paper: usize,
 ) -> Result<Vec<PaperKeywordRecord>> {
     if response_papers.len() != batch.len() {
         return Err(AppError::Validation(format!(
@@ -432,7 +481,7 @@ fn validate_paper_keyword_response(
                 paper.paper_id
             )));
         }
-        let keywords = normalize_keywords(&paper.keywords)?;
+        let keywords = normalize_keywords_limited(&paper.keywords, Some(max_keywords_per_paper))?;
         if keywords.is_empty() {
             return Err(AppError::Validation(format!(
                 "paper keyword response for '{}' was empty after normalization",
@@ -587,6 +636,7 @@ async fn annotate_keyword_genre_tree(
     client: &dyn LlmClient,
     root: &mut GenreTreeNode,
     paper_keywords_by_id: &HashMap<String, Vec<String>>,
+    max_child_keywords_per_merge_node: usize,
     verbosity: Verbosity,
 ) -> Result<LlmUsageSummary> {
     let max_level = root.tree_level;
@@ -594,7 +644,13 @@ async fn annotate_keyword_genre_tree(
 
     for tree_level in 1..=max_level {
         let mut batch = Vec::<NodeKeywordRequest>::new();
-        collect_node_requests_for_level(root, tree_level, paper_keywords_by_id, &mut batch)?;
+        collect_node_requests_for_level(
+            root,
+            tree_level,
+            paper_keywords_by_id,
+            max_child_keywords_per_merge_node,
+            &mut batch,
+        )?;
         if batch.is_empty() {
             continue;
         }
@@ -616,6 +672,7 @@ fn collect_node_requests_for_level(
     node: &GenreTreeNode,
     target_level: usize,
     paper_keywords_by_id: &HashMap<String, Vec<String>>,
+    max_child_keywords_per_merge_node: usize,
     requests: &mut Vec<NodeKeywordRequest>,
 ) -> Result<()> {
     if node.tree_level == target_level {
@@ -630,13 +687,22 @@ fn collect_node_requests_for_level(
                 .iter()
                 .map(|child| child.node_id.clone())
                 .collect(),
-            ranked_keywords: counts.into_iter().take(MAX_NODE_KEYWORD_INPUTS).collect(),
+            ranked_keywords: counts
+                .into_iter()
+                .take(max_child_keywords_per_merge_node)
+                .collect(),
         });
         return Ok(());
     }
 
     for child in &node.children {
-        collect_node_requests_for_level(child, target_level, paper_keywords_by_id, requests)?;
+        collect_node_requests_for_level(
+            child,
+            target_level,
+            paper_keywords_by_id,
+            max_child_keywords_per_merge_node,
+            requests,
+        )?;
     }
     Ok(())
 }
@@ -863,6 +929,10 @@ fn render_report_markdown(report: &ReferenceGenreTreeReport) -> String {
         format!("- Genre provider: `{}`", report.genre_provider),
         format!("- Genre model: `{}`", report.genre_model),
         format!("- Transform: `{}`", report.transform),
+        format!(
+            "- UMAP: {} component(s), {} neighbor(s)",
+            report.umap_n_components, report.umap_n_neighbors
+        ),
         format!("- Linkage: `{}`", report.linkage),
         format!("- Distance metric: `{}`", report.distance_metric),
         format!("- Embedding strategy: `{}`", report.embedding_strategy),
@@ -875,6 +945,21 @@ fn render_report_markdown(report: &ReferenceGenreTreeReport) -> String {
             "- Paper keyword batch size: {}",
             report.paper_keyword_batch_size
         ),
+        format!(
+            "- Max keywords per paper: {}",
+            report.max_keywords_per_paper
+        ),
+        format!(
+            "- Max child keywords per merge node: {}",
+            report.max_child_keywords_per_merge_node
+        ),
+        format!(
+            "- Merge depth: {}",
+            report
+                .merge_depth
+                .map_or_else(|| "full tree".to_string(), |depth| depth.to_string())
+        ),
+        format!("- Full tree levels: {}", report.full_tree_level_count),
         format!("- Tree levels: {}", report.tree_level_count),
         String::new(),
         "## Genre Tree".to_string(),
@@ -919,6 +1004,29 @@ fn append_tree_lines(lines: &mut Vec<String>, node: &GenreTreeNode, depth: usize
     for child in &node.children {
         append_tree_lines(lines, child, depth + 1);
     }
+}
+
+fn truncate_tree_for_depth(node: &GenreTreeNode, merge_depth: Option<usize>) -> GenreTreeNode {
+    truncate_tree_for_depth_from(node, 0, merge_depth)
+}
+
+fn truncate_tree_for_depth_from(
+    node: &GenreTreeNode,
+    current_depth: usize,
+    merge_depth: Option<usize>,
+) -> GenreTreeNode {
+    let mut truncated = node.clone();
+    if merge_depth.is_some_and(|limit| current_depth >= limit) {
+        truncated.children.clear();
+        return truncated;
+    }
+
+    truncated.children = node
+        .children
+        .iter()
+        .map(|child| truncate_tree_for_depth_from(child, current_depth + 1, merge_depth))
+        .collect();
+    truncated
 }
 
 fn render_genre_keywords(node: &GenreTreeNode) -> String {
@@ -997,6 +1105,13 @@ fn euclidean_distance(left: &[f64], right: &[f64]) -> f64 {
 }
 
 fn normalize_keywords(raw_keywords: &[String]) -> Result<Vec<String>> {
+    normalize_keywords_limited(raw_keywords, None)
+}
+
+fn normalize_keywords_limited(
+    raw_keywords: &[String],
+    limit: Option<usize>,
+) -> Result<Vec<String>> {
     if raw_keywords.is_empty() {
         return Ok(Vec::new());
     }
@@ -1010,6 +1125,9 @@ fn normalize_keywords(raw_keywords: &[String]) -> Result<Vec<String>> {
             .to_ascii_lowercase();
         if !keyword.is_empty() && seen.insert(keyword.clone()) {
             keywords.push(keyword);
+            if limit.is_some_and(|max| keywords.len() >= max) {
+                break;
+            }
         }
     }
     Ok(keywords)
@@ -1297,8 +1415,8 @@ mod tests {
             },
         ];
 
-        let records =
-            validate_paper_keyword_response(&response, &batch).expect("response should validate");
+        let records = validate_paper_keyword_response(&response, &batch, 12)
+            .expect("response should validate");
         assert_eq!(records[0].keywords, vec!["graph learning"]);
         assert_eq!(records[1].source_kind, "title_fallback");
     }
@@ -1349,6 +1467,8 @@ mod tests {
             genre_provider: "openai".to_string(),
             genre_model: "gpt-4o-mini".to_string(),
             transform: "fast-umap-10".to_string(),
+            umap_n_components: 10,
+            umap_n_neighbors: 10,
             linkage: "ward".to_string(),
             distance_metric: "euclidean".to_string(),
             embedding_strategy: "cleaned-prose-chunked-mean-pool-v1".to_string(),
@@ -1357,8 +1477,12 @@ mod tests {
             flat_cluster_count: 2,
             ari: 0.2,
             nmi: 0.3,
+            full_tree_level_count: 3,
             tree_level_count: 2,
+            merge_depth: Some(2),
             paper_keyword_batch_size: 20,
+            max_keywords_per_paper: 12,
+            max_child_keywords_per_merge_node: 40,
             embedding_usage: LlmUsageSummary::default(),
             paper_keyword_usage: LlmUsageSummary::default(),
             node_keyword_usage: LlmUsageSummary::default(),

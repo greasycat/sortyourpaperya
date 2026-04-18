@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     backend::BackendEvent,
-    forms::{ExtractForm, RunForm},
+    forms::{EmbeddingGenreTreeForm, ExtractForm, RunForm},
     model::{
         HomeAction, OperationAlert, OperationDetail, OperationOutcome, OperationState,
         OperationTab, Overlay, ProgressEntry, RunFormMode, Screen, StageTiming,
@@ -38,7 +38,7 @@ pub(super) struct App {
     pub(super) screen: Screen,
     pub(super) home_index: usize,
     pub(super) run_form: RunForm,
-    pub(super) embedding_run_form: RunForm,
+    pub(super) embedding_form: EmbeddingGenreTreeForm,
     pub(super) run_form_mode: RunFormMode,
     pub(super) extract_form: ExtractForm,
     pub(super) session_view: SessionView,
@@ -67,7 +67,7 @@ impl App {
         op_tx: mpsc::Sender<OperationOutcome>,
         debug_tui: bool,
         debug: bool,
-        theme_name: UiThemeName,
+        prefs: prefs::TuiPreferences,
     ) -> Result<Self> {
         let mut session_view = SessionView::default();
         session_view.refresh()?;
@@ -80,14 +80,15 @@ impl App {
             None
         };
         let run_form = RunForm::from_config(&base_config);
-        let embedding_run_form =
-            RunForm::from_config_for_mode(&base_config, RunFormMode::EmbeddingAssisted);
+        let mut embedding_form = EmbeddingGenreTreeForm::from_config(&base_config);
+        embedding_form.apply_prefs(&prefs.embedding_assisted_form);
+        let theme_name = prefs.theme;
 
         Ok(Self {
             screen: Screen::Home,
             home_index: 0,
             run_form,
-            embedding_run_form,
+            embedding_form,
             run_form_mode: RunFormMode::PureLlm,
             extract_form: ExtractForm::default(),
             session_view,
@@ -113,21 +114,13 @@ impl App {
     pub(super) fn enforce_debug_input(&mut self) {
         if let Some(input) = self.debug_input.as_ref() {
             self.run_form.input = input.clone();
-            self.embedding_run_form.input = input.clone();
         }
     }
 
-    pub(super) fn active_run_form(&self) -> &RunForm {
-        match self.run_form_mode {
-            RunFormMode::PureLlm => &self.run_form,
-            RunFormMode::EmbeddingAssisted => &self.embedding_run_form,
-        }
-    }
-
-    pub(super) fn active_run_form_mut(&mut self) -> &mut RunForm {
-        match self.run_form_mode {
-            RunFormMode::PureLlm => &mut self.run_form,
-            RunFormMode::EmbeddingAssisted => &mut self.embedding_run_form,
+    pub(super) fn current_tui_preferences(&self) -> prefs::TuiPreferences {
+        prefs::TuiPreferences {
+            theme: self.theme_name,
+            embedding_assisted_form: self.embedding_form.to_prefs(),
         }
     }
 
@@ -141,9 +134,7 @@ impl App {
         self.theme_name = self.theme_name.next();
         self.theme = self.theme_name.palette();
 
-        if let Err(err) = prefs::save_tui_preferences(&prefs::TuiPreferences {
-            theme: self.theme_name,
-        }) {
+        if let Err(err) = prefs::save_tui_preferences(&self.current_tui_preferences()) {
             self.overlay = Some(Overlay::Notice {
                 title: "Theme Persistence".to_string(),
                 message: err.to_string(),
@@ -250,10 +241,15 @@ impl App {
 
     pub(super) fn apply_edit(&mut self, value: String) -> Result<()> {
         match self.screen {
-            Screen::RunForm => {
-                self.active_run_form_mut().apply_edit(value)?;
-                self.enforce_debug_input();
-            }
+            Screen::RunForm => match self.run_form_mode {
+                RunFormMode::PureLlm => {
+                    self.run_form.apply_edit(value)?;
+                    self.enforce_debug_input();
+                }
+                RunFormMode::EmbeddingAssisted => {
+                    self.embedding_form.apply_edit(value)?;
+                }
+            },
             Screen::ExtractForm => self.extract_form.apply_edit(value)?,
             Screen::Home | Screen::Sessions | Screen::Operation | Screen::TaxonomyReview => {}
         }

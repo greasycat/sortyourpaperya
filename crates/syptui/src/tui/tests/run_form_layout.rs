@@ -360,4 +360,10 @@ fn embedding_assisted_panel_uses_mode_specific_titles() {
             .iter()
             .any(|line| line.contains("Categorize (embedding assisted) Preview"))
     );
+    assert!(lines.iter().any(|line| line.contains("Reference")));
+    assert!(lines.iter().any(|line| line.contains("UMAP")));
+    assert!(lines.iter().any(|line| line.contains("Agglomerative")));
+    assert!(lines.iter().any(|line| line.contains("Tags")));
+    assert!(!lines.iter().any(|line| line.contains("Taxonomy Strategy")));
+    assert!(!lines.iter().any(|line| line.contains("Placement Targets")));
 }

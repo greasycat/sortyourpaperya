@@ -13,7 +13,9 @@ use crate::{
 use super::{
     app::App,
     extract::{collect_extract_preview, render_extract_result_lines},
-    forms::{extract_field_label, list_relative_directories, run_field_label},
+    forms::{
+        embedding_field_label, extract_field_label, list_relative_directories, run_field_label,
+    },
     model::{
         ConfirmAction, HomeAction, OperationDetail, OperationOutcome, OperationState, OperationTab,
         Overlay, RunFormMode, Screen, SessionRunAction,
@@ -258,30 +260,34 @@ impl App {
     }
 
     async fn handle_run_form_key(&mut self, key: KeyEvent) -> Result<()> {
+        match self.run_form_mode {
+            RunFormMode::PureLlm => self.handle_pure_run_form_key(key).await?,
+            RunFormMode::EmbeddingAssisted => self.handle_embedding_run_form_key(key).await?,
+        }
+        Ok(())
+    }
+
+    async fn handle_pure_run_form_key(&mut self, key: KeyEvent) -> Result<()> {
         self.enforce_debug_input();
 
         match key.code {
             KeyCode::Char('t') => self.cycle_theme(),
             KeyCode::Esc => self.screen = Screen::Home,
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.active_run_form_mut().select_next();
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.active_run_form_mut().select_previous();
-            }
-            KeyCode::Left | KeyCode::Char('h') => self.active_run_form_mut().move_column_left(),
-            KeyCode::Right | KeyCode::Char('l') => self.active_run_form_mut().move_column_right(),
+            KeyCode::Down | KeyCode::Char('j') => self.run_form.select_next(),
+            KeyCode::Up | KeyCode::Char('k') => self.run_form.select_previous(),
+            KeyCode::Left | KeyCode::Char('h') => self.run_form.move_column_left(),
+            KeyCode::Right | KeyCode::Char('l') => self.run_form.move_column_right(),
             KeyCode::Char(' ') => {
-                if self.active_run_form().run_button_selected() {
-                    self.launch_run_from_form();
+                if self.run_form.run_button_selected() {
+                    self.launch_pure_run_from_form();
                 } else {
-                    self.active_run_form_mut().toggle_selected();
+                    self.run_form.toggle_selected();
                 }
             }
-            KeyCode::Char('r') => self.launch_run_from_form(),
+            KeyCode::Char('r') => self.launch_pure_run_from_form(),
             KeyCode::Char('s') => {
                 self.enforce_debug_input();
-                let analysis = self.active_run_form().analysis();
+                let analysis = self.run_form.analysis();
                 if analysis.has_errors() {
                     self.overlay = Some(Overlay::Notice {
                         title: "Fix Validation Errors".to_string(),
@@ -307,7 +313,7 @@ impl App {
                 };
 
                 self.overlay = Some(Overlay::Confirm {
-                    title: format!("Save {}", self.active_run_form().panel_label()),
+                    title: format!("Save {}", self.run_form.panel_label()),
                     message: format!(
                         "Save the current run parameters to {}?\nThis overwrites the existing config file.",
                         path.display()
@@ -316,41 +322,101 @@ impl App {
                 });
             }
             KeyCode::Enter => {
-                if self.active_run_form().run_button_selected() {
-                    self.launch_run_from_form();
-                } else if self
-                    .active_run_form()
-                    .editable(self.active_run_form().selected)
-                {
-                    if self.active_run_form().selected == 0 && self.debug_input.is_some() {
+                if self.run_form.run_button_selected() {
+                    self.launch_pure_run_from_form();
+                } else if self.run_form.editable(self.run_form.selected) {
+                    if self.run_form.selected == 0 && self.debug_input.is_some() {
                         self.overlay = Some(Overlay::Notice {
                             title: "Debug Input".to_string(),
                             message: self.debug_input_notice_message().unwrap_or_else(|| {
                                 "Debug mode locks the input folder.".to_string()
                             }),
                         });
-                    } else if self.active_run_form().selected <= 1 {
-                        self.open_run_path_overlay()?;
+                    } else if self.run_form.selected <= 1 {
+                        self.open_pure_run_path_overlay()?;
                     } else {
-                        let selected = self.active_run_form().selected;
+                        let selected = self.run_form.selected;
                         self.overlay = Some(Overlay::EditField {
                             label: run_field_label(selected).to_string(),
-                            buffer: self.active_run_form().value(selected),
+                            buffer: self.run_form.value(selected),
                         });
                     }
                 } else {
-                    self.active_run_form_mut().toggle_selected();
+                    self.run_form.toggle_selected();
                 }
             }
             _ => {}
         }
+
         Ok(())
     }
 
-    fn launch_run_from_form(&mut self) {
+    async fn handle_embedding_run_form_key(&mut self, key: KeyEvent) -> Result<()> {
+        match key.code {
+            KeyCode::Char('t') => self.cycle_theme(),
+            KeyCode::Esc => self.screen = Screen::Home,
+            KeyCode::Down | KeyCode::Char('j') => self.embedding_form.select_next(),
+            KeyCode::Up | KeyCode::Char('k') => self.embedding_form.select_previous(),
+            KeyCode::Left | KeyCode::Char('h') => self.embedding_form.move_column_left(),
+            KeyCode::Right | KeyCode::Char('l') => self.embedding_form.move_column_right(),
+            KeyCode::Char(' ') => {
+                if self.embedding_form.run_button_selected() {
+                    self.launch_embedding_genre_tree_from_form();
+                } else {
+                    self.embedding_form.toggle_selected();
+                }
+            }
+            KeyCode::Char('r') => self.launch_embedding_genre_tree_from_form(),
+            KeyCode::Char('s') => {
+                let analysis = self.embedding_form.analysis();
+                if analysis.has_errors() {
+                    self.overlay = Some(Overlay::Notice {
+                        title: "Fix Validation Errors".to_string(),
+                        message: analysis.blocking_message(),
+                    });
+                    return Ok(());
+                }
+
+                self.overlay = Some(Overlay::Confirm {
+                    title: format!("Save {}", self.embedding_form.panel_label()),
+                    message:
+                        "Save the current embedding-assisted form parameters to the TUI preferences file?"
+                            .to_string(),
+                    action: ConfirmAction::SaveEmbeddingAssistedConfig,
+                });
+            }
+            KeyCode::Enter => {
+                if self.embedding_form.run_button_selected() {
+                    self.launch_embedding_genre_tree_from_form();
+                } else if self.embedding_form.editable(self.embedding_form.selected) {
+                    let selected = self.embedding_form.selected;
+                    if selected == 0 {
+                        self.overlay = Some(Overlay::EditField {
+                            label: embedding_field_label(selected).to_string(),
+                            buffer: self.embedding_form.value(selected),
+                        });
+                    } else if selected == 1 {
+                        self.open_embedding_path_overlay()?;
+                    } else {
+                        self.overlay = Some(Overlay::EditField {
+                            label: embedding_field_label(selected).to_string(),
+                            buffer: self.embedding_form.value(selected),
+                        });
+                    }
+                } else {
+                    self.embedding_form.toggle_selected();
+                }
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+
+    fn launch_pure_run_from_form(&mut self) {
         self.enforce_debug_input();
-        let panel_title = self.active_run_form().panel_label().to_string();
-        let analysis = self.active_run_form().analysis();
+        let panel_title = self.run_form.panel_label().to_string();
+        let analysis = self.run_form.analysis();
         if analysis.has_errors() {
             self.overlay = Some(Overlay::Notice {
                 title: "Fix Validation Errors".to_string(),
@@ -385,6 +451,63 @@ impl App {
                 }
             };
             let _ = op_tx.send(outcome);
+        });
+    }
+
+    fn launch_embedding_genre_tree_from_form(&mut self) {
+        let panel_title = self.embedding_form.panel_label().to_string();
+        let analysis = self.embedding_form.analysis();
+        if analysis.has_errors() {
+            self.overlay = Some(Overlay::Notice {
+                title: "Fix Validation Errors".to_string(),
+                message: analysis.blocking_message(),
+            });
+            return;
+        }
+
+        let Some(request) = analysis.request else {
+            self.overlay = Some(Overlay::Notice {
+                title: "Genre Tree Configuration".to_string(),
+                message: "The embedding-assisted configuration is not ready yet.".to_string(),
+            });
+            return;
+        };
+
+        let operation_title = panel_title.clone();
+        self.start_async_operation(&operation_title, move |tx| async move {
+            let outcome = match crate::app::build_reference_genre_tree_report(
+                request.config,
+                None,
+                request.output_dir,
+                request.cluster_count,
+                request.linkage,
+                Some(request.paper_keyword_batch_size),
+                Some(request.umap_n_components),
+                Some(request.umap_n_neighbors),
+                request.merge_depth,
+                Some(request.max_keywords_per_paper),
+                Some(request.max_child_keywords_per_merge_node),
+            )
+            .await
+            {
+                Ok(report) => OperationOutcome::success(
+                    &panel_title,
+                    format!(
+                        "built embedding-assisted genre tree for {} paper(s) into {} flat cluster(s)",
+                        report.paper_count, report.flat_cluster_count
+                    ),
+                    OperationDetail::Text {
+                        title: "Genre Tree Artifacts".to_string(),
+                        lines: render_embedding_genre_tree_result_lines(&report),
+                        empty_message: "No genre tree artifacts were produced.".to_string(),
+                    },
+                )
+                .with_preferred_tab(OperationTab::Taxonomy),
+                Err(err) => {
+                    OperationOutcome::failure(&panel_title, err.to_string(), OperationDetail::None)
+                }
+            };
+            let _ = tx.send(outcome);
         });
     }
 
@@ -719,6 +842,16 @@ impl App {
                     message: format!("Saved current run parameters to {}", path.display()),
                 });
             }
+            ConfirmAction::SaveEmbeddingAssistedConfig => {
+                let path = crate::prefs::save_tui_preferences(&self.current_tui_preferences())?;
+                self.overlay = Some(Overlay::Notice {
+                    title: "Preferences Saved".to_string(),
+                    message: format!(
+                        "Saved embedding-assisted form preferences to {}",
+                        path.display()
+                    ),
+                });
+            }
             ConfirmAction::RemoveRun(run) => {
                 self.guard_follow_up_enter = true;
                 match RunWorkspace::remove_run(&run) {
@@ -867,12 +1000,25 @@ impl App {
         });
     }
 
-    fn open_run_path_overlay(&mut self) -> Result<()> {
-        let selected = self.active_run_form().selected;
-        let buffer = self.active_run_form().value(selected);
+    fn open_pure_run_path_overlay(&mut self) -> Result<()> {
+        let selected = self.run_form.selected;
+        let buffer = self.run_form.value(selected);
         let directories = Self::path_overlay_directories(&buffer)?;
         self.overlay = Some(Overlay::SelectPath {
             label: run_field_label(selected).to_string(),
+            buffer,
+            selected: 0,
+            directories,
+        });
+        Ok(())
+    }
+
+    fn open_embedding_path_overlay(&mut self) -> Result<()> {
+        let selected = self.embedding_form.selected;
+        let buffer = self.embedding_form.value(selected);
+        let directories = Self::path_overlay_directories(&buffer)?;
+        self.overlay = Some(Overlay::SelectPath {
+            label: embedding_field_label(selected).to_string(),
             buffer,
             selected: 0,
             directories,
@@ -894,4 +1040,45 @@ impl App {
         let cwd = env::current_dir()?;
         Ok(list_relative_directories(&cwd, buffer))
     }
+}
+
+fn render_embedding_genre_tree_result_lines(
+    report: &crate::papers::genre_tree::ReferenceGenreTreeReport,
+) -> Vec<String> {
+    vec![
+        format!("manifest: {}", report.manifest_path.display()),
+        format!("output: {}", report.output_dir.display()),
+        String::new(),
+        format!(
+            "embedding model: {} / {}",
+            report.embedding_provider, report.embedding_model
+        ),
+        format!(
+            "genre model: {} / {}",
+            report.genre_provider, report.genre_model
+        ),
+        format!(
+            "umap: {} component(s), {} neighbor(s)",
+            report.umap_n_components, report.umap_n_neighbors
+        ),
+        format!(
+            "agglomerative: {} flat cluster(s), {} linkage",
+            report.flat_cluster_count, report.linkage
+        ),
+        format!(
+            "merge depth: {}",
+            report
+                .merge_depth
+                .map_or_else(|| "full tree".to_string(), |depth| depth.to_string())
+        ),
+        format!("full tree levels: {}", report.full_tree_level_count),
+        format!("exported tree levels: {}", report.tree_level_count),
+        String::new(),
+        format!("ARI: {:.4}", report.ari),
+        format!("NMI: {:.4}", report.nmi),
+        String::new(),
+        format!("paper keywords: {}", report.paper_keywords_path.display()),
+        format!("genre tree json: {}", report.json_path.display()),
+        format!("genre tree markdown: {}", report.markdown_path.display()),
+    ]
 }
