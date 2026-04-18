@@ -1,3 +1,4 @@
+- Refactor the Python genre-tree annotator to send one visible level-N hierarchy prompt with representative titles only, label every shown merge/cluster in a single structured LLM response, and stop the Markdown export at the labeled frontier.
 - Switch the genre-tree inspection artifact from `genre_tree.txt` to Markdown `genre_tree.md` so the LLM-labeled hierarchy exports as a directly readable Markdown tree instead of plain text.
 - Add a Python genre-tree pipeline that reuses the cleaned embedding/LDA corpus, runs the fixed best agglomerative setup on `umap_10`, labels the first split levels with an OpenAI-backed genre annotator, and writes an inspectable `genre_tree.txt`.
 - Add bottom-up jump-cut handling to `vis_agg.html` so deeper qualifying subtrees win over root-level height jumps instead of the first large split collapsing the whole agglomerative hierarchy.

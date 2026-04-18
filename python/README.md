@@ -37,4 +37,4 @@ The analysis script reads these environment variables:
 - `SYP_ANALYSIS_GENRE_API_KEY` (optional override for the genre-label API key)
 - `SYP_ANALYSIS_GENRE_LEVELS` (optional labeled split depth, default `3`)
 
-`build_genre_tree.py` writes the final labeled hierarchy as `genre_tree.md` in the selected analysis output directory.
+`build_genre_tree.py` writes the final labeled hierarchy as `genre_tree.md` in the selected analysis output directory after one whole-tree prompt over the visible level-`N` hierarchy.

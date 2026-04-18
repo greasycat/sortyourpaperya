@@ -25,8 +25,6 @@ from .visualization import build_agglomerative_hierarchy_view, build_winner_reco
 DEFAULT_GENRE_LEVELS = 3
 DEFAULT_GENRE_MODEL = "gpt-4o-mini"
 MAX_SAMPLE_TITLES = 5
-MAX_TOPIC_TERMS = 10
-MAX_TOPIC_GROUPS = 2
 
 
 @dataclass(slots=True)
@@ -137,29 +135,72 @@ def annotate_genre_tree(
     paper_index_by_id = {
         document.paper_id: index for index, document in enumerate(documents)
     }
-    lda_topics = {
-        int(item["topic_id"]): list(item["top_terms"])
-        for item in hierarchy_view.get("lda_topics", [])
-    }
-    active_client = client or _build_client(genre_config)
+    raw_tree = hierarchy_view["tree"]
+    genre_tree = build_visible_genre_tree(
+        raw_tree,
+        documents=documents,
+        transformed_embeddings=transformed_embeddings,
+        paper_index_by_id=paper_index_by_id,
+        max_level=genre_levels,
+    )
+    hierarchy_view["genre_tree"] = genre_tree
 
-    root = hierarchy_view["tree"]
-    if root["node_type"] == "leaf":
+    visible_nodes = collect_visible_genre_nodes(genre_tree["roots"])
+    if not visible_nodes:
         return
 
-    root["split_level"] = 0
-    for child in root["children"]:
-        _annotate_branch(
-            child,
-            level=1,
-            documents=documents,
-            transformed_embeddings=transformed_embeddings,
-            paper_index_by_id=paper_index_by_id,
-            lda_topics=lda_topics,
-            genre_config=genre_config,
-            genre_levels=genre_levels,
-            client=active_client,
-        )
+    active_client = client or _build_client(genre_config)
+    labels_by_node_id = _request_genre_labels(
+        active_client,
+        config=genre_config,
+        genre_tree=genre_tree,
+    )
+    _apply_genre_labels(genre_tree["roots"], labels_by_node_id)
+
+
+def build_visible_genre_tree(
+    raw_tree: dict[str, object],
+    *,
+    documents: list[AnalysisDocument],
+    transformed_embeddings: np.ndarray,
+    paper_index_by_id: dict[str, int],
+    max_level: int,
+) -> dict[str, object]:
+    if raw_tree["node_type"] == "leaf":
+        roots = [
+            _build_visible_genre_node(
+                raw_tree,
+                level=1,
+                documents=documents,
+                transformed_embeddings=transformed_embeddings,
+                paper_index_by_id=paper_index_by_id,
+                max_level=max_level,
+            )
+        ]
+    else:
+        roots = [
+            _build_visible_genre_node(
+                child,
+                level=1,
+                documents=documents,
+                transformed_embeddings=transformed_embeddings,
+                paper_index_by_id=paper_index_by_id,
+                max_level=max_level,
+            )
+            for child in raw_tree["children"]
+        ]
+    return {
+        "max_level": int(max_level),
+        "roots": roots,
+        "node_count": len(collect_visible_genre_nodes(roots)),
+    }
+
+
+def collect_visible_genre_nodes(roots: list[dict[str, object]]) -> list[dict[str, object]]:
+    nodes: list[dict[str, object]] = []
+    for root in roots:
+        nodes.extend(_collect_visible_genre_nodes(root))
+    return nodes
 
 
 def render_genre_tree_text(
@@ -169,6 +210,10 @@ def render_genre_tree_text(
 ) -> str:
     run = hierarchy_view["run"]
     annotation = hierarchy_view.get("genre_annotation", {})
+    genre_tree = hierarchy_view.get("genre_tree")
+    if not isinstance(genre_tree, dict):
+        raise ValueError("hierarchy view is missing the visible genre tree")
+
     lines = [
         f"# {title}",
         f"- Method: {run['method']}",
@@ -178,16 +223,13 @@ def render_genre_tree_text(
         f"- Flat clusters: {run['non_noise_cluster_count']}",
         f"- Genre levels labeled: {annotation.get('levels', DEFAULT_GENRE_LEVELS)}",
         f"- Genre model: {annotation.get('model', DEFAULT_GENRE_MODEL)}",
+        f"- Visible nodes: {genre_tree.get('node_count', 0)}",
         "",
         "## Genre Tree",
     ]
 
-    tree = hierarchy_view["tree"]
-    if tree["node_type"] == "leaf":
-        lines.append(f"- {_format_leaf_line(tree)}")
-    else:
-        for child in tree["children"]:
-            _append_genre_tree_lines(lines, child, depth=0)
+    for root in genre_tree["roots"]:
+        _append_genre_tree_lines(lines, root, depth=0)
     return "\n".join(lines) + "\n"
 
 
@@ -203,68 +245,59 @@ def write_genre_tree_text(
     )
 
 
-def _annotate_branch(
+def _build_visible_genre_node(
     node: dict[str, object],
     *,
     level: int,
     documents: list[AnalysisDocument],
     transformed_embeddings: np.ndarray,
     paper_index_by_id: dict[str, int],
-    lda_topics: dict[int, list[str]],
-    genre_config: GenreLabelClientConfig,
-    genre_levels: int,
-    client: OpenAI,
-) -> None:
-    if node["node_type"] == "leaf":
-        return
-
+    max_level: int,
+) -> dict[str, object]:
     leaf_indices = _leaf_indices_for_node(node, paper_index_by_id=paper_index_by_id)
-    node["split_level"] = level
-    node["representative_titles"] = _select_representative_titles(
+    representative_titles = _select_representative_titles(
         leaf_indices,
         documents=documents,
         transformed_embeddings=transformed_embeddings,
     )
-    node["top_topic_terms"] = _node_topic_terms(node, lda_topics=lda_topics)
+    visible_children = (
+        [
+            _build_visible_genre_node(
+                child,
+                level=level + 1,
+                documents=documents,
+                transformed_embeddings=transformed_embeddings,
+                paper_index_by_id=paper_index_by_id,
+                max_level=max_level,
+            )
+            for child in node["children"]
+        ]
+        if node["node_type"] == "branch" and level < max_level
+        else []
+    )
+    visible_node = {
+        "node_id": _genre_tree_node_id(node),
+        "level": int(level),
+        "paper_count": len(leaf_indices),
+        "representative_titles": representative_titles,
+        "children": visible_children,
+    }
+    visible_node["child_node_ids"] = [
+        str(child["node_id"]) for child in visible_children
+    ]
+    return visible_node
 
-    if level <= genre_levels:
-        genre_label, genre_summary = _request_genre_label(
-            client,
-            config=genre_config,
-            level=level,
-            paper_count=int(node["paper_count"]),
-            sample_titles=node["representative_titles"],
-            topic_terms=node["top_topic_terms"],
-        )
-        node["genre_label"] = genre_label
-        node["genre_summary"] = genre_summary
-        node["genre_sample_titles"] = list(node["representative_titles"])
 
-    for child in node["children"]:
-        _annotate_branch(
-            child,
-            level=level + 1,
-            documents=documents,
-            transformed_embeddings=transformed_embeddings,
-            paper_index_by_id=paper_index_by_id,
-            lda_topics=lda_topics,
-            genre_config=genre_config,
-            genre_levels=genre_levels,
-            client=client,
-        )
-
-
-def _request_genre_label(
+def _request_genre_labels(
     client: OpenAI,
     *,
     config: GenreLabelClientConfig,
-    level: int,
-    paper_count: int,
-    sample_titles: list[str],
-    topic_terms: list[str],
-) -> tuple[str, str]:
-    topic_text = ", ".join(topic_terms) if topic_terms else "none"
-    titles_text = "\n".join(f"- {title}" for title in sample_titles)
+    genre_tree: dict[str, object],
+) -> dict[str, dict[str, str]]:
+    prompt_payload = {
+        "max_level": int(genre_tree["max_level"]),
+        "roots": genre_tree["roots"],
+    }
     completion = client.chat.completions.create(
         model=config.model,
         temperature=config.temperature,
@@ -273,21 +306,22 @@ def _request_genre_label(
             {
                 "role": "system",
                 "content": (
-                    "You label clusters of academic papers. "
-                    "Return JSON with keys `genre_label` and `genre_summary`. "
+                    "You label a hierarchy of academic paper clusters. "
+                    "Return JSON with a top-level `labels` object keyed by node ID. "
+                    "Each node entry must contain `genre_label` and `genre_summary`. "
                     "`genre_label` must be a short noun phrase of 2 to 6 words. "
-                    "`genre_summary` must be one concise sentence."
+                    "`genre_summary` must be one concise sentence. "
+                    "Label every provided node exactly once."
                 ),
             },
             {
                 "role": "user",
                 "content": (
-                    f"Split level: {level}\n"
-                    f"Paper count: {paper_count}\n"
-                    f"Top topic terms: {topic_text}\n"
-                    "Representative paper titles:\n"
-                    f"{titles_text}\n\n"
-                    "Infer the best genre label for this node."
+                    "The tree starts at the first split and stops at the requested level. "
+                    "Each node contains its paper count, up to 5 representative paper titles, "
+                    "and its visible children.\n\n"
+                    "Visible tree JSON:\n"
+                    f"{json.dumps(prompt_payload, indent=2, sort_keys=True)}"
                 ),
             },
         ],
@@ -296,11 +330,55 @@ def _request_genre_label(
     if not content:
         raise ValueError("genre label completion returned no content")
     payload = json.loads(content)
-    genre_label = str(payload["genre_label"]).strip()
-    genre_summary = str(payload["genre_summary"]).strip()
-    if not genre_label or not genre_summary:
-        raise ValueError("genre label response was missing required fields")
-    return genre_label, genre_summary
+    labels = payload.get("labels")
+    if not isinstance(labels, dict):
+        raise ValueError("genre label response was missing a `labels` object")
+
+    expected_ids = {
+        str(node["node_id"])
+        for node in collect_visible_genre_nodes(list(genre_tree["roots"]))
+    }
+    observed_ids = {str(node_id) for node_id in labels}
+    missing_ids = sorted(expected_ids - observed_ids)
+    unexpected_ids = sorted(observed_ids - expected_ids)
+    if missing_ids or unexpected_ids:
+        raise ValueError(
+            "genre label response did not match the visible tree "
+            f"(missing={missing_ids}, unexpected={unexpected_ids})"
+        )
+
+    parsed: dict[str, dict[str, str]] = {}
+    for node_id, raw_label in labels.items():
+        if not isinstance(raw_label, dict):
+            raise ValueError(f"genre label entry for {node_id} was not an object")
+        genre_label = str(raw_label.get("genre_label", "")).strip()
+        genre_summary = str(raw_label.get("genre_summary", "")).strip()
+        if not genre_label or not genre_summary:
+            raise ValueError(f"genre label entry for {node_id} was incomplete")
+        parsed[str(node_id)] = {
+            "genre_label": genre_label,
+            "genre_summary": genre_summary,
+        }
+    return parsed
+
+
+def _apply_genre_labels(
+    roots: list[dict[str, object]],
+    labels_by_node_id: dict[str, dict[str, str]],
+) -> None:
+    for node in roots:
+        _apply_genre_label(node, labels_by_node_id)
+
+
+def _apply_genre_label(
+    node: dict[str, object],
+    labels_by_node_id: dict[str, dict[str, str]],
+) -> None:
+    label = labels_by_node_id[str(node["node_id"])]
+    node["genre_label"] = label["genre_label"]
+    node["genre_summary"] = label["genre_summary"]
+    for child in node["children"]:
+        _apply_genre_label(child, labels_by_node_id)
 
 
 def _build_client(config: GenreLabelClientConfig) -> OpenAI:
@@ -310,6 +388,12 @@ def _build_client(config: GenreLabelClientConfig) -> OpenAI:
         timeout=config.timeout_seconds,
         max_retries=config.max_retries,
     )
+
+
+def _genre_tree_node_id(node: dict[str, object]) -> str:
+    if node["node_type"] == "leaf":
+        return f"leaf-{node['paper_id']}"
+    return f"branch-{node['node_id']}"
 
 
 def _leaf_indices_for_node(
@@ -332,6 +416,13 @@ def _collect_leaves(node: dict[str, object]) -> list[dict[str, object]]:
     for child in node["children"]:
         leaves.extend(_collect_leaves(child))
     return leaves
+
+
+def _collect_visible_genre_nodes(node: dict[str, object]) -> list[dict[str, object]]:
+    nodes = [node]
+    for child in node["children"]:
+        nodes.extend(_collect_visible_genre_nodes(child))
+    return nodes
 
 
 def _select_representative_titles(
@@ -359,30 +450,6 @@ def _select_representative_titles(
     ]
 
 
-def _node_topic_terms(
-    node: dict[str, object],
-    *,
-    lda_topics: dict[int, list[str]],
-) -> list[str]:
-    terms: list[str] = []
-    seen: set[str] = set()
-    ranked_topics = sorted(
-        (
-            (int(topic_id), int(count))
-            for topic_id, count in node.get("topic_breakdown", {}).items()
-        ),
-        key=lambda item: (-item[1], item[0]),
-    )
-    for topic_id, _ in ranked_topics[:MAX_TOPIC_GROUPS]:
-        for term in lda_topics.get(topic_id, []):
-            if term not in seen:
-                terms.append(term)
-                seen.add(term)
-            if len(terms) >= MAX_TOPIC_TERMS:
-                return terms
-    return terms
-
-
 def _append_genre_tree_lines(
     lines: list[str],
     node: dict[str, object],
@@ -390,27 +457,11 @@ def _append_genre_tree_lines(
     depth: int,
 ) -> None:
     prefix = "  " * depth + "- "
-    if node["node_type"] == "leaf":
-        lines.append(prefix + _format_leaf_line(node))
-        return
-
-    label = str(node.get("genre_label") or f"Branch N{node['node_id']}")
-    topic_terms = ", ".join(node.get("top_topic_terms", [])[:5])
-    descriptor = [
-        f"Level {int(node.get('split_level', 0))}",
-        f"{int(node['paper_count'])} papers",
-    ]
-    if topic_terms:
-        descriptor.append(f"topics: {topic_terms}")
-    lines.append(prefix + f"{label} | " + " | ".join(descriptor))
-
-    summary = str(node.get("genre_summary", "")).strip()
-    if summary:
-        lines.append("  " * (depth + 1) + f"- Summary: {summary}")
-
-    category_summary = _breakdown_summary(node.get("category_breakdown", {}))
-    if category_summary:
-        lines.append("  " * (depth + 1) + f"- Categories: {category_summary}")
+    lines.append(
+        prefix
+        + f"{node['genre_label']} | Level {int(node['level'])} | {int(node['paper_count'])} papers"
+    )
+    lines.append("  " * (depth + 1) + f"- Summary: {node['genre_summary']}")
 
     sample_titles = list(node.get("representative_titles", []))
     if sample_titles:
@@ -420,21 +471,6 @@ def _append_genre_tree_lines(
 
     for child in node["children"]:
         _append_genre_tree_lines(lines, child, depth=depth + 1)
-
-
-def _format_leaf_line(node: dict[str, object]) -> str:
-    return (
-        f"{node['title']} | {node['category']} | "
-        f"topic {node['dominant_topic']} | {node['arxiv_id']}"
-    )
-
-
-def _breakdown_summary(counts: dict[str, Any]) -> str:
-    ranked = sorted(
-        ((str(key), int(value)) for key, value in counts.items()),
-        key=lambda item: (-item[1], item[0]),
-    )
-    return ", ".join(f"{name} {count}" for name, count in ranked[:3])
 
 
 def _write_documents(path: Path, documents: list[AnalysisDocument]) -> None:
