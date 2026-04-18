@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,6 +60,7 @@ class PaperKeywordRecord:
 @dataclass(slots=True)
 class GenreTreeRunResult:
     output_dir: Path
+    genre_folder_dir: Path
     documents: list[AnalysisDocument]
     embeddings: EmbeddingArtifacts
     agglomerative_run: ClusteringRunResult
@@ -144,9 +146,18 @@ def run_genre_tree_analysis(
         genre_tree,
         title=title or f"{manifest_path.stem} genre tree",
     )
+    genre_folder_dir = output_dir / "genre_folders"
+    write_genre_folder_tree(
+        genre_folder_dir,
+        genre_tree,
+        documents=documents,
+        paper_keywords=paper_keywords,
+        title=title or f"{manifest_path.stem} genre folders",
+    )
 
     return GenreTreeRunResult(
         output_dir=output_dir,
+        genre_folder_dir=genre_folder_dir,
         documents=documents,
         embeddings=embeddings,
         agglomerative_run=agglomerative_run,
@@ -330,6 +341,171 @@ def write_genre_tree_text(
         render_genre_tree_text(genre_tree, title=title),
         encoding="utf-8",
     )
+
+
+def write_genre_folder_tree(
+    base_dir: Path,
+    genre_tree: dict[str, object],
+    *,
+    documents: list[AnalysisDocument],
+    paper_keywords: list[PaperKeywordRecord],
+    title: str,
+) -> None:
+    if base_dir.exists():
+        shutil.rmtree(base_dir)
+    base_dir.mkdir(parents=True, exist_ok=True)
+
+    documents_by_id = {document.paper_id: document for document in documents}
+    paper_keywords_by_id = {record.paper_id: record for record in paper_keywords}
+    tree_lines = [
+        f"{base_dir.name}/",
+        "  README.md",
+    ]
+    _write_root_folder_readme(base_dir / "README.md", genre_tree=genre_tree, title=title)
+    root_node = genre_tree["tree"]
+    for index, child in enumerate(root_node.get("children", []), start=1):
+        child_lines = _write_genre_folder_node(
+            child,
+            parent_dir=base_dir,
+            sibling_index=index,
+            documents_by_id=documents_by_id,
+            paper_keywords_by_id=paper_keywords_by_id,
+        )
+        tree_lines.extend(["  " + line for line in child_lines])
+    (base_dir / "tree.txt").write_text("\n".join(tree_lines) + "\n", encoding="utf-8")
+
+
+def _write_root_folder_readme(
+    path: Path,
+    *,
+    genre_tree: dict[str, object],
+    title: str,
+) -> None:
+    root = genre_tree["tree"]
+    run = genre_tree["run"]
+    lines = [
+        f"# {title}",
+        "",
+        f"- Root keywords: {', '.join(root.get('genre_keywords', []))}",
+        f"- Tree level: {int(root.get('tree_level', 0))}",
+        f"- Paper count: {int(root.get('paper_count', 0))}",
+        f"- Method: {run['method']}",
+        f"- Transform: {run['transform_name']}",
+        f"- Flat clusters: {run['non_noise_cluster_count']}",
+        "",
+        "## Child Genres",
+    ]
+    for child in root.get("children", []):
+        lines.append(
+            f"- {_node_folder_label(child)} "
+            f"({int(child.get('paper_count', 0))} papers)"
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _write_genre_folder_node(
+    node: dict[str, object],
+    *,
+    parent_dir: Path,
+    sibling_index: int,
+    documents_by_id: dict[str, AnalysisDocument],
+    paper_keywords_by_id: dict[str, PaperKeywordRecord],
+) -> list[str]:
+    folder_name = f"{sibling_index:02d}-{_slugify_folder_name(_node_folder_label(node))}"
+    node_dir = parent_dir / folder_name
+    node_dir.mkdir(parents=True, exist_ok=True)
+    _write_genre_node_readme(
+        node_dir / "README.md",
+        node=node,
+        folder_name=folder_name,
+    )
+
+    tree_lines = [
+        f"{folder_name}/",
+        "  README.md",
+    ]
+    if node["children"]:
+        for child_index, child in enumerate(node["children"], start=1):
+            child_lines = _write_genre_folder_node(
+                child,
+                parent_dir=node_dir,
+                sibling_index=child_index,
+                documents_by_id=documents_by_id,
+                paper_keywords_by_id=paper_keywords_by_id,
+            )
+            tree_lines.extend(["  " + line for line in child_lines])
+    else:
+        papers_dir = node_dir / "papers"
+        papers_dir.mkdir(exist_ok=True)
+        tree_lines.append("  papers/")
+        for paper_index, paper_id in enumerate(node.get("paper_ids", []), start=1):
+            paper_document = documents_by_id[str(paper_id)]
+            paper_record = paper_keywords_by_id.get(str(paper_id))
+            paper_filename = (
+                f"{paper_index:02d}-"
+                f"{_slugify_folder_name(paper_document.title, max_length=48)}.md"
+            )
+            (papers_dir / paper_filename).write_text(
+                _render_leaf_paper_file(
+                    paper_document,
+                    paper_record=paper_record,
+                ),
+                encoding="utf-8",
+            )
+            tree_lines.append(f"    {paper_filename}")
+    return tree_lines
+
+
+def _write_genre_node_readme(
+    path: Path,
+    *,
+    node: dict[str, object],
+    folder_name: str,
+) -> None:
+    lines = [
+        f"# {_node_folder_label(node)}",
+        "",
+        f"- Folder: `{folder_name}`",
+        f"- Node ID: `{node['node_id']}`",
+        f"- Node type: `{node['node_type']}`",
+        f"- Tree level: {int(node['tree_level'])}",
+        f"- Paper count: {int(node['paper_count'])}",
+    ]
+    if node["node_type"] == "cluster":
+        lines.append(f"- Flat cluster label: {int(node['flat_cluster_label'])}")
+    keyword_counts = list(node.get("keyword_source_counts", {}).items())[:MAX_MARKDOWN_KEYWORD_COUNTS]
+    if keyword_counts:
+        lines.append("")
+        lines.append("## Source Keyword Counts")
+        for keyword, count in keyword_counts:
+            lines.append(f"- {keyword}: {count}")
+    titles = list(node.get("representative_titles", []))
+    if titles:
+        lines.append("")
+        lines.append("## Representative Titles")
+        for title in titles:
+            lines.append(f"- {title}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _render_leaf_paper_file(
+    document: AnalysisDocument,
+    *,
+    paper_record: PaperKeywordRecord | None,
+) -> str:
+    lines = [
+        f"# {document.title}",
+        "",
+        f"- Paper ID: `{document.paper_id}`",
+        f"- arXiv ID: `{document.arxiv_id}`",
+        f"- Category: {document.category}",
+        f"- Subcategory: {document.subcategory}",
+        f"- Keyword source: {paper_record.source_kind if paper_record else 'unknown'}",
+    ]
+    keywords = paper_record.keywords if paper_record is not None else []
+    if keywords:
+        lines.append(f"- Paper keywords: {', '.join(keywords)}")
+    return "\n".join(lines) + "\n"
 
 
 def extract_abstract_text(value: str) -> str | None:
@@ -777,6 +953,17 @@ def _append_genre_tree_lines(
 
     for child in node["children"]:
         _append_genre_tree_lines(lines, child, depth=depth + 1)
+
+
+def _node_folder_label(node: dict[str, object]) -> str:
+    return ", ".join(node.get("genre_keywords", [])) or str(node["node_id"])
+
+
+def _slugify_folder_name(value: str, *, max_length: int = 64) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    if not slug:
+        slug = "genre"
+    return slug[:max_length].rstrip("-") or "genre"
 
 
 def _write_documents(path: Path, documents: list[AnalysisDocument]) -> None:

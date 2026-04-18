@@ -36,4 +36,4 @@ The analysis script reads these environment variables:
 - `SYP_ANALYSIS_GENRE_API_KEY` (optional override for the genre-label API key)
 - `SYP_ANALYSIS_PAPER_KEYWORD_BATCH_SIZE` (optional integer, default `20`)
 
-`build_genre_tree.py` writes `paper_keywords.json`, `genre_tree.json`, and `genre_tree.md` in the selected analysis output directory after extracting paper keywords from PDF abstracts or title fallback and summarizing cluster keywords bottom-up from the agglomerative flat clusters to the root.
+`build_genre_tree.py` writes `paper_keywords.json`, `genre_tree.json`, `genre_tree.md`, and a browsable `genre_folders/` directory in the selected analysis output directory after extracting paper keywords from PDF abstracts or title fallback and summarizing cluster keywords bottom-up from the agglomerative flat clusters to the root.

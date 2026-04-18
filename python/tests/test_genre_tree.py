@@ -343,12 +343,16 @@ def test_run_genre_tree_analysis_builds_bottom_up_keyword_tree(
     assert len(client.paper_calls) == 1
     assert len(client.node_calls) == result.genre_tree["tree_level_count"]
     assert result.output_dir == tmp_path / "artifacts"
+    assert result.genre_folder_dir == result.output_dir / "genre_folders"
     assert (result.output_dir / "documents.jsonl").exists()
     assert (result.output_dir / "embeddings.npy").exists()
     assert (result.output_dir / "embeddings.metadata.json").exists()
     assert (result.output_dir / "paper_keywords.json").exists()
     assert (result.output_dir / "genre_tree.json").exists()
     assert (result.output_dir / "genre_tree.md").exists()
+    assert result.genre_folder_dir.exists()
+    assert (result.genre_folder_dir / "README.md").exists()
+    assert (result.genre_folder_dir / "tree.txt").exists()
 
     paper_keywords_payload = json.loads(
         (result.output_dir / "paper_keywords.json").read_text(encoding="utf-8")
@@ -362,11 +366,21 @@ def test_run_genre_tree_analysis_builds_bottom_up_keyword_tree(
     assert "Source keyword counts" in rendered
     assert "Flat Cluster" in rendered
     assert "Branch N" not in rendered
+    folder_tree = (result.genre_folder_dir / "tree.txt").read_text(encoding="utf-8")
+    assert "genre_folders/" in folder_tree
+    assert "papers/" in folder_tree
+    assert ".md" in folder_tree
 
     leaf_nodes = _leaf_nodes(result.genre_tree["tree"])
     assert len(leaf_nodes) == result.agglomerative_run.non_noise_cluster_count
     assert all(node["node_type"] == "cluster" for node in leaf_nodes)
     assert all(node.get("genre_keywords") for node in _all_nodes(result.genre_tree["tree"]))
+
+    paper_files = sorted(result.genre_folder_dir.glob("**/papers/*.md"))
+    assert paper_files
+    paper_file_text = paper_files[0].read_text(encoding="utf-8")
+    assert "Paper ID:" in paper_file_text
+    assert "Paper keywords:" in paper_file_text
 
 
 def _leaf_nodes(node: dict[str, object]) -> list[dict[str, object]]:
