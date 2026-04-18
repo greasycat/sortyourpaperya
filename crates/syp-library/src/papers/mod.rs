@@ -1,3 +1,4 @@
+pub mod cluster;
 pub mod discovery;
 pub(crate) mod embedding_support;
 pub mod extract;

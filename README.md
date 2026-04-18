@@ -135,9 +135,24 @@ cargo run -p syp -- extract-text \
   ./papers/sample.pdf
 ```
 
+Cluster a materialized SciJudgeBench manifest in Rust using cached embeddings:
+```bash
+cargo run -p syp -- \
+  --embedding-provider openai \
+  --embedding-model text-embedding-3-large \
+  --embedding-base-url https://api.openai.com/v1 \
+  --embedding-api-key-env SYP_EMBEDDING_API_KEY \
+  reference cluster \
+  --manifest assets/testsets/scijudgebench-diverse.toml \
+  --cluster-count 16 \
+  --linkage average
+```
+
 ## Core Flags
 - `init [-f|--force]` create default XDG config file  
 - `extract-text [--page-cutoff <u8>] [--extractor <auto|pdf-oxide|pdftotext>] [-v|-vv] <PDF...>` extract text directly  
+- `reference index [--manifest <PATH>] [--force]` sync a curated manifest into the DuckDB reference index for embedding-guided taxonomy
+- `reference cluster [--manifest <PATH>] [--cluster-count <usize>] [--linkage <average|complete|single|ward>] [--output-dir <PATH>]` extract the materialized test-set PDFs, reuse cached embeddings from DuckDB, and write `cluster_tree.md` plus `cluster_tree.json`
 - `session|ses resume [RUN_ID]` list saved sessions and prompt for a choice when `RUN_ID` is omitted, or resume a specific run id from the XDG cache state directory
 - `session|ses review [RUN_ID]` display the synthesized category tree for a completed saved session
 - `session|ses list|ls` print saved sessions for the current workspace
@@ -188,6 +203,7 @@ Use `session resume --quiet` if you only want the exit status without the progre
 - `uv run --project python paperfetch build-manifest` reads SciJudgeBench metadata from Hugging Face Hub, samples top/bottom/random citation papers per category, and writes matching TOML and JSON artifacts.
 - `uv run --project python paperfetch materialize assets/testsets/scijudgebench-diverse.toml` downloads the selected arXiv PDFs plus manifest/state metadata into the shared repo-relative cache from `dev.toml` (`.cache/sortyourpapers/testsets/` by default).
 - `uv run --project python paperfetch export assets/testsets/scijudgebench-diverse.toml ./tmp/scijudgebench` copies the cached PDFs into a local directory for runs or manual inspection.
+- `cargo run -p syp -- --embedding-provider openai --embedding-model text-embedding-3-large --embedding-base-url https://api.openai.com/v1 --embedding-api-key-env SYP_EMBEDDING_API_KEY reference cluster --manifest assets/testsets/scijudgebench-diverse.toml` runs the Rust-side hierarchical clustering experiment on the materialized test set, reuses DuckDB embedding cache rows, and writes `cluster_tree.md` plus `cluster_tree.json` under the shared cache.
 - `uv run --project python --extra analysis python python/scripts/analyze_scijudgebench_embeddings.py` materializes the committed diverse set, cleans PDF prose for chunked mean-pooled embeddings, builds a separate topic-model text view for LDA, benchmarks density, graph, centroid, hierarchical, and mixture clustering methods across raw/PCA/UMAP spaces, and writes dual-leaderboard analysis artifacts under the shared test-set cache.
 - `uv run --project python --extra analysis python python/scripts/build_genre_tree.py` reuses the cleaned corpus pipeline, runs the fixed best agglomerative setup on `umap_10`, extracts per-paper keywords from detected PDF abstracts or title fallback, summarizes keyword sets bottom-up from flat clusters to the root, and writes `paper_keywords.json`, `genre_tree.json`, `genre_tree.md`, and a browsable `genre_folders/` directory under the analysis cache.
 - `uv run --project python --extra analysis python python/scripts/render_embedding_cluster_vis.py <analysis-dir>` turns the saved best cluster assignments into a static `markmap`-based `vis.html` for browsing cluster membership by paper title.
@@ -214,6 +230,10 @@ Use `session resume --quiet` if you only want the exit status without the progre
 - `SYP_LLM_MODEL`
 - `SYP_LLM_BASE_URL`
 - `SYP_API_KEY`
+- `SYP_EMBEDDING_PROVIDER`
+- `SYP_EMBEDDING_MODEL`
+- `SYP_EMBEDDING_BASE_URL`
+- `SYP_EMBEDDING_API_KEY`
 - `SYP_KEYWORD_BATCH_SIZE`
 - `SYP_ANALYSIS_GENRE_MODEL`
 - `SYP_ANALYSIS_GENRE_BASE_URL`

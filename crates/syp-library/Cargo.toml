@@ -8,6 +8,7 @@ async-trait.workspace = true
 clap.workspace = true
 directories.workspace = true
 indicatif.workspace = true
+kodama.workspace = true
 paper-db = { path = "../paper-db" }
 pdf_oxide.workspace = true
 serde.workspace = true
@@ -20,4 +21,3 @@ walkdir.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-

@@ -23,6 +23,17 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
                     let config = config::resolve_config(Default::default())?;
                     app::index_reference_manifest(config, args.manifest, args.force).await?;
                 }
+                ReferenceCommands::Cluster(args) => {
+                    let config = config::resolve_config(Default::default())?;
+                    app::cluster_reference_manifest_report(
+                        config,
+                        args.manifest,
+                        args.output_dir,
+                        args.cluster_count,
+                        args.linkage,
+                    )
+                    .await?;
+                }
             },
             Commands::Session(args) => match args.command {
                 SessionCommands::Resume(args) => {

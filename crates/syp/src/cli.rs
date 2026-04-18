@@ -10,6 +10,7 @@ use syp_core::{
     error::{AppError, Result},
     inputs::{ExtractTextRequest, RunOverrides},
     llm::LlmProvider,
+    papers::cluster::{ClusterLinkage, DEFAULT_REFERENCE_CLUSTER_COUNT},
     papers::extract::ExtractorMode,
     papers::placement::{PlacementAssistance, PlacementMode},
     papers::taxonomy::{TaxonomyAssistance, TaxonomyMode},
@@ -77,6 +78,7 @@ pub struct ReferenceArgs {
 #[derive(Debug, Subcommand)]
 pub enum ReferenceCommands {
     Index(ReferenceIndexArgs),
+    Cluster(ReferenceClusterArgs),
 }
 
 #[derive(Debug, Args)]
@@ -86,6 +88,21 @@ pub struct ReferenceIndexArgs {
 
     #[arg(long, action = ArgAction::SetTrue)]
     pub force: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ReferenceClusterArgs {
+    #[arg(long)]
+    pub manifest: Option<PathBuf>,
+
+    #[arg(long, default_value_t = DEFAULT_REFERENCE_CLUSTER_COUNT)]
+    pub cluster_count: usize,
+
+    #[arg(long, value_enum, default_value_t = ClusterLinkage::Average)]
+    pub linkage: ClusterLinkage,
+
+    #[arg(long)]
+    pub output_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -479,7 +496,9 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{Cli, Commands, ReferenceCommands, SessionCommands};
-    use syp_core::{papers::extract::ExtractorMode, session::RunStage};
+    use syp_core::{
+        papers::cluster::ClusterLinkage, papers::extract::ExtractorMode, session::RunStage,
+    };
 
     #[test]
     fn parses_extract_text_subcommand() {
@@ -527,8 +546,42 @@ mod tests {
                     );
                     assert!(index.force);
                 }
+                ReferenceCommands::Cluster(_) => panic!("expected reference index command"),
             },
             other => panic!("expected reference index command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_reference_cluster_subcommand() {
+        let cli = Cli::parse_from([
+            "syp",
+            "reference",
+            "cluster",
+            "--manifest",
+            "assets/testsets/scijudgebench-diverse.toml",
+            "--cluster-count",
+            "12",
+            "--linkage",
+            "ward",
+            "--output-dir",
+            "tmp/rust-cluster",
+        ]);
+
+        match cli.command {
+            Some(Commands::Reference(args)) => match args.command {
+                ReferenceCommands::Cluster(cluster) => {
+                    assert_eq!(
+                        cluster.manifest,
+                        Some("assets/testsets/scijudgebench-diverse.toml".into())
+                    );
+                    assert_eq!(cluster.cluster_count, 12);
+                    assert_eq!(cluster.linkage, ClusterLinkage::Ward);
+                    assert_eq!(cluster.output_dir, Some("tmp/rust-cluster".into()));
+                }
+                other => panic!("expected reference cluster command, got {other:?}"),
+            },
+            other => panic!("expected reference command, got {other:?}"),
         }
     }
 
