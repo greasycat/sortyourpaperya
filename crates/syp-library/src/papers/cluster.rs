@@ -30,7 +30,7 @@ use crate::{
         embedding_support::{build_embedding_config, embedding_model_id},
         extract::{ExtractorMode, extract_text_batch},
     },
-    terminal::{Verbosity, check_for_abort},
+    terminal::{ProgressTracker, Verbosity, check_for_abort},
     testsets::{CuratedTestSet, load_manifest_from_path, materialized_pdf_path, shared_cache_root},
 };
 
@@ -372,6 +372,15 @@ pub(crate) async fn analyze_reference_manifest(
         .iter()
         .map(|paper| paper.category.as_str())
         .collect::<Vec<_>>();
+    verbosity.stage_line(
+        "reference-cluster",
+        format!(
+            "reducing {} pooled embedding(s) with {} over up to {} attempt(s)",
+            prepared.len(),
+            fast_umap_transform_name(options.umap_n_components),
+            FAST_UMAP_ATTEMPTS
+        ),
+    );
     let reduced = select_best_fast_umap_reduction(
         normalized,
         &truth,
@@ -382,6 +391,14 @@ pub(crate) async fn analyze_reference_manifest(
         verbosity,
     )
     .await?;
+    verbosity.stage_line(
+        "reference-cluster",
+        format!(
+            "building {} agglomerative cluster(s) with {} linkage",
+            options.cluster_count,
+            options.linkage.as_str()
+        ),
+    );
     let mut condensed = condensed_distances(&reduced, options.linkage);
     let dendrogram = linkage(
         &mut condensed,
@@ -850,7 +867,17 @@ async fn select_best_fast_umap_reduction(
     verbosity: Verbosity,
 ) -> Result<Vec<Vec<f64>>> {
     let mut best = None::<(Vec<Vec<f64>>, f64, f64)>;
+    let mut progress =
+        ProgressTracker::new(verbosity, FAST_UMAP_ATTEMPTS, "fast-umap attempts", true);
     for attempt in 1..=FAST_UMAP_ATTEMPTS {
+        verbosity.stage_line(
+            "reference-cluster",
+            format!(
+                "running fast-umap attempt {attempt}/{FAST_UMAP_ATTEMPTS} with {} dimension(s) and {} neighbor(s)",
+                umap_n_components,
+                umap_n_neighbors
+            ),
+        );
         let reduced =
             reduce_embeddings_with_fast_umap(vectors.clone(), umap_n_components, umap_n_neighbors)
                 .await?;
@@ -859,11 +886,13 @@ async fn select_best_fast_umap_reduction(
             "reference-cluster",
             format!("fast-umap attempt {attempt}/{FAST_UMAP_ATTEMPTS}: ARI={ari:.4} NMI={nmi:.4}"),
         );
+        progress.inc(1);
         match &best {
             Some((_, best_ari, best_nmi)) if (ari, nmi) <= (*best_ari, *best_nmi) => {}
             _ => best = Some((reduced, ari, nmi)),
         }
     }
+    progress.finish();
 
     best.map(|(reduced, _, _)| reduced).ok_or_else(|| {
         AppError::Execution("fast-umap did not produce a usable reduction".to_string())

@@ -25,7 +25,7 @@ use crate::{
         },
         extract::ExtractorMode,
     },
-    terminal::{Verbosity, check_for_abort},
+    terminal::{ProgressTracker, Verbosity, check_for_abort},
     testsets::{load_manifest_from_path, shared_cache_root},
 };
 
@@ -241,6 +241,14 @@ pub async fn build_reference_genre_tree(
         api_key: options.genre_api_key.clone(),
     })?;
 
+    verbosity.stage_line(
+        "reference-genre",
+        format!(
+            "extracting paper keywords for {} paper(s) in batch(es) of {}",
+            cluster_artifacts.prepared_papers.len(),
+            options.paper_keyword_batch_size
+        ),
+    );
     let (paper_keywords, paper_keyword_usage) = extract_paper_keywords(
         client.as_ref(),
         &cluster_artifacts.prepared_papers,
@@ -255,6 +263,13 @@ pub async fn build_reference_genre_tree(
         .map(|record| (record.paper_id.clone(), record.keywords.clone()))
         .collect::<HashMap<_, _>>();
 
+    verbosity.stage_line(
+        "reference-genre",
+        format!(
+            "building keyword hierarchy from {} flat cluster(s)",
+            cluster_artifacts.report.cluster_count
+        ),
+    );
     let mut tree = build_keyword_genre_tree(
         &cluster_artifacts.prepared_papers,
         &cluster_artifacts.reduced_embeddings,
@@ -262,6 +277,13 @@ pub async fn build_reference_genre_tree(
         &cluster_artifacts.frontier_labels,
         cluster_artifacts.root_label,
     )?;
+    verbosity.stage_line(
+        "reference-genre",
+        format!(
+            "summarizing keyword hierarchy across {} tree level(s)",
+            tree.tree_level
+        ),
+    );
     let node_keyword_usage = annotate_keyword_genre_tree(
         client.as_ref(),
         &mut tree,
@@ -309,6 +331,13 @@ pub async fn build_reference_genre_tree(
         tree: rendered_tree,
     };
 
+    verbosity.stage_line(
+        "reference-genre",
+        format!(
+            "writing keyword genre artifacts to {}",
+            report.output_dir.display()
+        ),
+    );
     write_report_artifacts(&report, verbosity)?;
     Ok(report)
 }
@@ -324,16 +353,30 @@ async fn extract_paper_keywords(
     let requests = build_paper_keyword_requests(papers, extracted);
     let mut usage = LlmUsageSummary::default();
     let mut by_paper_id = HashMap::<String, PaperKeywordRecord>::with_capacity(requests.len());
+    let total_batches = requests.len().div_ceil(batch_size);
+    let mut progress =
+        ProgressTracker::new(verbosity, total_batches, "paper keyword batches", true);
 
-    for batch in requests.chunks(batch_size) {
+    for (batch_index, batch) in requests.chunks(batch_size).enumerate() {
         check_for_abort()?;
+        verbosity.stage_line(
+            "reference-genre",
+            format!(
+                "paper keyword batch {}/{} ({} paper(s))",
+                batch_index + 1,
+                total_batches,
+                batch.len()
+            ),
+        );
         let (records, batch_usage) =
             request_paper_keywords(client, batch, max_keywords_per_paper, verbosity).await?;
         usage.merge(&batch_usage);
         for record in records {
             by_paper_id.insert(record.paper_id.clone(), record);
         }
+        progress.inc(1);
     }
+    progress.finish();
 
     let ordered = papers
         .iter()
@@ -642,6 +685,7 @@ async fn annotate_keyword_genre_tree(
 ) -> Result<LlmUsageSummary> {
     let max_level = root.tree_level;
     let mut usage = LlmUsageSummary::default();
+    let mut progress = ProgressTracker::new(verbosity, max_level, "merge keyword levels", true);
 
     for tree_level in 1..=max_level {
         check_for_abort()?;
@@ -654,8 +698,18 @@ async fn annotate_keyword_genre_tree(
             &mut batch,
         )?;
         if batch.is_empty() {
+            progress.inc(1);
             continue;
         }
+        verbosity.stage_line(
+            "reference-genre",
+            format!(
+                "merge keyword level {}/{} ({} node(s))",
+                tree_level,
+                max_level,
+                batch.len()
+            ),
+        );
         let source_counts_by_node_id = batch
             .iter()
             .map(|node| (node.node_id.clone(), node.ranked_keywords.clone()))
@@ -665,7 +719,9 @@ async fn annotate_keyword_genre_tree(
             request_node_keywords(client, tree_level, &batch, verbosity).await?;
         usage.merge(&batch_usage);
         apply_node_keywords(root, &keywords_by_node_id, &source_counts_by_node_id);
+        progress.inc(1);
     }
+    progress.finish();
 
     Ok(usage)
 }
