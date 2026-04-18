@@ -11,6 +11,7 @@ uv run --project python paperfetch build-manifest
 uv run --project python paperfetch materialize assets/testsets/scijudgebench-diverse.toml
 uv run --project python paperfetch export assets/testsets/scijudgebench-diverse.toml ./tmp/scijudgebench
 uv run --project python --extra analysis python python/scripts/analyze_scijudgebench_embeddings.py
+uv run --project python --extra analysis python python/scripts/build_genre_tree.py
 uv run --project python --extra analysis python python/scripts/render_embedding_cluster_vis.py ~/.cache/sortyourpapers/testsets/scijudgebench-diverse/analysis/prose-chunked-openai-sdk
 uv run --project python --extra analysis --extra dev python -m pytest python/tests
 ```
@@ -30,3 +31,8 @@ The analysis script reads these environment variables:
 - `SYP_ANALYSIS_LDA_TOPICS` (optional integer, default `4`)
 - `SYP_ANALYSIS_CLUSTERING_PROFILE` (optional `full|fast`, default `full`)
 - `SYP_ANALYSIS_FINE_GRAINED_CLUSTER_RANGE` (optional `LOW,HIGH`, default `6,16`)
+- `SYP_API_KEY` (used as the default genre-labeling API key)
+- `SYP_ANALYSIS_GENRE_MODEL` (optional genre-label model, default `gpt-4o-mini`)
+- `SYP_ANALYSIS_GENRE_BASE_URL` (optional override for the genre-label OpenAI-compatible endpoint)
+- `SYP_ANALYSIS_GENRE_API_KEY` (optional override for the genre-label API key)
+- `SYP_ANALYSIS_GENRE_LEVELS` (optional labeled split depth, default `3`)

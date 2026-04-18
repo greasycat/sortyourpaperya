@@ -121,6 +121,25 @@ class EmbeddingArtifacts:
 
 
 @dataclass(slots=True)
+class GenreLabelClientConfig:
+    model: str
+    api_key: str
+    base_url: str | None = None
+    timeout_seconds: float = 60.0
+    max_retries: int = 3
+    temperature: float = 0.2
+
+    def to_record(self) -> dict[str, object]:
+        return {
+            "base_url": self.base_url,
+            "model": self.model,
+            "timeout_seconds": self.timeout_seconds,
+            "max_retries": self.max_retries,
+            "temperature": self.temperature,
+        }
+
+
+@dataclass(slots=True)
 class ClusteringBenchmarkConfig:
     profile: str = "full"
     fine_grained_cluster_range: tuple[int, int] = (6, 16)

@@ -60,6 +60,9 @@ UMAP_2D_TRANSFORM_NAME = "umap_2"
 RANDOM_STATE = 7
 UMAP_MIN_DIST = 0.0
 UMAP_N_NEIGHBORS = 10
+CURRENT_BEST_AGGLOMERATIVE_CLUSTER_COUNT = 16
+CURRENT_BEST_AGGLOMERATIVE_LINKAGE = "ward"
+CURRENT_BEST_AGGLOMERATIVE_TRANSFORM_NAME = UMAP_TRANSFORM_NAME
 
 
 @dataclass(slots=True)
@@ -120,6 +123,43 @@ def run_density_clustering(
     truth_labels: list[str],
 ) -> ClusteringEvaluation:
     return run_clustering_benchmark(embeddings, truth_labels)
+
+
+def build_transform_spaces(embeddings: np.ndarray) -> dict[str, TransformSpace]:
+    normalized_embeddings = normalize(embeddings)
+    return _build_transform_spaces(normalized_embeddings)
+
+
+def run_current_best_agglomerative(
+    embeddings: np.ndarray,
+    truth_labels: list[str],
+) -> tuple[ClusteringRunResult, dict[str, TransformSpace]]:
+    if embeddings.shape[0] < 2:
+        raise ValueError("current best agglomerative clustering requires at least 2 documents")
+
+    transform_spaces = build_transform_spaces(embeddings)
+    space = transform_spaces[CURRENT_BEST_AGGLOMERATIVE_TRANSFORM_NAME]
+    n_clusters = min(CURRENT_BEST_AGGLOMERATIVE_CLUSTER_COUNT, space.embeddings.shape[0])
+    model = AgglomerativeClustering(
+        n_clusters=n_clusters,
+        linkage=CURRENT_BEST_AGGLOMERATIVE_LINKAGE,
+    )
+    run = _safe_fit_predict(
+        model=model,
+        method=f"agglomerative_{CURRENT_BEST_AGGLOMERATIVE_LINKAGE}",
+        method_family="hierarchical",
+        transform_name=space.name,
+        params={
+            "n_clusters": n_clusters,
+            "linkage": CURRENT_BEST_AGGLOMERATIVE_LINKAGE,
+        },
+        space=space,
+        truth_labels=truth_labels,
+        noise_label=None,
+    )
+    if run is None:
+        raise ValueError("current best agglomerative clustering did not produce a valid run")
+    return run, transform_spaces
 
 
 def select_best_run(

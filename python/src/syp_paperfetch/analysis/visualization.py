@@ -87,19 +87,19 @@ def build_best_cluster_assignments(
     documents: list[AnalysisDocument],
     lda_result: LdaTopicResult,
 ) -> dict[str, object]:
-    fine_grained = _winner_record(
+    fine_grained = build_winner_record(
         winner_name="Best Overall Run",
         run=fine_grained_best_run,
         documents=documents,
         lda_result=lda_result,
     )
-    agglomerative = _winner_record(
+    agglomerative = build_winner_record(
         winner_name="Best Agglomerative Run",
         run=agglomerative_best_run,
         documents=documents,
         lda_result=lda_result,
     )
-    label_recovery = _winner_record(
+    label_recovery = build_winner_record(
         winner_name="Best Label-Recovery Run",
         run=label_recovery_best_run,
         documents=documents,
@@ -1007,7 +1007,7 @@ def _escape_markdown_text(value: str) -> str:
     return output
 
 
-def _winner_record(
+def build_winner_record(
     *,
     winner_name: str,
     run: ClusteringRunResult,
