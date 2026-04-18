@@ -1,3 +1,4 @@
+pub(crate) mod analysis_text;
 pub mod cluster;
 pub mod discovery;
 pub(crate) mod embedding_support;

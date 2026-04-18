@@ -5521,6 +5521,7 @@ dependencies = [
  "kodama",
  "paper-db",
  "pdf_oxide",
+ "regex",
  "serde",
  "serde_json",
  "syp-ai",

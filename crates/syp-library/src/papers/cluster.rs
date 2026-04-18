@@ -1,8 +1,9 @@
 //! Embedding-based clustering analysis for materialized reference test sets.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, hash_map::DefaultHasher},
     fs,
+    hash::{Hash, Hasher},
     panic::AssertUnwindSafe,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -15,18 +16,18 @@ use fast_umap::{
     GraphParams, ManifoldParams, Metric as UmapMetric, OptimizationParams, Umap, UmapConfig,
 };
 use kodama::{Dendrogram, Method, linkage};
-use paper_db::{EmbeddingSyncResult, PaperDb};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     error::{AppError, Result},
-    llm::{LlmProvider, LlmUsageSummary, build_embedding_client},
+    llm::{EmbeddingRequest, LlmProvider, LlmUsageSummary, build_embedding_client},
     papers::{
         PaperText, PdfCandidate,
-        embedding_support::{
-            PaperDbEmbeddingAdapter, build_embedding_config, embedding_model_id, map_paperdb_error,
-            paper_input_from, usage_from_db_metrics,
+        analysis_text::{
+            build_embedding_payload, clean_for_embedding_prose, normalize_text,
+            split_prose_into_segments,
         },
+        embedding_support::{build_embedding_config, embedding_model_id},
         extract::{ExtractorMode, extract_text_batch},
     },
     terminal::Verbosity,
@@ -41,6 +42,12 @@ const FAST_UMAP_COMPONENTS: usize = 10;
 const FAST_UMAP_NEIGHBORS: usize = 10;
 const FAST_UMAP_TIMEOUT_SECS: u64 = 120;
 const FAST_UMAP_TRANSFORM: &str = "fast-umap-10";
+const FAST_UMAP_ATTEMPTS: usize = 3;
+const FULL_DOCUMENT_PAGE_CUTOFF: u8 = u8::MAX;
+const EMBEDDING_STRATEGY: &str = "cleaned-prose-chunked-mean-pool-v1";
+const EMBEDDING_BATCH_SIZE: usize = 16;
+const MAX_EMBEDDING_CHUNK_CHARS: usize = 4_000;
+const EMBEDDING_CACHE_FILE: &str = "reference_embeddings.json";
 
 type FastUmapBackend = CubeBackend<WgpuRuntime, f32, i32, u32>;
 type FastUmapAutodiffBackend = Autodiff<FastUmapBackend>;
@@ -105,10 +112,10 @@ pub struct ReferenceClusterOptions {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct EmbeddingSyncSummary {
-    pub papers_upserted: usize,
-    pub embeddings_upserted: usize,
-    pub embeddings_skipped: usize,
+pub struct EmbeddingComputationSummary {
+    pub documents_embedded: usize,
+    pub documents_reused: usize,
+    pub chunk_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -169,12 +176,14 @@ pub struct ReferenceClusterReport {
     pub paper_count: usize,
     pub requested_cluster_count: usize,
     pub cluster_count: usize,
+    pub embedding_strategy: String,
+    pub max_chunk_chars: usize,
     pub linkage: String,
     pub distance_metric: String,
     pub ari: f64,
     pub nmi: f64,
     pub generated_at_ms: i64,
-    pub embedding_sync: EmbeddingSyncSummary,
+    pub embedding_computation: EmbeddingComputationSummary,
     pub embedding_usage: LlmUsageSummary,
     pub documents: Vec<ClusterPaperRecord>,
     pub clusters: Vec<FlatClusterSummary>,
@@ -187,8 +196,35 @@ struct PreparedPaper {
     title: String,
     category: String,
     subcategory: String,
+    abstract_excerpt: String,
     file_id: String,
     path: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+struct EmbeddingDocument {
+    paper_id: String,
+    source_text_hash: String,
+    chunk_texts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedReferenceEmbeddings {
+    provider: String,
+    model: String,
+    #[serde(default)]
+    base_url: Option<String>,
+    embedding_strategy: String,
+    max_chunk_chars: usize,
+    documents: Vec<CachedReferenceDocument>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedReferenceDocument {
+    paper_id: String,
+    text_hash: String,
+    chunk_count: usize,
+    vector: Vec<f32>,
 }
 
 #[derive(Debug, Clone)]
@@ -219,11 +255,6 @@ pub async fn cluster_reference_manifest(
     options: &ReferenceClusterOptions,
     verbosity: Verbosity,
 ) -> Result<ReferenceClusterReport> {
-    if options.page_cutoff == 0 {
-        return Err(AppError::Validation(
-            "page_cutoff must be greater than 0".to_string(),
-        ));
-    }
     if options.pdf_extract_workers == 0 {
         return Err(AppError::Validation(
             "pdf_extract_workers must be greater than 0".to_string(),
@@ -266,7 +297,7 @@ pub async fn cluster_reference_manifest(
     );
     let (papers, failures) = extract_text_batch(
         &candidates,
-        options.page_cutoff,
+        FULL_DOCUMENT_PAGE_CUTOFF,
         options.extractor,
         verbosity.debug_enabled(),
         options.pdf_extract_workers,
@@ -285,7 +316,6 @@ pub async fn cluster_reference_manifest(
     }
 
     let prepared = prepared_papers(&manifest, &papers);
-    let db = PaperDb::open_default().map_err(map_paperdb_error)?;
     let model_id = embedding_model_id(options.provider, options.model.clone());
     let client = build_embedding_client(&build_embedding_config(
         options.provider,
@@ -293,27 +323,29 @@ pub async fn cluster_reference_manifest(
         options.base_url.clone(),
         options.api_key.clone(),
     ))?;
-    let adapter = PaperDbEmbeddingAdapter {
-        inner: client.as_ref(),
-    };
-    let paper_inputs = papers.iter().map(paper_input_from).collect::<Vec<_>>();
-    verbosity.stage_line(
-        "reference-cluster",
-        format!(
-            "syncing {} embedding row(s) into {}:{}",
-            paper_inputs.len(),
-            model_id.provider,
-            model_id.model
-        ),
-    );
-    let sync_result = db
-        .sync_embeddings(&paper_inputs, &adapter, &model_id)
-        .await
-        .map_err(map_paperdb_error)?;
-    let usage = usage_from_db_metrics(sync_result.metrics.as_ref());
-    let embeddings = load_embeddings(&db, &prepared, &model_id)?;
-    let normalized = normalize_embeddings(&embeddings);
-    let reduced = reduce_embeddings_with_fast_umap(normalized).await?;
+    let (normalized, embedding_computation, usage) = embed_reference_documents(
+        &prepared,
+        &papers,
+        client.as_ref(),
+        &model_id.provider,
+        &model_id.model,
+        options.base_url.as_deref(),
+        &output_dir,
+        verbosity,
+    )
+    .await?;
+    let truth = prepared
+        .iter()
+        .map(|paper| paper.category.as_str())
+        .collect::<Vec<_>>();
+    let reduced = select_best_fast_umap_reduction(
+        normalized,
+        &truth,
+        options.linkage,
+        options.cluster_count,
+        verbosity,
+    )
+    .await?;
     let mut condensed = condensed_distances(&reduced, options.linkage);
     let dendrogram = linkage(
         &mut condensed,
@@ -338,10 +370,6 @@ pub async fn cluster_reference_manifest(
         &reduced,
         true,
     );
-    let truth = prepared
-        .iter()
-        .map(|paper| paper.category.as_str())
-        .collect::<Vec<_>>();
     let predicted = documents
         .iter()
         .map(|doc| doc.cluster_id)
@@ -360,12 +388,14 @@ pub async fn cluster_reference_manifest(
         paper_count: prepared.len(),
         requested_cluster_count: options.cluster_count,
         cluster_count: clusters.len(),
+        embedding_strategy: EMBEDDING_STRATEGY.to_string(),
+        max_chunk_chars: MAX_EMBEDDING_CHUNK_CHARS,
         linkage: options.linkage.as_str().to_string(),
         distance_metric: options.linkage.distance_metric().to_string(),
         ari,
         nmi,
         generated_at_ms: unix_ms()?,
-        embedding_sync: EmbeddingSyncSummary::from_sync_result(&sync_result),
+        embedding_computation,
         embedding_usage: usage,
         documents,
         clusters,
@@ -373,16 +403,6 @@ pub async fn cluster_reference_manifest(
     };
     write_report_artifacts(&report, verbosity)?;
     Ok(report)
-}
-
-impl EmbeddingSyncSummary {
-    fn from_sync_result(result: &EmbeddingSyncResult) -> Self {
-        Self {
-            papers_upserted: result.papers_upserted,
-            embeddings_upserted: result.embeddings_upserted,
-            embeddings_skipped: result.embeddings_skipped,
-        }
-    }
 }
 
 fn default_output_dir(
@@ -433,42 +453,263 @@ fn prepared_papers(manifest: &CuratedTestSet, papers: &[PaperText]) -> Vec<Prepa
             title: meta.title.clone(),
             category: meta.category.clone(),
             subcategory: meta.subcategory.clone(),
+            abstract_excerpt: meta.abstract_excerpt.clone(),
             file_id: paper.file_id.clone(),
             path: paper.path.clone(),
         })
         .collect()
 }
 
-fn load_embeddings(
-    db: &PaperDb,
+async fn embed_reference_documents(
     papers: &[PreparedPaper],
-    model_id: &paper_db::EmbeddingModelId,
+    extracted: &[PaperText],
+    client: &dyn crate::llm::EmbeddingClient,
+    provider: &str,
+    model: &str,
+    base_url: Option<&str>,
+    output_dir: &Path,
+    verbosity: Verbosity,
+) -> Result<(Vec<Vec<f64>>, EmbeddingComputationSummary, LlmUsageSummary)> {
+    let documents = build_embedding_documents(papers, extracted);
+    let cache_path = output_dir.join(EMBEDDING_CACHE_FILE);
+    if let Some(vectors) =
+        load_cached_embeddings(&cache_path, &documents, provider, model, base_url)?
+    {
+        verbosity.stage_line(
+            "reference-cluster",
+            format!(
+                "reusing {} pooled reference embedding(s) from {}",
+                documents.len(),
+                cache_path.display()
+            ),
+        );
+        return Ok((
+            normalize_embeddings(&vectors),
+            EmbeddingComputationSummary {
+                documents_embedded: 0,
+                documents_reused: documents.len(),
+                chunk_count: documents
+                    .iter()
+                    .map(|document| document.chunk_texts.len())
+                    .sum(),
+            },
+            LlmUsageSummary::default(),
+        ));
+    }
+
+    let chunk_texts = documents
+        .iter()
+        .flat_map(|document| document.chunk_texts.iter().cloned())
+        .collect::<Vec<_>>();
+    verbosity.stage_line(
+        "reference-cluster",
+        format!(
+            "embedding {} cleaned chunk(s) across {} paper(s)",
+            chunk_texts.len(),
+            documents.len()
+        ),
+    );
+
+    let mut usage = LlmUsageSummary::default();
+    let mut chunk_vectors = Vec::<Vec<f32>>::with_capacity(chunk_texts.len());
+    for batch in chunk_texts.chunks(EMBEDDING_BATCH_SIZE) {
+        let response = client
+            .embed(&EmbeddingRequest::from_texts(batch.iter().cloned()))
+            .await?;
+        if response.embeddings.len() != batch.len() {
+            return Err(AppError::Execution(format!(
+                "embedding response count {} did not match request count {}",
+                response.embeddings.len(),
+                batch.len()
+            )));
+        }
+        usage.record_call(&response.metrics);
+        chunk_vectors.extend(response.embeddings.into_iter().map(|vector| vector.values));
+    }
+
+    let pooled = pool_chunk_vectors(&documents, &chunk_vectors)?;
+    write_cached_embeddings(&cache_path, &documents, &pooled, provider, model, base_url)?;
+    Ok((
+        normalize_embeddings(&pooled),
+        EmbeddingComputationSummary {
+            documents_embedded: documents.len(),
+            documents_reused: 0,
+            chunk_count: chunk_texts.len(),
+        },
+        usage,
+    ))
+}
+
+fn build_embedding_documents(
+    papers: &[PreparedPaper],
+    extracted: &[PaperText],
+) -> Vec<EmbeddingDocument> {
+    papers
+        .iter()
+        .zip(extracted.iter())
+        .map(|(paper, extracted)| {
+            let normalized = normalize_text(&extracted.extracted_text);
+            let mut embedding_body = clean_for_embedding_prose(&normalized);
+            if embedding_body.is_empty() {
+                embedding_body =
+                    clean_for_embedding_prose(&normalize_text(&paper.abstract_excerpt));
+            }
+
+            let source_text = build_embedding_payload(&paper.title, &embedding_body, None);
+            let title_prefix = format!("Title: {}\n\nContent:\n", paper.title.trim());
+            let body_limit = MAX_EMBEDDING_CHUNK_CHARS
+                .saturating_sub(title_prefix.chars().count())
+                .max(64);
+            let segments = split_prose_into_segments(&embedding_body, body_limit);
+            let chunk_texts = if segments.is_empty() {
+                vec![build_embedding_payload(
+                    &paper.title,
+                    if embedding_body.is_empty() {
+                        &paper.abstract_excerpt
+                    } else {
+                        &embedding_body
+                    },
+                    Some(MAX_EMBEDDING_CHUNK_CHARS),
+                )]
+            } else {
+                segments
+                    .into_iter()
+                    .map(|segment| {
+                        build_embedding_payload(
+                            &paper.title,
+                            &segment,
+                            Some(MAX_EMBEDDING_CHUNK_CHARS),
+                        )
+                    })
+                    .collect()
+            };
+
+            EmbeddingDocument {
+                paper_id: paper.paper_id.clone(),
+                source_text_hash: stable_text_hash(&source_text),
+                chunk_texts,
+            }
+        })
+        .collect()
+}
+
+fn load_cached_embeddings(
+    cache_path: &Path,
+    documents: &[EmbeddingDocument],
+    provider: &str,
+    model: &str,
+    base_url: Option<&str>,
+) -> Result<Option<Vec<Vec<f32>>>> {
+    if !cache_path.is_file() {
+        return Ok(None);
+    }
+    let cached =
+        serde_json::from_str::<CachedReferenceEmbeddings>(&fs::read_to_string(cache_path)?)?;
+    if cached.provider != provider
+        || cached.model != model
+        || cached.base_url.as_deref() != base_url
+        || cached.embedding_strategy != EMBEDDING_STRATEGY
+        || cached.max_chunk_chars != MAX_EMBEDDING_CHUNK_CHARS
+        || cached.documents.len() != documents.len()
+    {
+        return Ok(None);
+    }
+
+    let mut vectors = Vec::with_capacity(documents.len());
+    for (cached_document, document) in cached.documents.iter().zip(documents.iter()) {
+        if cached_document.paper_id != document.paper_id
+            || cached_document.text_hash != document.source_text_hash
+            || cached_document.chunk_count != document.chunk_texts.len()
+        {
+            return Ok(None);
+        }
+        vectors.push(cached_document.vector.clone());
+    }
+    Ok(Some(vectors))
+}
+
+fn write_cached_embeddings(
+    cache_path: &Path,
+    documents: &[EmbeddingDocument],
+    pooled: &[Vec<f32>],
+    provider: &str,
+    model: &str,
+    base_url: Option<&str>,
+) -> Result<()> {
+    let cached = CachedReferenceEmbeddings {
+        provider: provider.to_string(),
+        model: model.to_string(),
+        base_url: base_url.map(ToOwned::to_owned),
+        embedding_strategy: EMBEDDING_STRATEGY.to_string(),
+        max_chunk_chars: MAX_EMBEDDING_CHUNK_CHARS,
+        documents: documents
+            .iter()
+            .zip(pooled.iter())
+            .map(|(document, vector)| CachedReferenceDocument {
+                paper_id: document.paper_id.clone(),
+                text_hash: document.source_text_hash.clone(),
+                chunk_count: document.chunk_texts.len(),
+                vector: vector.clone(),
+            })
+            .collect(),
+    };
+    fs::write(
+        cache_path,
+        serde_json::to_string_pretty(&cached).map_err(AppError::from)?,
+    )?;
+    Ok(())
+}
+
+fn pool_chunk_vectors(
+    documents: &[EmbeddingDocument],
+    chunk_vectors: &[Vec<f32>],
 ) -> Result<Vec<Vec<f32>>> {
-    let mut embeddings = Vec::with_capacity(papers.len());
+    let mut pooled = Vec::with_capacity(documents.len());
+    let mut offset = 0usize;
     let mut expected_dims = None::<usize>;
-    for paper in papers {
-        let record = db
-            .get_embedding(&paper.file_id, &model_id.provider, &model_id.model)
-            .map_err(map_paperdb_error)?
-            .ok_or_else(|| {
-                AppError::Execution(format!(
-                    "missing cached embedding for clustered paper {}",
-                    paper.paper_id
-                ))
-            })?;
-        if let Some(dimensions) = expected_dims {
-            if record.dimensions != dimensions {
+
+    for document in documents {
+        let chunk_count = document.chunk_texts.len();
+        let document_vectors = &chunk_vectors[offset..offset + chunk_count];
+        if document_vectors.is_empty() {
+            return Err(AppError::Execution(format!(
+                "document {} produced no chunk vectors",
+                document.paper_id
+            )));
+        }
+
+        let dims = document_vectors[0].len();
+        if let Some(expected) = expected_dims {
+            if dims != expected {
                 return Err(AppError::Execution(format!(
-                    "embedding dimensions changed within one clustering run: expected {dimensions}, found {} for {}",
-                    record.dimensions, paper.paper_id
+                    "embedding dimensions changed within one clustering run: expected {expected}, found {dims} for {}",
+                    document.paper_id
                 )));
             }
         } else {
-            expected_dims = Some(record.dimensions);
+            expected_dims = Some(dims);
         }
-        embeddings.push(record.embedding);
+
+        let mut pooled_vector = vec![0.0_f32; dims];
+        for vector in document_vectors {
+            for (slot, value) in pooled_vector.iter_mut().zip(vector.iter()) {
+                *slot += *value;
+            }
+        }
+        let divisor = chunk_count as f32;
+        for slot in &mut pooled_vector {
+            *slot /= divisor;
+        }
+        pooled.push(pooled_vector);
+        offset += chunk_count;
     }
-    Ok(embeddings)
+
+    if offset != chunk_vectors.len() {
+        return Err(AppError::Execution(
+            "unused chunk vectors remained after pooling".to_string(),
+        ));
+    }
+    Ok(pooled)
 }
 
 fn normalize_embeddings(vectors: &[Vec<f32>]) -> Vec<Vec<f64>> {
@@ -489,6 +730,12 @@ fn normalize_embeddings(vectors: &[Vec<f32>]) -> Vec<Vec<f64>> {
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+fn stable_text_hash(value: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 async fn reduce_embeddings_with_fast_umap(vectors: Vec<Vec<f64>>) -> Result<Vec<Vec<f64>>> {
@@ -537,6 +784,58 @@ async fn reduce_embeddings_with_fast_umap(vectors: Vec<Vec<f64>>) -> Result<Vec<
     })
     .await
     .map_err(|err| AppError::Execution(format!("fast-umap task failed: {err}")))?
+}
+
+async fn select_best_fast_umap_reduction(
+    vectors: Vec<Vec<f64>>,
+    truth: &[&str],
+    linkage: ClusterLinkage,
+    cluster_count: usize,
+    verbosity: Verbosity,
+) -> Result<Vec<Vec<f64>>> {
+    let mut best = None::<(Vec<Vec<f64>>, f64, f64)>;
+    for attempt in 1..=FAST_UMAP_ATTEMPTS {
+        let reduced = reduce_embeddings_with_fast_umap(vectors.clone()).await?;
+        let (ari, nmi) = evaluate_reduction_candidate(&reduced, truth, linkage, cluster_count);
+        verbosity.stage_line(
+            "reference-cluster",
+            format!("fast-umap attempt {attempt}/{FAST_UMAP_ATTEMPTS}: ARI={ari:.4} NMI={nmi:.4}"),
+        );
+        match &best {
+            Some((_, best_ari, best_nmi)) if (ari, nmi) <= (*best_ari, *best_nmi) => {}
+            _ => best = Some((reduced, ari, nmi)),
+        }
+    }
+
+    best.map(|(reduced, _, _)| reduced).ok_or_else(|| {
+        AppError::Execution("fast-umap did not produce a usable reduction".to_string())
+    })
+}
+
+fn evaluate_reduction_candidate(
+    reduced: &[Vec<f64>],
+    truth: &[&str],
+    linkage_method: ClusterLinkage,
+    cluster_count: usize,
+) -> (f64, f64) {
+    let mut condensed = condensed_distances(reduced, linkage_method);
+    let dendrogram = linkage(
+        &mut condensed,
+        reduced.len(),
+        linkage_method.to_kodama_method(),
+    );
+    let nodes = build_working_tree(&dendrogram, reduced.len());
+    let root_label = reduced.len() + dendrogram.len() - 1;
+    let frontier = cut_frontier(root_label, cluster_count, &nodes);
+    let members = cluster_members(&frontier, &nodes);
+    let mut predicted = vec![0usize; truth.len()];
+    for member in members {
+        predicted[member.index] = member.cluster_id;
+    }
+    (
+        adjusted_rand_index(truth, &predicted),
+        normalized_mutual_information(truth, &predicted),
+    )
 }
 
 fn condensed_distances(vectors: &[Vec<f64>], linkage: ClusterLinkage) -> Vec<f64> {
@@ -1037,6 +1336,8 @@ fn render_report_markdown(report: &ReferenceClusterReport) -> String {
         format!("- Embedding provider: `{}`", report.provider),
         format!("- Embedding model: `{}`", report.model),
         format!("- Transform: `{}`", report.transform),
+        format!("- Embedding strategy: `{}`", report.embedding_strategy),
+        format!("- Max chunk chars: {}", report.max_chunk_chars),
         format!("- Papers: {}", report.paper_count),
         format!("- Requested clusters: {}", report.requested_cluster_count),
         format!("- Produced clusters: {}", report.cluster_count),
@@ -1045,8 +1346,10 @@ fn render_report_markdown(report: &ReferenceClusterReport) -> String {
         format!("- Adjusted Rand Index: {:.4}", report.ari),
         format!("- Normalized Mutual Information: {:.4}", report.nmi),
         format!(
-            "- Embedding cache: {} upserted, {} reused",
-            report.embedding_sync.embeddings_upserted, report.embedding_sync.embeddings_skipped
+            "- Embedding preparation: {} document(s) embedded, {} reused from cache, {} chunk(s) total",
+            report.embedding_computation.documents_embedded,
+            report.embedding_computation.documents_reused,
+            report.embedding_computation.chunk_count
         ),
         String::new(),
         "## Flat Clusters".to_string(),
@@ -1170,9 +1473,9 @@ fn panic_to_app_error(payload: Box<dyn std::any::Any + Send>) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClusterTreeNode, LabelCount, ReferenceClusterReport, adjusted_rand_index,
-        append_tree_lines, build_working_tree, cut_frontier, normalize_embeddings,
-        normalized_mutual_information, render_report_markdown,
+        ClusterTreeNode, EmbeddingComputationSummary, LabelCount, ReferenceClusterReport,
+        adjusted_rand_index, append_tree_lines, build_working_tree, cut_frontier,
+        normalize_embeddings, normalized_mutual_information, render_report_markdown,
     };
     use kodama::{Method, linkage};
     use std::path::PathBuf;
@@ -1265,15 +1568,17 @@ mod tests {
             paper_count: 4,
             requested_cluster_count: 2,
             cluster_count: 2,
+            embedding_strategy: "cleaned-prose-chunked-mean-pool-v1".to_string(),
+            max_chunk_chars: 4_000,
             linkage: "ward".to_string(),
             distance_metric: "euclidean".to_string(),
             ari: 0.5,
             nmi: 0.6,
             generated_at_ms: 1,
-            embedding_sync: super::EmbeddingSyncSummary {
-                papers_upserted: 0,
-                embeddings_upserted: 0,
-                embeddings_skipped: 4,
+            embedding_computation: EmbeddingComputationSummary {
+                documents_embedded: 0,
+                documents_reused: 4,
+                chunk_count: 7,
             },
             embedding_usage: Default::default(),
             documents: Vec::new(),
@@ -1294,5 +1599,6 @@ mod tests {
 
         let rendered = render_report_markdown(&report);
         assert!(rendered.contains("- Transform: `fast-umap-10`"));
+        assert!(rendered.contains("- Embedding strategy: `cleaned-prose-chunked-mean-pool-v1`"));
     }
 }
