@@ -302,3 +302,71 @@ def test_agglomerative_hierarchy_rendering_includes_nested_flat_clusters() -> No
     assert "Max visible depth" in html
     assert "Jump threshold" in html
     assert "Visible groups" in html
+
+
+def test_agglomerative_jump_cut_prefers_deeper_subtrees_bottom_up() -> None:
+    texts = [
+        "vision encoder patch image transformer",
+        "vision encoder patch image attention",
+        "vision encoder patch image backbone",
+        "vision encoder patch image classifier",
+        "graph operator manifold theorem geometry",
+        "graph operator manifold theorem topology",
+        "graph operator manifold theorem dynamics",
+        "graph operator manifold theorem systems",
+    ]
+    documents = [
+        _document(
+            paper_id=f"doc-{index}",
+            category="Computer Science",
+            text=texts[index],
+        )
+        for index in range(8)
+    ]
+    lda_result = fit_lda_topics(documents, n_topics=2)
+    agglomerative_winner = {
+        "name": "Best Agglomerative Run",
+        "run": {
+            "method": "agglomerative_ward",
+            "transform_name": "umap_10",
+            "method_family": "hierarchical",
+            "params": {"n_clusters": 4, "linkage": "ward"},
+            "ari": 0.5,
+            "nmi": 0.6,
+            "noise_fraction": 0.0,
+            "non_noise_cluster_count": 4,
+        },
+        "clusters": [],
+    }
+    embeddings = np.asarray(
+        [
+            [0.00, 0.00],
+            [0.00, 0.10],
+            [1.00, 0.00],
+            [1.00, 0.10],
+            [10.0, 10.0],
+            [10.0, 10.1],
+            [11.0, 10.0],
+            [11.0, 10.1],
+        ],
+        dtype=float,
+    )
+
+    hierarchy_view = build_agglomerative_hierarchy_view(
+        agglomerative_winner=agglomerative_winner,
+        documents=documents,
+        lda_result=lda_result,
+        transformed_embeddings=embeddings,
+        distance_metric="euclidean",
+    )
+    markdown = render_agglomerative_hierarchy_markdown(
+        hierarchy_view,
+        title="Agglomerative Tree",
+        cut_height=0.0,
+        max_depth=8,
+        auto_jump_cut=True,
+        jump_ratio=1.5,
+    )
+
+    assert "- Auto jump cut: on" in markdown
+    assert "- Visible groups at cut: 4" in markdown

@@ -789,63 +789,122 @@ def build_agglomerative_hierarchy_html(
         const prefix = '  '.repeat(depth) + '- ';
         if (node.node_type === 'leaf') {{
           lines.push(prefix + formatLeaf(node));
-          return;
+          return false;
         }}
+
+        const explicitCut = Number(node.height) <= cutHeight || depth >= maxDepth;
+        if (explicitCut) {{
+          lines.push(prefix + formatBranch(node));
+          appendCutClusterDetails(lines, node, depth + 1);
+          return true;
+        }}
+
+        const childLineGroups = [];
+        let childLocked = false;
+        for (const child of node.children || []) {{
+          const childLines = [];
+          const locked = appendCutNode(
+            childLines,
+            child,
+            depth + 1,
+            cutHeight,
+            maxDepth,
+            autoJumpCut,
+            jumpRatio,
+            Number(node.height),
+          );
+          childLocked = childLocked || locked;
+          childLineGroups.push(childLines);
+        }}
+
         if (
-          Number(node.height) <= cutHeight ||
-          depth >= maxDepth ||
-          shouldAutoJumpCut(node, parentHeight, autoJumpCut, jumpRatio)
+          shouldAutoJumpCut(node, parentHeight, autoJumpCut, jumpRatio) &&
+          !childLocked
         ) {{
           lines.push(prefix + formatBranch(node));
-          const categories = Object.entries(node.category_breakdown || {{}})
-            .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]));
-          if (categories.length) {{
-            lines.push('  '.repeat(depth + 1) + '- Category Mix');
-            for (const [name, count] of categories) {{
-              lines.push('  '.repeat(depth + 2) + `- ${{escapeMarkdownText(name)}}: ${{count}}`);
-            }}
-          }}
-          const topics = Object.entries(node.topic_breakdown || {{}})
-            .map(([topicId, count]) => [Number(topicId), count])
-            .sort((a, b) => (b[1] - a[1]) || (a[0] - b[0]));
-          if (topics.length) {{
-            lines.push('  '.repeat(depth + 1) + '- Topic Mix');
-            for (const [topicId, count] of topics) {{
-              const terms = (ldaTopics[topicId] || []).join(', ');
-              const suffix = terms ? ` | ${{escapeMarkdownText(terms)}}` : '';
-              lines.push('  '.repeat(depth + 2) + `- Topic ${{topicId}}: ${{count}}${{suffix}}`);
-            }}
-          }}
-          const leaves = collectLeaves(node).sort((a, b) => {{
-            const categoryCmp = String(a.category).localeCompare(String(b.category));
-            if (categoryCmp !== 0) return categoryCmp;
-            return String(a.title).localeCompare(String(b.title));
-          }});
-          if (leaves.length) {{
-            lines.push('  '.repeat(depth + 1) + `- Papers (${{leaves.length}})`);
-            for (const leaf of leaves) {{
-              lines.push('  '.repeat(depth + 2) + `- ${{formatLeaf(leaf)}}`);
-            }}
-          }}
-          return;
+          appendCutClusterDetails(lines, node, depth + 1);
+          return true;
         }}
+
         lines.push(prefix + formatBranch(node));
-        for (const child of node.children || []) {{
-          appendCutNode(lines, child, depth + 1, cutHeight, maxDepth, autoJumpCut, jumpRatio, Number(node.height));
+        for (const childLines of childLineGroups) {{
+          for (const line of childLines) lines.push(line);
+        }}
+        return childLocked;
+      }}
+
+      function appendCutClusterDetails(lines, node, depth) {{
+        const categories = Object.entries(node.category_breakdown || {{}})
+          .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]));
+        if (categories.length) {{
+          lines.push('  '.repeat(depth) + '- Category Mix');
+          for (const [name, count] of categories) {{
+            lines.push('  '.repeat(depth + 1) + `- ${{escapeMarkdownText(name)}}: ${{count}}`);
+          }}
+        }}
+        const topics = Object.entries(node.topic_breakdown || {{}})
+          .map(([topicId, count]) => [Number(topicId), count])
+          .sort((a, b) => (b[1] - a[1]) || (a[0] - b[0]));
+        if (topics.length) {{
+          lines.push('  '.repeat(depth) + '- Topic Mix');
+          for (const [topicId, count] of topics) {{
+            const terms = (ldaTopics[topicId] || []).join(', ');
+            const suffix = terms ? ` | ${{escapeMarkdownText(terms)}}` : '';
+            lines.push('  '.repeat(depth + 1) + `- Topic ${{topicId}}: ${{count}}${{suffix}}`);
+          }}
+        }}
+        const leaves = collectLeaves(node).sort((a, b) => {{
+          const categoryCmp = String(a.category).localeCompare(String(b.category));
+          if (categoryCmp !== 0) return categoryCmp;
+          return String(a.title).localeCompare(String(b.title));
+        }});
+        if (leaves.length) {{
+          lines.push('  '.repeat(depth) + `- Papers (${{leaves.length}})`);
+          for (const leaf of leaves) {{
+            lines.push('  '.repeat(depth + 1) + `- ${{formatLeaf(leaf)}}`);
+          }}
         }}
       }}
 
       function countVisibleGroups(node, cutHeight, maxDepth, autoJumpCut, jumpRatio, depth = 0, parentHeight = null) {{
-        if (node.node_type === 'leaf') return 1;
-        if (
-          Number(node.height) <= cutHeight ||
-          depth >= maxDepth ||
-          shouldAutoJumpCut(node, parentHeight, autoJumpCut, jumpRatio)
-        ) return 1;
-        return (node.children || []).reduce(
-          (total, child) => total + countVisibleGroups(child, cutHeight, maxDepth, autoJumpCut, jumpRatio, depth + 1, Number(node.height)),
-          0,
+        return visibleGroupSummary(
+          node,
+          cutHeight,
+          maxDepth,
+          autoJumpCut,
+          jumpRatio,
+          depth,
+          parentHeight,
+        )[0];
+      }}
+
+      function visibleGroupSummary(node, cutHeight, maxDepth, autoJumpCut, jumpRatio, depth = 0, parentHeight = null) {{
+        if (node.node_type === 'leaf') return [1, false];
+        const explicitCut = Number(node.height) <= cutHeight || depth >= maxDepth;
+        if (explicitCut) return [1, true];
+
+        const childSummaries = (node.children || []).map((child) =>
+          visibleGroupSummary(
+            child,
+            cutHeight,
+            maxDepth,
+            autoJumpCut,
+            jumpRatio,
+            depth + 1,
+            Number(node.height),
+          ),
         );
+        const childCount = childSummaries.reduce((total, [count]) => total + count, 0);
+        const childLocked = childSummaries.some(([, locked]) => locked);
+
+        if (
+          shouldAutoJumpCut(node, parentHeight, autoJumpCut, jumpRatio) &&
+          !childLocked
+        ) {{
+          return [1, true];
+        }}
+
+        return [childCount, childLocked];
       }}
 
       function buildMarkdown(cutHeight, maxDepth, autoJumpCut, jumpRatio) {{
@@ -1083,21 +1142,54 @@ def _append_hierarchy_markdown(
     auto_jump_cut: bool = False,
     jump_ratio: float = 1.5,
     parent_height: float | None = None,
-) -> None:
+) -> bool:
     prefix = "  " * depth + "- "
     if node["node_type"] == "leaf":
         lines.append(prefix + _format_hierarchy_leaf(node))
-        return
+        return False
 
-    if (
+    explicit_cut = (
         (cut_height is not None and float(node["height"]) <= cut_height)
         or (max_depth is not None and depth >= max_depth)
-        or _should_auto_jump_cut(
+    )
+    if explicit_cut:
+        lines.append(prefix + _format_hierarchy_branch(node, lda_topics=lda_topics))
+        _append_cut_cluster_details(
+            lines,
+            node,
+            lda_topics=lda_topics,
+            depth=depth + 1,
+        )
+        return True
+
+    child_line_groups: list[list[str]] = []
+    child_locked = False
+    for child in node["children"]:
+        child_lines: list[str] = []
+        child_locked = (
+            _append_hierarchy_markdown(
+                child_lines,
+                child,
+                lda_topics=lda_topics,
+                depth=depth + 1,
+                cut_height=cut_height,
+                max_depth=max_depth,
+                auto_jump_cut=auto_jump_cut,
+                jump_ratio=jump_ratio,
+                parent_height=float(node["height"]),
+            )
+            or child_locked
+        )
+        child_line_groups.append(child_lines)
+
+    if (
+        _should_auto_jump_cut(
             node,
             parent_height=parent_height,
             auto_jump_cut=auto_jump_cut,
             jump_ratio=jump_ratio,
         )
+        and not child_locked
     ):
         lines.append(prefix + _format_hierarchy_branch(node, lda_topics=lda_topics))
         _append_cut_cluster_details(
@@ -1106,21 +1198,12 @@ def _append_hierarchy_markdown(
             lda_topics=lda_topics,
             depth=depth + 1,
         )
-        return
+        return True
 
     lines.append(prefix + _format_hierarchy_branch(node, lda_topics=lda_topics))
-    for child in node["children"]:
-        _append_hierarchy_markdown(
-            lines,
-            child,
-            lda_topics=lda_topics,
-            depth=depth + 1,
-            cut_height=cut_height,
-            max_depth=max_depth,
-            auto_jump_cut=auto_jump_cut,
-            jump_ratio=jump_ratio,
-            parent_height=float(node["height"]),
-        )
+    for child_lines in child_line_groups:
+        lines.extend(child_lines)
+    return child_locked
 
 
 def _format_hierarchy_leaf(node: dict[str, object]) -> str:
@@ -1226,21 +1309,40 @@ def _count_visible_groups(
     depth: int = 0,
     parent_height: float | None = None,
 ) -> int:
+    count, _ = _visible_group_summary(
+        node,
+        cut_height,
+        max_depth=max_depth,
+        auto_jump_cut=auto_jump_cut,
+        jump_ratio=jump_ratio,
+        depth=depth,
+        parent_height=parent_height,
+    )
+    return count
+
+
+def _visible_group_summary(
+    node: dict[str, object],
+    cut_height: float,
+    *,
+    max_depth: int,
+    auto_jump_cut: bool = False,
+    jump_ratio: float = 1.5,
+    depth: int = 0,
+    parent_height: float | None = None,
+) -> tuple[int, bool]:
     if node["node_type"] == "leaf":
-        return 1
-    if (
+        return 1, False
+
+    explicit_cut = (
         float(node["height"]) <= cut_height
         or depth >= max_depth
-        or _should_auto_jump_cut(
-            node,
-            parent_height=parent_height,
-            auto_jump_cut=auto_jump_cut,
-            jump_ratio=jump_ratio,
-        )
-    ):
-        return 1
-    return sum(
-        _count_visible_groups(
+    )
+    if explicit_cut:
+        return 1, True
+
+    child_summaries = [
+        _visible_group_summary(
             child,
             cut_height,
             max_depth=max_depth,
@@ -1250,7 +1352,22 @@ def _count_visible_groups(
             parent_height=float(node["height"]),
         )
         for child in node["children"]
-    )
+    ]
+    child_count = sum(count for count, _ in child_summaries)
+    child_locked = any(locked for _, locked in child_summaries)
+
+    if (
+        _should_auto_jump_cut(
+            node,
+            parent_height=parent_height,
+            auto_jump_cut=auto_jump_cut,
+            jump_ratio=jump_ratio,
+        )
+        and not child_locked
+    ):
+        return 1, True
+
+    return child_count, child_locked
 
 
 def _default_cut_height_for_cluster_count(

@@ -1,3 +1,4 @@
+- Add bottom-up jump-cut handling to `vis_agg.html` so deeper qualifying subtrees win over root-level height jumps instead of the first large split collapsing the whole agglomerative hierarchy.
 - Add a `1.0..3.0` jump-threshold slider to `vis_agg.html` so the parent/child height-jump heuristic can be tuned interactively instead of being fixed at one ratio.
 - Add a `1.5x` parent/child merge-height jump toggle to `vis_agg.html` so the agglomerative hierarchy view can auto-collapse stable subtrees based on large linkage jumps without forcing a fixed distance cut.
 - Add a depth slider to `vis_agg.html` so the agglomerative hierarchy page can merge descendants above a chosen tree depth and inspect broader groupings without changing the underlying linkage.
