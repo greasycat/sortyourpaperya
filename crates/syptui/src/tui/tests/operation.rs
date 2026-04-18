@@ -118,12 +118,29 @@ fn operation_screen_renders_progress_gauges_with_labels_and_counts() {
 
     let lines = render_lines(&app, 100, 24);
 
-    assert!(lines.iter().any(|line| line.contains("preprocessing 3/10")));
     assert!(
         lines
             .iter()
-            .any(|line| line.contains("keyword batches 4/4"))
+            .any(|line| line.contains("preprocessing 3/10 (30%)"))
     );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("keyword batches 4/4 (100%)"))
+    );
+}
+
+#[test]
+fn progress_entry_label_includes_percentage() {
+    let entry = ProgressEntry {
+        id: 1,
+        label: "embeddings".to_string(),
+        total: 8,
+        current: 3,
+    };
+
+    assert_eq!(entry.percent(), 38);
+    assert_eq!(entry.label(), "embeddings 3/8 (38%)");
 }
 #[test]
 fn operation_screen_renders_tabs_and_success_actions() {

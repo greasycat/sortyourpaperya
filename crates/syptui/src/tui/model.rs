@@ -406,8 +406,22 @@ impl ProgressEntry {
         }
     }
 
+    pub(super) fn percent(&self) -> usize {
+        if self.total == 0 {
+            0
+        } else {
+            (self.ratio() * 100.0).round().clamp(0.0, 100.0) as usize
+        }
+    }
+
     pub(super) fn label(&self) -> String {
-        format!("{} {}/{}", self.label, self.current, self.total)
+        format!(
+            "{} {}/{} ({}%)",
+            self.label,
+            self.current,
+            self.total,
+            self.percent()
+        )
     }
 
     pub(super) fn gauge_style(&self) -> Style {

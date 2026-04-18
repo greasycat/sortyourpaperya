@@ -256,7 +256,7 @@ impl TerminalBackend for PlainTerminalBackend {
 
 fn progress_style() -> ProgressStyle {
     match ProgressStyle::with_template(
-        "{spinner:.cyan} {msg} [{wide_bar:.cyan/blue}] {pos}/{len} [{elapsed_mm_ss}/{eta_mm_ss}]",
+        "{spinner:.cyan} {msg} [{wide_bar:.cyan/blue}] {pos}/{len} ({percent:>3}%) [{elapsed_mm_ss}/{eta_mm_ss}]",
     ) {
         Ok(style) => style
             .with_key(
