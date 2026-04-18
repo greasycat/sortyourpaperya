@@ -521,6 +521,9 @@ def build_agglomerative_hierarchy_html(
     max_depth = int(hierarchy_view["max_depth"])
     default_depth = int(hierarchy_view["default_depth"])
     jump_ratio = 1.5
+    jump_ratio_min = 1.0
+    jump_ratio_max = 3.0
+    jump_ratio_step = 0.05
     slider_step = max(max_height / 400.0, 0.001)
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -677,6 +680,8 @@ def build_agglomerative_hierarchy_html(
           <div class="metric">
             <label><input id="jump-cut-toggle" type="checkbox" /> Enable jump heuristic</label>
           </div>
+          <label for="jump-ratio-slider">Jump ratio threshold</label>
+          <input id="jump-ratio-slider" type="range" min="{jump_ratio_min:.2f}" max="{jump_ratio_max:.2f}" value="{jump_ratio:.2f}" step="{jump_ratio_step:.2f}" />
           <div class="metric"><strong>Jump threshold:</strong> <span id="jump-ratio-value">{jump_ratio:.2f}x</span></div>
         </div>
         <p class="hint">A branch collapses into one merged group when it falls below the selected distance cut, when its depth reaches the selected max depth, or when the jump toggle is enabled and the parent/child merge-height ratio reaches the configured threshold.</p>
@@ -694,13 +699,13 @@ def build_agglomerative_hierarchy_html(
       const slider = document.getElementById('cut-height');
       const depthSlider = document.getElementById('depth-cut');
       const jumpToggle = document.getElementById('jump-cut-toggle');
+      const jumpRatioSlider = document.getElementById('jump-ratio-slider');
       const cutHeightValue = document.getElementById('cut-height-value');
       const depthCutValue = document.getElementById('depth-cut-value');
       const visibleGroupCount = document.getElementById('visible-group-count');
       const jumpRatioValue = document.getElementById('jump-ratio-value');
       const svgEl = document.getElementById('markmap');
       const toolbarSlot = document.getElementById('toolbar-slot');
-      const jumpRatio = {jump_ratio:.6f};
       const ldaTopics = Object.fromEntries(
         (hierarchyView.lda_topics || []).map((item) => [Number(item.topic_id), item.top_terms]),
       );
@@ -760,7 +765,7 @@ def build_agglomerative_hierarchy_html(
         return `${{label}} | ${{pieces.join(' | ')}}`;
       }}
 
-      function shouldAutoJumpCut(node, parentHeight, enabled) {{
+      function shouldAutoJumpCut(node, parentHeight, enabled, jumpRatio) {{
         if (!enabled) return false;
         if (node.node_type === 'leaf') return false;
         if (parentHeight === null || parentHeight === undefined) return false;
@@ -780,7 +785,7 @@ def build_agglomerative_hierarchy_html(
         return output;
       }}
 
-      function appendCutNode(lines, node, depth, cutHeight, maxDepth, autoJumpCut, parentHeight = null) {{
+      function appendCutNode(lines, node, depth, cutHeight, maxDepth, autoJumpCut, jumpRatio, parentHeight = null) {{
         const prefix = '  '.repeat(depth) + '- ';
         if (node.node_type === 'leaf') {{
           lines.push(prefix + formatLeaf(node));
@@ -789,7 +794,7 @@ def build_agglomerative_hierarchy_html(
         if (
           Number(node.height) <= cutHeight ||
           depth >= maxDepth ||
-          shouldAutoJumpCut(node, parentHeight, autoJumpCut)
+          shouldAutoJumpCut(node, parentHeight, autoJumpCut, jumpRatio)
         ) {{
           lines.push(prefix + formatBranch(node));
           const categories = Object.entries(node.category_breakdown || {{}})
@@ -826,24 +831,24 @@ def build_agglomerative_hierarchy_html(
         }}
         lines.push(prefix + formatBranch(node));
         for (const child of node.children || []) {{
-          appendCutNode(lines, child, depth + 1, cutHeight, maxDepth, autoJumpCut, Number(node.height));
+          appendCutNode(lines, child, depth + 1, cutHeight, maxDepth, autoJumpCut, jumpRatio, Number(node.height));
         }}
       }}
 
-      function countVisibleGroups(node, cutHeight, maxDepth, autoJumpCut, depth = 0, parentHeight = null) {{
+      function countVisibleGroups(node, cutHeight, maxDepth, autoJumpCut, jumpRatio, depth = 0, parentHeight = null) {{
         if (node.node_type === 'leaf') return 1;
         if (
           Number(node.height) <= cutHeight ||
           depth >= maxDepth ||
-          shouldAutoJumpCut(node, parentHeight, autoJumpCut)
+          shouldAutoJumpCut(node, parentHeight, autoJumpCut, jumpRatio)
         ) return 1;
         return (node.children || []).reduce(
-          (total, child) => total + countVisibleGroups(child, cutHeight, maxDepth, autoJumpCut, depth + 1, Number(node.height)),
+          (total, child) => total + countVisibleGroups(child, cutHeight, maxDepth, autoJumpCut, jumpRatio, depth + 1, Number(node.height)),
           0,
         );
       }}
 
-      function buildMarkdown(cutHeight, maxDepth, autoJumpCut) {{
+      function buildMarkdown(cutHeight, maxDepth, autoJumpCut, jumpRatio) {{
         const run = hierarchyView.run;
         const source = hierarchyView.tree_source;
         const lines = [
@@ -861,14 +866,14 @@ def build_agglomerative_hierarchy_html(
           `- Cut height: ${{Number(cutHeight).toFixed(3)}}`,
           `- Max visible depth: ${{maxDepth}}`,
           `- Auto jump cut: ${{autoJumpCut ? 'on' : 'off'}}`,
-          `- Jump ratio threshold: ${{jumpRatio.toFixed(2)}}x`,
-          `- Visible groups at cut: ${{countVisibleGroups(hierarchyView.tree, cutHeight, maxDepth, autoJumpCut)}}`,
+          `- Jump ratio threshold: ${{Number(jumpRatio).toFixed(2)}}x`,
+          `- Visible groups at cut: ${{countVisibleGroups(hierarchyView.tree, cutHeight, maxDepth, autoJumpCut, jumpRatio)}}`,
         ];
         if (source.graph_constraint_relaxed) {{
           lines.push('- Note: this winner used a graph-constrained flat cut; the hierarchy below rebuilds the same linkage on the saved transform without the graph constraint.');
         }}
         lines.push('', '## Whole Hierarchy Tree');
-        appendCutNode(lines, hierarchyView.tree, 0, cutHeight, maxDepth, autoJumpCut);
+        appendCutNode(lines, hierarchyView.tree, 0, cutHeight, maxDepth, autoJumpCut, jumpRatio);
         return lines.join('\\n') + '\\n';
       }}
 
@@ -887,15 +892,15 @@ def build_agglomerative_hierarchy_html(
         return transformed.root;
       }}
 
-      async function renderAtControls(cutHeight, maxDepth, autoJumpCut) {{
+      async function renderAtControls(cutHeight, maxDepth, autoJumpCut, jumpRatio) {{
         const ticket = ++renderTicket;
-        const markdown = buildMarkdown(cutHeight, maxDepth, autoJumpCut);
+        const markdown = buildMarkdown(cutHeight, maxDepth, autoJumpCut, jumpRatio);
         const root = await ensureAssets(markdown);
         if (ticket !== renderTicket) return;
         cutHeightValue.textContent = Number(cutHeight).toFixed(3);
         depthCutValue.textContent = String(maxDepth);
-        jumpRatioValue.textContent = `${{jumpRatio.toFixed(2)}}x`;
-        visibleGroupCount.textContent = String(countVisibleGroups(hierarchyView.tree, cutHeight, maxDepth, autoJumpCut));
+        jumpRatioValue.textContent = `${{Number(jumpRatio).toFixed(2)}}x`;
+        visibleGroupCount.textContent = String(countVisibleGroups(hierarchyView.tree, cutHeight, maxDepth, autoJumpCut, jumpRatio));
         if (!mm) {{
           mm = Markmap.create(svgEl, {{ duration: 0, maxInitialScale: 4 }}, root);
           const toolbar = Toolbar.create(mm);
@@ -908,12 +913,18 @@ def build_agglomerative_hierarchy_html(
       }}
 
       function renderFromInputs() {{
-        renderAtControls(Number(slider.value), Number(depthSlider.value), Boolean(jumpToggle.checked));
+        renderAtControls(
+          Number(slider.value),
+          Number(depthSlider.value),
+          Boolean(jumpToggle.checked),
+          Number(jumpRatioSlider.value),
+        );
       }}
 
       slider.addEventListener('input', renderFromInputs);
       depthSlider.addEventListener('input', renderFromInputs);
       jumpToggle.addEventListener('input', renderFromInputs);
+      jumpRatioSlider.addEventListener('input', renderFromInputs);
 
       renderFromInputs();
     </script>

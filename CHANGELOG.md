@@ -1,3 +1,4 @@
+- Add a `1.0..3.0` jump-threshold slider to `vis_agg.html` so the parent/child height-jump heuristic can be tuned interactively instead of being fixed at one ratio.
 - Add a `1.5x` parent/child merge-height jump toggle to `vis_agg.html` so the agglomerative hierarchy view can auto-collapse stable subtrees based on large linkage jumps without forcing a fixed distance cut.
 - Add a depth slider to `vis_agg.html` so the agglomerative hierarchy page can merge descendants above a chosen tree depth and inspect broader groupings without changing the underlying linkage.
 - Add a cut-height slider to the agglomerative hierarchy page so `vis_agg.html` can recompute visible groups client-side, collapse the dendrogram at different merge distances, and show paper membership for the current cut.

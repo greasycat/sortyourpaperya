@@ -290,12 +290,14 @@ def test_agglomerative_hierarchy_rendering_includes_nested_flat_clusters() -> No
     assert "- Visible groups at cut: 1" in shallow_markdown
     assert "Papers (4)" in shallow_markdown
     assert "- Auto jump cut: on" in jump_cut_markdown
+    assert "- Jump ratio threshold: 1.50x" in jump_cut_markdown
     assert "- Visible groups at cut: 2" in jump_cut_markdown
     assert "- Auto jump cut: off" in no_jump_markdown
     assert "- Visible groups at cut: 4" in no_jump_markdown
     assert 'id="cut-height"' in html
     assert 'id="depth-cut"' in html
     assert 'id="jump-cut-toggle"' in html
+    assert 'id="jump-ratio-slider"' in html
     assert "Distance cut slider" in html
     assert "Max visible depth" in html
     assert "Jump threshold" in html
