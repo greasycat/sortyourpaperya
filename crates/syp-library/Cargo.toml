@@ -5,8 +5,11 @@ edition.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+burn.workspace = true
 clap.workspace = true
+cubecl.workspace = true
 directories.workspace = true
+fast-umap.workspace = true
 indicatif.workspace = true
 kodama.workspace = true
 paper-db = { path = "../paper-db" }

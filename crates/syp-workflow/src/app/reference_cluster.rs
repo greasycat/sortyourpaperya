@@ -42,12 +42,13 @@ pub async fn cluster_reference_manifest_report(
     .await?;
 
     println!(
-        "Clustered {} paper(s) from {} into {} cluster(s) using {} linkage on {} distance",
+        "Clustered {} paper(s) from {} into {} cluster(s) using {} linkage on {} distance after {} reduction",
         report.paper_count,
         report.set_id,
         report.cluster_count,
         report.linkage,
-        report.distance_metric
+        report.distance_metric,
+        report.transform
     );
     println!("ARI={:.4} NMI={:.4}", report.ari, report.nmi);
     println!("Markdown report: {}", report.report_path.display());

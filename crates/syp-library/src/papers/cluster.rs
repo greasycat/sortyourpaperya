@@ -3,11 +3,17 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
+    panic::AssertUnwindSafe,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use burn::backend::{Autodiff, wgpu::CubeBackend};
 use clap::ValueEnum;
+use cubecl::wgpu::WgpuRuntime;
+use fast_umap::{
+    GraphParams, ManifoldParams, Metric as UmapMetric, OptimizationParams, Umap, UmapConfig,
+};
 use kodama::{Dendrogram, Method, linkage};
 use paper_db::{EmbeddingSyncResult, PaperDb};
 use serde::{Deserialize, Serialize};
@@ -31,6 +37,13 @@ pub const DEFAULT_REFERENCE_CLUSTER_COUNT: usize = 16;
 const DEFAULT_OUTPUT_SUBDIR: &str = "rust-clustering";
 const REPORT_JSON_FILE: &str = "cluster_tree.json";
 const REPORT_MD_FILE: &str = "cluster_tree.md";
+const FAST_UMAP_COMPONENTS: usize = 10;
+const FAST_UMAP_NEIGHBORS: usize = 10;
+const FAST_UMAP_TIMEOUT_SECS: u64 = 120;
+const FAST_UMAP_TRANSFORM: &str = "fast-umap-10";
+
+type FastUmapBackend = CubeBackend<WgpuRuntime, f32, i32, u32>;
+type FastUmapAutodiffBackend = Autodiff<FastUmapBackend>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
@@ -152,6 +165,7 @@ pub struct ReferenceClusterReport {
     pub set_id: String,
     pub provider: String,
     pub model: String,
+    pub transform: String,
     pub paper_count: usize,
     pub requested_cluster_count: usize,
     pub cluster_count: usize,
@@ -299,18 +313,19 @@ pub async fn cluster_reference_manifest(
     let usage = usage_from_db_metrics(sync_result.metrics.as_ref());
     let embeddings = load_embeddings(&db, &prepared, &model_id)?;
     let normalized = normalize_embeddings(&embeddings);
-    let mut condensed = condensed_distances(&normalized, options.linkage);
+    let reduced = reduce_embeddings_with_fast_umap(normalized).await?;
+    let mut condensed = condensed_distances(&reduced, options.linkage);
     let dendrogram = linkage(
         &mut condensed,
-        normalized.len(),
+        reduced.len(),
         options.linkage.to_kodama_method(),
     );
-    let nodes = build_working_tree(&dendrogram, normalized.len());
-    let root_label = normalized.len() + dendrogram.len() - 1;
+    let nodes = build_working_tree(&dendrogram, reduced.len());
+    let root_label = reduced.len() + dendrogram.len() - 1;
     let frontier = cut_frontier(root_label, options.cluster_count, &nodes);
     let members = cluster_members(&frontier, &nodes);
     let documents = build_document_records(&prepared, &members);
-    let clusters = build_cluster_summaries(&frontier, &nodes, &prepared, &normalized);
+    let clusters = build_cluster_summaries(&frontier, &nodes, &prepared, &reduced);
     let cluster_id_by_label = clusters
         .iter()
         .map(|cluster| (label_from_node_id(&cluster.node_id), cluster.cluster_id))
@@ -320,7 +335,7 @@ pub async fn cluster_reference_manifest(
         &nodes,
         &cluster_id_by_label,
         &prepared,
-        &normalized,
+        &reduced,
         true,
     );
     let truth = prepared
@@ -341,6 +356,7 @@ pub async fn cluster_reference_manifest(
         set_id: manifest.set_id,
         provider: model_id.provider,
         model: model_id.model,
+        transform: FAST_UMAP_TRANSFORM.to_string(),
         paper_count: prepared.len(),
         requested_cluster_count: options.cluster_count,
         cluster_count: clusters.len(),
@@ -473,6 +489,54 @@ fn normalize_embeddings(vectors: &[Vec<f32>]) -> Vec<Vec<f64>> {
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+async fn reduce_embeddings_with_fast_umap(vectors: Vec<Vec<f64>>) -> Result<Vec<Vec<f64>>> {
+    if vectors.len() < 2 {
+        return Err(AppError::Validation(
+            "fast-umap reduction requires at least 2 embeddings".to_string(),
+        ));
+    }
+    let feature_count = vectors.first().map_or(0, Vec::len);
+    if feature_count == 0 {
+        return Err(AppError::Validation(
+            "fast-umap reduction requires embeddings with at least one dimension".to_string(),
+        ));
+    }
+    if vectors.iter().any(|vector| vector.len() != feature_count) {
+        return Err(AppError::Validation(
+            "fast-umap reduction requires embeddings with consistent dimensions".to_string(),
+        ));
+    }
+
+    let n_neighbors = FAST_UMAP_NEIGHBORS.min(vectors.len().saturating_sub(1).max(1));
+    let config = UmapConfig {
+        n_components: FAST_UMAP_COMPONENTS,
+        manifold: ManifoldParams {
+            min_dist: 0.0,
+            ..Default::default()
+        },
+        graph: GraphParams {
+            n_neighbors,
+            metric: UmapMetric::Cosine,
+            ..Default::default()
+        },
+        optimization: OptimizationParams {
+            timeout: Some(FAST_UMAP_TIMEOUT_SECS),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    tokio::task::spawn_blocking(move || {
+        std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let umap = Umap::<FastUmapAutodiffBackend>::new(config);
+            umap.fit(vectors, None::<Vec<String>>).into_embedding()
+        }))
+        .map_err(panic_to_app_error)
+    })
+    .await
+    .map_err(|err| AppError::Execution(format!("fast-umap task failed: {err}")))?
 }
 
 fn condensed_distances(vectors: &[Vec<f64>], linkage: ClusterLinkage) -> Vec<f64> {
@@ -972,6 +1036,7 @@ fn render_report_markdown(report: &ReferenceClusterReport) -> String {
         format!("- Test set: `{}`", report.set_id),
         format!("- Embedding provider: `{}`", report.provider),
         format!("- Embedding model: `{}`", report.model),
+        format!("- Transform: `{}`", report.transform),
         format!("- Papers: {}", report.paper_count),
         format!("- Requested clusters: {}", report.requested_cluster_count),
         format!("- Produced clusters: {}", report.cluster_count),
@@ -1091,13 +1156,26 @@ fn provider_name(provider: LlmProvider) -> &'static str {
     }
 }
 
+fn panic_to_app_error(payload: Box<dyn std::any::Any + Send>) -> AppError {
+    let reason = if let Some(message) = payload.downcast_ref::<&'static str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic payload".to_string()
+    };
+    AppError::Execution(format!("fast-umap panicked: {reason}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        ClusterTreeNode, LabelCount, adjusted_rand_index, append_tree_lines, build_working_tree,
-        cut_frontier, normalize_embeddings, normalized_mutual_information,
+        ClusterTreeNode, LabelCount, ReferenceClusterReport, adjusted_rand_index,
+        append_tree_lines, build_working_tree, cut_frontier, normalize_embeddings,
+        normalized_mutual_information, render_report_markdown,
     };
     use kodama::{Method, linkage};
+    use std::path::PathBuf;
 
     #[test]
     fn ari_and_nmi_are_one_for_equivalent_clusterings() {
@@ -1171,5 +1249,50 @@ mod tests {
         assert!(rendered.contains("Root [4 paper(s), height 0.8000]"));
         assert!(rendered.contains("Cluster 1 [2 paper(s), height 0.2000]"));
         assert!(rendered.contains("sample titles: Root sample"));
+    }
+
+    #[test]
+    fn report_markdown_includes_transform_metadata() {
+        let report = ReferenceClusterReport {
+            manifest_path: PathBuf::from("assets/testsets/demo.toml"),
+            output_dir: PathBuf::from("/tmp/out"),
+            report_path: PathBuf::from("/tmp/out/cluster_tree.md"),
+            json_path: PathBuf::from("/tmp/out/cluster_tree.json"),
+            set_id: "demo".to_string(),
+            provider: "openai".to_string(),
+            model: "text-embedding-3-large".to_string(),
+            transform: "fast-umap-10".to_string(),
+            paper_count: 4,
+            requested_cluster_count: 2,
+            cluster_count: 2,
+            linkage: "ward".to_string(),
+            distance_metric: "euclidean".to_string(),
+            ari: 0.5,
+            nmi: 0.6,
+            generated_at_ms: 1,
+            embedding_sync: super::EmbeddingSyncSummary {
+                papers_upserted: 0,
+                embeddings_upserted: 0,
+                embeddings_skipped: 4,
+            },
+            embedding_usage: Default::default(),
+            documents: Vec::new(),
+            clusters: Vec::new(),
+            cut_tree: ClusterTreeNode {
+                node_id: "node-6".to_string(),
+                node_type: "root".to_string(),
+                height: 0.0,
+                paper_count: 4,
+                category_mix: Vec::new(),
+                subcategory_mix: Vec::new(),
+                representative_titles: Vec::new(),
+                cluster_id: None,
+                papers: Vec::new(),
+                children: Vec::new(),
+            },
+        };
+
+        let rendered = render_report_markdown(&report);
+        assert!(rendered.contains("- Transform: `fast-umap-10`"));
     }
 }
