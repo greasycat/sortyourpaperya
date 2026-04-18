@@ -191,14 +191,14 @@ pub struct ReferenceClusterReport {
 }
 
 #[derive(Debug, Clone)]
-struct PreparedPaper {
-    paper_id: String,
-    title: String,
-    category: String,
-    subcategory: String,
-    abstract_excerpt: String,
-    file_id: String,
-    path: PathBuf,
+pub(crate) struct PreparedPaper {
+    pub paper_id: String,
+    pub title: String,
+    pub category: String,
+    pub subcategory: String,
+    pub abstract_excerpt: String,
+    pub file_id: String,
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -228,13 +228,24 @@ struct CachedReferenceDocument {
 }
 
 #[derive(Debug, Clone)]
-struct WorkingNode {
-    label: usize,
-    height: f64,
-    leaf_indices: Vec<usize>,
-    left: Option<usize>,
-    right: Option<usize>,
-    min_leaf_index: usize,
+pub(crate) struct WorkingNode {
+    pub label: usize,
+    pub height: f64,
+    pub leaf_indices: Vec<usize>,
+    pub left: Option<usize>,
+    pub right: Option<usize>,
+    pub min_leaf_index: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ReferenceClusterArtifacts {
+    pub report: ReferenceClusterReport,
+    pub prepared_papers: Vec<PreparedPaper>,
+    pub extracted_papers: Vec<PaperText>,
+    pub reduced_embeddings: Vec<Vec<f64>>,
+    pub nodes: HashMap<usize, WorkingNode>,
+    pub frontier_labels: Vec<usize>,
+    pub root_label: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -255,6 +266,16 @@ pub async fn cluster_reference_manifest(
     options: &ReferenceClusterOptions,
     verbosity: Verbosity,
 ) -> Result<ReferenceClusterReport> {
+    let artifacts = analyze_reference_manifest(manifest_path, options, verbosity).await?;
+    write_report_artifacts(&artifacts.report, verbosity)?;
+    Ok(artifacts.report)
+}
+
+pub(crate) async fn analyze_reference_manifest(
+    manifest_path: &Path,
+    options: &ReferenceClusterOptions,
+    verbosity: Verbosity,
+) -> Result<ReferenceClusterArtifacts> {
     if options.pdf_extract_workers == 0 {
         return Err(AppError::Validation(
             "pdf_extract_workers must be greater than 0".to_string(),
@@ -401,8 +422,15 @@ pub async fn cluster_reference_manifest(
         clusters,
         cut_tree,
     };
-    write_report_artifacts(&report, verbosity)?;
-    Ok(report)
+    Ok(ReferenceClusterArtifacts {
+        report,
+        prepared_papers: prepared,
+        extracted_papers: papers,
+        reduced_embeddings: reduced,
+        nodes,
+        frontier_labels: frontier,
+        root_label,
+    })
 }
 
 fn default_output_dir(

@@ -34,6 +34,18 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
                     )
                     .await?;
                 }
+                ReferenceCommands::GenreTree(args) => {
+                    let config = config::resolve_config(Default::default())?;
+                    app::build_reference_genre_tree_report(
+                        config,
+                        args.manifest,
+                        args.output_dir,
+                        args.cluster_count,
+                        args.linkage,
+                        Some(args.paper_keyword_batch_size),
+                    )
+                    .await?;
+                }
             },
             Commands::Session(args) => match args.command {
                 SessionCommands::Resume(args) => {

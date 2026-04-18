@@ -1,0 +1,76 @@
+use std::{env, path::PathBuf};
+
+use crate::{
+    config::AppConfig,
+    error::Result,
+    papers::{
+        cluster::ClusterLinkage,
+        extract::ExtractorMode,
+        genre_tree::{
+            DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE, ReferenceGenreTreeOptions,
+            build_reference_genre_tree,
+        },
+    },
+    terminal::Verbosity,
+};
+
+use super::path_resolution::absolutize_config;
+
+pub async fn build_reference_genre_tree_report(
+    config: AppConfig,
+    manifest_path: Option<PathBuf>,
+    output_dir: Option<PathBuf>,
+    cluster_count: usize,
+    linkage: ClusterLinkage,
+    paper_keyword_batch_size: Option<usize>,
+) -> Result<()> {
+    let config = absolutize_config(config)?;
+    let cwd = env::current_dir()?;
+    let manifest_path = manifest_path.unwrap_or_else(|| config.reference_manifest_path.clone());
+    let manifest_path = absolutize_path(&cwd, manifest_path);
+    let output_dir = output_dir.map(|path| absolutize_path(&cwd, path));
+    let verbosity = Verbosity::new(config.verbose, config.debug, config.quiet);
+    let report = build_reference_genre_tree(
+        &manifest_path,
+        &ReferenceGenreTreeOptions {
+            embedding_provider: config.embedding_provider,
+            embedding_model: config.embedding_model.clone(),
+            embedding_base_url: config.embedding_base_url.clone(),
+            embedding_api_key: config.resolved_embedding_api_key()?,
+            genre_provider: config.llm_provider,
+            genre_model: config.llm_model.clone(),
+            genre_base_url: config.llm_base_url.clone(),
+            genre_api_key: config.resolved_api_key()?,
+            extractor: ExtractorMode::Auto,
+            pdf_extract_workers: config.pdf_extract_workers,
+            cluster_count,
+            linkage,
+            output_dir,
+            paper_keyword_batch_size: paper_keyword_batch_size
+                .unwrap_or(DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE),
+        },
+        verbosity,
+    )
+    .await?;
+
+    println!(
+        "Built keyword genre tree for {} paper(s) from {} using {} linkage on {} after {} reduction",
+        report.paper_count, report.set_id, report.linkage, report.distance_metric, report.transform
+    );
+    println!(
+        "Flat clusters={} ARI={:.4} NMI={:.4}",
+        report.flat_cluster_count, report.ari, report.nmi
+    );
+    println!("Paper keywords: {}", report.paper_keywords_path.display());
+    println!("Genre tree JSON: {}", report.json_path.display());
+    println!("Genre tree Markdown: {}", report.markdown_path.display());
+    Ok(())
+}
+
+fn absolutize_path(cwd: &std::path::Path, path: PathBuf) -> PathBuf {
+    if path.is_absolute() {
+        path
+    } else {
+        cwd.join(path)
+    }
+}

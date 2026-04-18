@@ -1,0 +1,1388 @@
+//! Keyword-based genre tree generation over the reference clustering pipeline.
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{
+    error::{AppError, Result},
+    llm::{
+        ChatConfig, JsonResponseSchema, LlmClient, LlmProvider, LlmUsageSummary, build_client,
+        call_json_with_retry,
+    },
+    papers::{
+        PaperText,
+        analysis_text::normalize_text,
+        cluster::{
+            ClusterLinkage, PreparedPaper, ReferenceClusterOptions, analyze_reference_manifest,
+        },
+        extract::ExtractorMode,
+    },
+    terminal::Verbosity,
+    testsets::{load_manifest_from_path, shared_cache_root},
+};
+
+pub const DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE: usize = 20;
+const DEFAULT_OUTPUT_SUBDIR: &str = "rust-genre-tree";
+const PAPER_KEYWORDS_FILE: &str = "paper_keywords.json";
+const GENRE_TREE_JSON_FILE: &str = "genre_tree.json";
+const GENRE_TREE_MD_FILE: &str = "genre_tree.md";
+const MAX_JSON_ATTEMPTS: usize = 3;
+const MAX_SEMANTIC_ATTEMPTS: usize = 3;
+const MAX_SAMPLE_TITLES: usize = 5;
+const MAX_NODE_KEYWORD_INPUTS: usize = 40;
+const MAX_MARKDOWN_KEYWORD_COUNTS: usize = 10;
+
+#[derive(Debug, Clone)]
+pub struct ReferenceGenreTreeOptions {
+    pub embedding_provider: LlmProvider,
+    pub embedding_model: String,
+    pub embedding_base_url: Option<String>,
+    pub embedding_api_key: Option<String>,
+    pub genre_provider: LlmProvider,
+    pub genre_model: String,
+    pub genre_base_url: Option<String>,
+    pub genre_api_key: Option<String>,
+    pub extractor: ExtractorMode,
+    pub pdf_extract_workers: usize,
+    pub cluster_count: usize,
+    pub linkage: ClusterLinkage,
+    pub output_dir: Option<PathBuf>,
+    pub paper_keyword_batch_size: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PaperKeywordRecord {
+    pub paper_id: String,
+    pub title: String,
+    pub source_kind: String,
+    pub keywords: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeywordCount {
+    pub keyword: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GenreTreeNode {
+    pub node_id: String,
+    pub node_type: String,
+    pub merge_height: f64,
+    pub tree_level: usize,
+    pub paper_count: usize,
+    pub paper_ids: Vec<String>,
+    pub representative_titles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flat_cluster_label: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub genre_keywords: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keyword_source_counts: Vec<KeywordCount>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<GenreTreeNode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReferenceGenreTreeReport {
+    pub manifest_path: PathBuf,
+    pub output_dir: PathBuf,
+    pub paper_keywords_path: PathBuf,
+    pub json_path: PathBuf,
+    pub markdown_path: PathBuf,
+    pub set_id: String,
+    pub embedding_provider: String,
+    pub embedding_model: String,
+    pub genre_provider: String,
+    pub genre_model: String,
+    pub transform: String,
+    pub linkage: String,
+    pub distance_metric: String,
+    pub embedding_strategy: String,
+    pub max_chunk_chars: usize,
+    pub paper_count: usize,
+    pub flat_cluster_count: usize,
+    pub ari: f64,
+    pub nmi: f64,
+    pub tree_level_count: usize,
+    pub paper_keyword_batch_size: usize,
+    pub embedding_usage: LlmUsageSummary,
+    pub paper_keyword_usage: LlmUsageSummary,
+    pub node_keyword_usage: LlmUsageSummary,
+    pub paper_keywords: Vec<PaperKeywordRecord>,
+    pub tree: GenreTreeNode,
+}
+
+#[derive(Debug, Deserialize)]
+struct PaperKeywordResponse {
+    papers: Vec<PaperKeywordResponseEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PaperKeywordResponseEntry {
+    paper_id: String,
+    keywords: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NodeKeywordResponse {
+    nodes: Vec<NodeKeywordResponseEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NodeKeywordResponseEntry {
+    node_id: String,
+    genre_keywords: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct PaperKeywordRequest {
+    paper_id: String,
+    title: String,
+    source_kind: String,
+    text: String,
+}
+
+#[derive(Debug, Clone)]
+struct NodeKeywordRequest {
+    node_id: String,
+    node_type: String,
+    tree_level: usize,
+    paper_count: usize,
+    child_node_ids: Vec<String>,
+    ranked_keywords: Vec<KeywordCount>,
+}
+
+/// Builds the Rust keyword-based genre tree over the reference clustering
+/// pipeline and writes JSON/Markdown inspection artifacts.
+///
+/// # Errors
+/// Returns an error when reference clustering analysis fails, an LLM keyword
+/// request fails or validates incorrectly, or output artifacts cannot be
+/// written.
+pub async fn build_reference_genre_tree(
+    manifest_path: &Path,
+    options: &ReferenceGenreTreeOptions,
+    verbosity: Verbosity,
+) -> Result<ReferenceGenreTreeReport> {
+    if options.pdf_extract_workers == 0 {
+        return Err(AppError::Validation(
+            "pdf_extract_workers must be greater than 0".to_string(),
+        ));
+    }
+    if options.paper_keyword_batch_size == 0 {
+        return Err(AppError::Validation(
+            "paper_keyword_batch_size must be greater than 0".to_string(),
+        ));
+    }
+
+    let manifest = load_manifest_from_path(manifest_path)?;
+    let output_dir = match &options.output_dir {
+        Some(path) => path.clone(),
+        None => default_output_dir(&manifest.set_id, options)?,
+    };
+    fs::create_dir_all(&output_dir)?;
+
+    let cluster_artifacts = analyze_reference_manifest(
+        manifest_path,
+        &ReferenceClusterOptions {
+            provider: options.embedding_provider,
+            model: options.embedding_model.clone(),
+            base_url: options.embedding_base_url.clone(),
+            api_key: options.embedding_api_key.clone(),
+            page_cutoff: u8::MAX,
+            extractor: options.extractor,
+            pdf_extract_workers: options.pdf_extract_workers,
+            cluster_count: options.cluster_count,
+            linkage: options.linkage,
+            output_dir: Some(output_dir.clone()),
+        },
+        verbosity,
+    )
+    .await?;
+
+    let client = build_client(&ChatConfig {
+        provider: options.genre_provider,
+        model: options.genre_model.clone(),
+        base_url: options.genre_base_url.clone(),
+        api_key: options.genre_api_key.clone(),
+    })?;
+
+    let (paper_keywords, paper_keyword_usage) = extract_paper_keywords(
+        client.as_ref(),
+        &cluster_artifacts.prepared_papers,
+        &cluster_artifacts.extracted_papers,
+        options.paper_keyword_batch_size,
+        verbosity,
+    )
+    .await?;
+    let paper_keywords_by_id = paper_keywords
+        .iter()
+        .map(|record| (record.paper_id.clone(), record.keywords.clone()))
+        .collect::<HashMap<_, _>>();
+
+    let mut tree = build_keyword_genre_tree(
+        &cluster_artifacts.prepared_papers,
+        &cluster_artifacts.reduced_embeddings,
+        &cluster_artifacts.nodes,
+        &cluster_artifacts.frontier_labels,
+        cluster_artifacts.root_label,
+    )?;
+    let node_keyword_usage =
+        annotate_keyword_genre_tree(client.as_ref(), &mut tree, &paper_keywords_by_id, verbosity)
+            .await?;
+
+    let report = ReferenceGenreTreeReport {
+        manifest_path: manifest_path.to_path_buf(),
+        output_dir: output_dir.clone(),
+        paper_keywords_path: output_dir.join(PAPER_KEYWORDS_FILE),
+        json_path: output_dir.join(GENRE_TREE_JSON_FILE),
+        markdown_path: output_dir.join(GENRE_TREE_MD_FILE),
+        set_id: cluster_artifacts.report.set_id.clone(),
+        embedding_provider: cluster_artifacts.report.provider.clone(),
+        embedding_model: cluster_artifacts.report.model.clone(),
+        genre_provider: provider_name(options.genre_provider).to_string(),
+        genre_model: options.genre_model.clone(),
+        transform: cluster_artifacts.report.transform.clone(),
+        linkage: cluster_artifacts.report.linkage.clone(),
+        distance_metric: cluster_artifacts.report.distance_metric.clone(),
+        embedding_strategy: cluster_artifacts.report.embedding_strategy.clone(),
+        max_chunk_chars: cluster_artifacts.report.max_chunk_chars,
+        paper_count: cluster_artifacts.report.paper_count,
+        flat_cluster_count: cluster_artifacts.report.cluster_count,
+        ari: cluster_artifacts.report.ari,
+        nmi: cluster_artifacts.report.nmi,
+        tree_level_count: tree.tree_level,
+        paper_keyword_batch_size: options.paper_keyword_batch_size,
+        embedding_usage: cluster_artifacts.report.embedding_usage.clone(),
+        paper_keyword_usage,
+        node_keyword_usage,
+        paper_keywords,
+        tree,
+    };
+
+    write_report_artifacts(&report, verbosity)?;
+    Ok(report)
+}
+
+async fn extract_paper_keywords(
+    client: &dyn LlmClient,
+    papers: &[PreparedPaper],
+    extracted: &[PaperText],
+    batch_size: usize,
+    verbosity: Verbosity,
+) -> Result<(Vec<PaperKeywordRecord>, LlmUsageSummary)> {
+    let requests = build_paper_keyword_requests(papers, extracted);
+    let mut usage = LlmUsageSummary::default();
+    let mut by_paper_id = HashMap::<String, PaperKeywordRecord>::with_capacity(requests.len());
+
+    for batch in requests.chunks(batch_size) {
+        let (records, batch_usage) = request_paper_keywords(client, batch, verbosity).await?;
+        usage.merge(&batch_usage);
+        for record in records {
+            by_paper_id.insert(record.paper_id.clone(), record);
+        }
+    }
+
+    let ordered = papers
+        .iter()
+        .map(|paper| {
+            by_paper_id.remove(&paper.paper_id).ok_or_else(|| {
+                AppError::Validation(format!(
+                    "missing keyword record for paper '{}'",
+                    paper.paper_id
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((ordered, usage))
+}
+
+fn build_paper_keyword_requests(
+    papers: &[PreparedPaper],
+    extracted: &[PaperText],
+) -> Vec<PaperKeywordRequest> {
+    papers
+        .iter()
+        .zip(extracted.iter())
+        .map(|(paper, extracted)| {
+            let abstract_text = extract_abstract_text(&normalize_text(&extracted.extracted_text));
+            match abstract_text {
+                Some(text) => PaperKeywordRequest {
+                    paper_id: paper.paper_id.clone(),
+                    title: paper.title.clone(),
+                    source_kind: "pdf_abstract".to_string(),
+                    text,
+                },
+                None => PaperKeywordRequest {
+                    paper_id: paper.paper_id.clone(),
+                    title: paper.title.clone(),
+                    source_kind: "title_fallback".to_string(),
+                    text: paper.title.clone(),
+                },
+            }
+        })
+        .collect()
+}
+
+async fn request_paper_keywords(
+    client: &dyn LlmClient,
+    batch: &[PaperKeywordRequest],
+    verbosity: Verbosity,
+) -> Result<(Vec<PaperKeywordRecord>, LlmUsageSummary)> {
+    let system = "You extract concise topical keywords from academic paper abstracts. Return strict JSON only.";
+    let base_user = build_paper_keyword_prompt(batch)?;
+    let schema = paper_keyword_response_schema();
+    let mut usage = LlmUsageSummary::default();
+    let mut user = base_user.clone();
+
+    for attempt in 1..=MAX_SEMANTIC_ATTEMPTS {
+        let mut response: crate::llm::ParsedLlmResponse<PaperKeywordResponse> =
+            call_json_with_retry(client, system, &user, &schema, MAX_JSON_ATTEMPTS).await?;
+        match validate_paper_keyword_response(&response.value.papers, batch) {
+            Ok(records) => {
+                usage.record_call(&response.metrics);
+                return Ok((records, usage));
+            }
+            Err(err) => {
+                if attempt < MAX_SEMANTIC_ATTEMPTS {
+                    response.metrics.semantic_retry_count += 1;
+                }
+                usage.record_call(&response.metrics);
+                verbosity.warn_line(
+                    "reference-genre",
+                    format!(
+                        "paper keyword retry {}/{}: {}",
+                        attempt + 1,
+                        MAX_SEMANTIC_ATTEMPTS,
+                        err
+                    ),
+                );
+                if attempt == MAX_SEMANTIC_ATTEMPTS {
+                    return Err(err);
+                }
+                user = format!(
+                    "{base_user}\n\nYour previous response had this issue: {err}.\nReturn JSON again. Include every paper_id exactly once."
+                );
+            }
+        }
+    }
+
+    Err(AppError::Execution(
+        "paper keyword extraction exhausted retries".to_string(),
+    ))
+}
+
+fn build_paper_keyword_prompt(batch: &[PaperKeywordRequest]) -> Result<String> {
+    let papers = batch
+        .iter()
+        .map(|paper| {
+            json!({
+                "paper_id": paper.paper_id,
+                "title": paper.title,
+                "source_kind": paper.source_kind,
+                "text": paper.text,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(format!(
+        "Return JSON with this exact schema:\n{{\"papers\":[{{\"paper_id\":\"...\",\"keywords\":[\"...\"]}}]}}\nRules:\n- Return exactly {} paper entries\n- Include every paper_id exactly once\n- Keywords must be short noun phrases\n- Prefer fewer keywords over many, but never return an empty list\n- Use only evidence present in each paper's provided text\n- No markdown\n\npapers:\n{}",
+        batch.len(),
+        serde_json::to_string_pretty(&papers).map_err(AppError::from)?
+    ))
+}
+
+fn validate_paper_keyword_response(
+    response_papers: &[PaperKeywordResponseEntry],
+    batch: &[PaperKeywordRequest],
+) -> Result<Vec<PaperKeywordRecord>> {
+    if response_papers.len() != batch.len() {
+        return Err(AppError::Validation(format!(
+            "paper keyword response count mismatch: expected {}, got {}",
+            batch.len(),
+            response_papers.len()
+        )));
+    }
+
+    let mut by_id = HashMap::<&str, &PaperKeywordRequest>::with_capacity(batch.len());
+    for paper in batch {
+        by_id.insert(&paper.paper_id, paper);
+    }
+
+    let mut seen = HashSet::<&str>::with_capacity(batch.len());
+    let mut records = HashMap::<String, PaperKeywordRecord>::with_capacity(batch.len());
+    for paper in response_papers {
+        let Some(request) = by_id.get(paper.paper_id.as_str()) else {
+            return Err(AppError::Validation(format!(
+                "paper keyword response contained unknown paper_id '{}'",
+                paper.paper_id
+            )));
+        };
+        if !seen.insert(paper.paper_id.as_str()) {
+            return Err(AppError::Validation(format!(
+                "paper keyword response duplicated paper_id '{}'",
+                paper.paper_id
+            )));
+        }
+        let keywords = normalize_keywords(&paper.keywords)?;
+        if keywords.is_empty() {
+            return Err(AppError::Validation(format!(
+                "paper keyword response for '{}' was empty after normalization",
+                paper.paper_id
+            )));
+        }
+        records.insert(
+            request.paper_id.clone(),
+            PaperKeywordRecord {
+                paper_id: request.paper_id.clone(),
+                title: request.title.clone(),
+                source_kind: request.source_kind.clone(),
+                keywords,
+            },
+        );
+    }
+
+    batch
+        .iter()
+        .map(|paper| {
+            records.remove(&paper.paper_id).ok_or_else(|| {
+                AppError::Validation(format!(
+                    "paper keyword response missed paper_id '{}'",
+                    paper.paper_id
+                ))
+            })
+        })
+        .collect()
+}
+
+fn build_keyword_genre_tree(
+    papers: &[PreparedPaper],
+    reduced_embeddings: &[Vec<f64>],
+    nodes: &HashMap<usize, crate::papers::cluster::WorkingNode>,
+    frontier_labels: &[usize],
+    root_label: usize,
+) -> Result<GenreTreeNode> {
+    let cluster_label_map = frontier_labels
+        .iter()
+        .enumerate()
+        .map(|(index, label)| (*label, index + 1))
+        .collect::<HashMap<_, _>>();
+    let mut root = build_keyword_tree_node(
+        root_label,
+        nodes,
+        &cluster_label_map,
+        papers,
+        reduced_embeddings,
+        true,
+    )?;
+    assign_tree_levels(&mut root);
+    Ok(root)
+}
+
+fn build_keyword_tree_node(
+    label: usize,
+    nodes: &HashMap<usize, crate::papers::cluster::WorkingNode>,
+    cluster_label_map: &HashMap<usize, usize>,
+    papers: &[PreparedPaper],
+    reduced_embeddings: &[Vec<f64>],
+    is_root: bool,
+) -> Result<GenreTreeNode> {
+    let node = nodes.get(&label).ok_or_else(|| {
+        AppError::Execution(format!(
+            "missing dendrogram node {label} while building genre tree"
+        ))
+    })?;
+    if let Some(cluster_id) = cluster_label_map.get(&label).copied() {
+        return Ok(GenreTreeNode {
+            node_id: format!("cluster-{cluster_id}"),
+            node_type: "cluster".to_string(),
+            merge_height: node.height,
+            tree_level: 0,
+            paper_count: node.leaf_indices.len(),
+            paper_ids: paper_ids_for_indices(&node.leaf_indices, papers),
+            representative_titles: representative_titles(node, papers, reduced_embeddings),
+            flat_cluster_label: Some(cluster_id),
+            genre_keywords: Vec::new(),
+            keyword_source_counts: Vec::new(),
+            children: Vec::new(),
+        });
+    }
+
+    let mut children = Vec::new();
+    if let Some(left) = node.left {
+        children.push(build_keyword_tree_node(
+            left,
+            nodes,
+            cluster_label_map,
+            papers,
+            reduced_embeddings,
+            false,
+        )?);
+    }
+    if let Some(right) = node.right {
+        children.push(build_keyword_tree_node(
+            right,
+            nodes,
+            cluster_label_map,
+            papers,
+            reduced_embeddings,
+            false,
+        )?);
+    }
+    children.sort_by(|left, right| {
+        right
+            .paper_count
+            .cmp(&left.paper_count)
+            .then_with(|| left.node_id.cmp(&right.node_id))
+    });
+
+    Ok(GenreTreeNode {
+        node_id: if is_root {
+            "root".to_string()
+        } else {
+            format!("merge-{label}")
+        },
+        node_type: if is_root {
+            "root".to_string()
+        } else {
+            "merge".to_string()
+        },
+        merge_height: node.height,
+        tree_level: 0,
+        paper_count: node.leaf_indices.len(),
+        paper_ids: paper_ids_for_indices(&node.leaf_indices, papers),
+        representative_titles: representative_titles(node, papers, reduced_embeddings),
+        flat_cluster_label: None,
+        genre_keywords: Vec::new(),
+        keyword_source_counts: Vec::new(),
+        children,
+    })
+}
+
+fn assign_tree_levels(node: &mut GenreTreeNode) -> usize {
+    if node.children.is_empty() {
+        node.tree_level = 1;
+        return 1;
+    }
+
+    let max_child_level = node
+        .children
+        .iter_mut()
+        .map(assign_tree_levels)
+        .max()
+        .unwrap_or(1);
+    node.tree_level = max_child_level + 1;
+    node.tree_level
+}
+
+async fn annotate_keyword_genre_tree(
+    client: &dyn LlmClient,
+    root: &mut GenreTreeNode,
+    paper_keywords_by_id: &HashMap<String, Vec<String>>,
+    verbosity: Verbosity,
+) -> Result<LlmUsageSummary> {
+    let max_level = root.tree_level;
+    let mut usage = LlmUsageSummary::default();
+
+    for tree_level in 1..=max_level {
+        let mut batch = Vec::<NodeKeywordRequest>::new();
+        collect_node_requests_for_level(root, tree_level, paper_keywords_by_id, &mut batch)?;
+        if batch.is_empty() {
+            continue;
+        }
+        let source_counts_by_node_id = batch
+            .iter()
+            .map(|node| (node.node_id.clone(), node.ranked_keywords.clone()))
+            .collect::<HashMap<_, _>>();
+
+        let (keywords_by_node_id, batch_usage) =
+            request_node_keywords(client, tree_level, &batch, verbosity).await?;
+        usage.merge(&batch_usage);
+        apply_node_keywords(root, &keywords_by_node_id, &source_counts_by_node_id);
+    }
+
+    Ok(usage)
+}
+
+fn collect_node_requests_for_level(
+    node: &GenreTreeNode,
+    target_level: usize,
+    paper_keywords_by_id: &HashMap<String, Vec<String>>,
+    requests: &mut Vec<NodeKeywordRequest>,
+) -> Result<()> {
+    if node.tree_level == target_level {
+        let counts = node_input_keyword_counts(node, paper_keywords_by_id)?;
+        requests.push(NodeKeywordRequest {
+            node_id: node.node_id.clone(),
+            node_type: node.node_type.clone(),
+            tree_level: target_level,
+            paper_count: node.paper_count,
+            child_node_ids: node
+                .children
+                .iter()
+                .map(|child| child.node_id.clone())
+                .collect(),
+            ranked_keywords: counts.into_iter().take(MAX_NODE_KEYWORD_INPUTS).collect(),
+        });
+        return Ok(());
+    }
+
+    for child in &node.children {
+        collect_node_requests_for_level(child, target_level, paper_keywords_by_id, requests)?;
+    }
+    Ok(())
+}
+
+fn node_input_keyword_counts(
+    node: &GenreTreeNode,
+    paper_keywords_by_id: &HashMap<String, Vec<String>>,
+) -> Result<Vec<KeywordCount>> {
+    let mut counts = BTreeMap::<String, usize>::new();
+    if node.node_type == "cluster" {
+        for paper_id in &node.paper_ids {
+            let keywords = paper_keywords_by_id.get(paper_id).ok_or_else(|| {
+                AppError::Validation(format!(
+                    "missing paper keywords for cluster paper_id '{}'",
+                    paper_id
+                ))
+            })?;
+            for keyword in keywords {
+                *counts.entry(keyword.clone()).or_default() += 1;
+            }
+        }
+    } else {
+        for child in &node.children {
+            for keyword in &child.genre_keywords {
+                *counts.entry(keyword.clone()).or_default() += 1;
+            }
+        }
+    }
+
+    let mut ranked = counts
+        .into_iter()
+        .map(|(keyword, count)| KeywordCount { keyword, count })
+        .collect::<Vec<_>>();
+    ranked.sort_by(|left, right| {
+        right
+            .count
+            .cmp(&left.count)
+            .then_with(|| left.keyword.cmp(&right.keyword))
+    });
+    if ranked.is_empty() {
+        return Err(AppError::Validation(format!(
+            "node '{}' had no source keywords",
+            node.node_id
+        )));
+    }
+    Ok(ranked)
+}
+
+async fn request_node_keywords(
+    client: &dyn LlmClient,
+    tree_level: usize,
+    batch: &[NodeKeywordRequest],
+    verbosity: Verbosity,
+) -> Result<(HashMap<String, Vec<String>>, LlmUsageSummary)> {
+    let system = "You generalize ranked keyword sets for academic paper hierarchy nodes. Return strict JSON only.";
+    let base_user = build_node_keyword_prompt(tree_level, batch)?;
+    let schema = node_keyword_response_schema();
+    let mut usage = LlmUsageSummary::default();
+    let mut user = base_user.clone();
+
+    for attempt in 1..=MAX_SEMANTIC_ATTEMPTS {
+        let mut response: crate::llm::ParsedLlmResponse<NodeKeywordResponse> =
+            call_json_with_retry(client, system, &user, &schema, MAX_JSON_ATTEMPTS).await?;
+        match validate_node_keyword_response(&response.value.nodes, batch) {
+            Ok(mapping) => {
+                usage.record_call(&response.metrics);
+                return Ok((mapping, usage));
+            }
+            Err(err) => {
+                if attempt < MAX_SEMANTIC_ATTEMPTS {
+                    response.metrics.semantic_retry_count += 1;
+                }
+                usage.record_call(&response.metrics);
+                verbosity.warn_line(
+                    "reference-genre",
+                    format!(
+                        "node keyword retry {}/{} on tree level {}: {}",
+                        attempt + 1,
+                        MAX_SEMANTIC_ATTEMPTS,
+                        tree_level,
+                        err
+                    ),
+                );
+                if attempt == MAX_SEMANTIC_ATTEMPTS {
+                    return Err(err);
+                }
+                user = format!(
+                    "{base_user}\n\nYour previous response had this issue: {err}.\nReturn JSON again. Include every node_id exactly once."
+                );
+            }
+        }
+    }
+
+    Err(AppError::Execution(format!(
+        "node keyword summarization exhausted retries on tree level {}",
+        tree_level
+    )))
+}
+
+fn build_node_keyword_prompt(tree_level: usize, batch: &[NodeKeywordRequest]) -> Result<String> {
+    let nodes = batch
+        .iter()
+        .map(|node| {
+            json!({
+                "node_id": node.node_id,
+                "node_type": node.node_type,
+                "tree_level": node.tree_level,
+                "paper_count": node.paper_count,
+                "child_node_ids": node.child_node_ids,
+                "ranked_keywords": node.ranked_keywords,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(format!(
+        "Return JSON with this exact schema:\n{{\"nodes\":[{{\"node_id\":\"...\",\"genre_keywords\":[\"...\"]}}]}}\nRules:\n- Return exactly {} node entries\n- Include every node_id exactly once\n- Produce the shortest keyword list that still captures the node\n- Keywords must be concise technical noun phrases, not sentences\n- Never return an empty keyword list\n- Use only the ranked keyword evidence provided for each node\n- No markdown\n\nSummarize tree level {}.\n\nnodes:\n{}",
+        batch.len(),
+        tree_level,
+        serde_json::to_string_pretty(&nodes).map_err(AppError::from)?
+    ))
+}
+
+fn validate_node_keyword_response(
+    response_nodes: &[NodeKeywordResponseEntry],
+    batch: &[NodeKeywordRequest],
+) -> Result<HashMap<String, Vec<String>>> {
+    if response_nodes.len() != batch.len() {
+        return Err(AppError::Validation(format!(
+            "node keyword response count mismatch: expected {}, got {}",
+            batch.len(),
+            response_nodes.len()
+        )));
+    }
+
+    let expected = batch
+        .iter()
+        .map(|node| node.node_id.as_str())
+        .collect::<HashSet<_>>();
+    let mut seen = HashSet::<&str>::with_capacity(batch.len());
+    let mut mapping = HashMap::<String, Vec<String>>::with_capacity(batch.len());
+
+    for node in response_nodes {
+        if !expected.contains(node.node_id.as_str()) {
+            return Err(AppError::Validation(format!(
+                "node keyword response contained unknown node_id '{}'",
+                node.node_id
+            )));
+        }
+        if !seen.insert(node.node_id.as_str()) {
+            return Err(AppError::Validation(format!(
+                "node keyword response duplicated node_id '{}'",
+                node.node_id
+            )));
+        }
+        let keywords = normalize_keywords(&node.genre_keywords)?;
+        if keywords.is_empty() {
+            return Err(AppError::Validation(format!(
+                "node keyword response for '{}' was empty after normalization",
+                node.node_id
+            )));
+        }
+        mapping.insert(node.node_id.clone(), keywords);
+    }
+
+    for node in batch {
+        if !mapping.contains_key(&node.node_id) {
+            return Err(AppError::Validation(format!(
+                "node keyword response missed node_id '{}'",
+                node.node_id
+            )));
+        }
+    }
+    Ok(mapping)
+}
+
+fn apply_node_keywords(
+    node: &mut GenreTreeNode,
+    keywords_by_node_id: &HashMap<String, Vec<String>>,
+    source_counts_by_node_id: &HashMap<String, Vec<KeywordCount>>,
+) {
+    if let Some(keywords) = keywords_by_node_id.get(&node.node_id) {
+        node.genre_keywords.clone_from(keywords);
+    }
+    if let Some(source_counts) = source_counts_by_node_id.get(&node.node_id) {
+        node.keyword_source_counts = source_counts.clone();
+    }
+    for child in &mut node.children {
+        apply_node_keywords(child, keywords_by_node_id, source_counts_by_node_id);
+    }
+}
+
+fn write_report_artifacts(report: &ReferenceGenreTreeReport, verbosity: Verbosity) -> Result<()> {
+    verbosity.stage_line(
+        "reference-genre",
+        format!(
+            "writing genre tree artifacts to {}",
+            report.output_dir.display()
+        ),
+    );
+    let paper_keywords_payload = json!({
+        "provider": report.genre_provider,
+        "model": report.genre_model,
+        "papers": report.paper_keywords,
+    });
+    fs::write(
+        &report.paper_keywords_path,
+        serde_json::to_string_pretty(&paper_keywords_payload).map_err(AppError::from)?,
+    )?;
+    fs::write(
+        &report.json_path,
+        serde_json::to_string_pretty(report).map_err(AppError::from)?,
+    )?;
+    fs::write(&report.markdown_path, render_report_markdown(report))?;
+    Ok(())
+}
+
+fn render_report_markdown(report: &ReferenceGenreTreeReport) -> String {
+    let mut lines = vec![
+        "# Rust Keyword Genre Tree".to_string(),
+        String::new(),
+        format!("- Manifest: `{}`", report.manifest_path.display()),
+        format!("- Test set: `{}`", report.set_id),
+        format!("- Embedding provider: `{}`", report.embedding_provider),
+        format!("- Embedding model: `{}`", report.embedding_model),
+        format!("- Genre provider: `{}`", report.genre_provider),
+        format!("- Genre model: `{}`", report.genre_model),
+        format!("- Transform: `{}`", report.transform),
+        format!("- Linkage: `{}`", report.linkage),
+        format!("- Distance metric: `{}`", report.distance_metric),
+        format!("- Embedding strategy: `{}`", report.embedding_strategy),
+        format!("- Max chunk chars: {}", report.max_chunk_chars),
+        format!("- Papers: {}", report.paper_count),
+        format!("- Flat clusters: {}", report.flat_cluster_count),
+        format!("- Adjusted Rand Index: {:.4}", report.ari),
+        format!("- Normalized Mutual Information: {:.4}", report.nmi),
+        format!(
+            "- Paper keyword batch size: {}",
+            report.paper_keyword_batch_size
+        ),
+        format!("- Tree levels: {}", report.tree_level_count),
+        String::new(),
+        "## Genre Tree".to_string(),
+        String::new(),
+    ];
+    append_tree_lines(&mut lines, &report.tree, 0);
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+fn append_tree_lines(lines: &mut Vec<String>, node: &GenreTreeNode, depth: usize) {
+    let indent = "  ".repeat(depth);
+    let label = match node.node_type.as_str() {
+        "root" => format!("Root: {}", render_genre_keywords(node)),
+        "cluster" => format!(
+            "Cluster {}: {}",
+            node.flat_cluster_label.unwrap_or_default(),
+            render_genre_keywords(node)
+        ),
+        _ => format!("Merge {}: {}", node.node_id, render_genre_keywords(node)),
+    };
+    lines.push(format!(
+        "{indent}- {label} [{} paper(s), level {}, height {:.4}]",
+        node.paper_count, node.tree_level, node.merge_height
+    ));
+    if !node.representative_titles.is_empty() {
+        lines.push(format!(
+            "{indent}  representative titles: {}",
+            node.representative_titles.join(" | ")
+        ));
+    }
+    if !node.keyword_source_counts.is_empty() {
+        let preview = node
+            .keyword_source_counts
+            .iter()
+            .take(MAX_MARKDOWN_KEYWORD_COUNTS)
+            .map(|entry| format!("{} ({})", entry.keyword, entry.count))
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!("{indent}  source keywords: {preview}"));
+    }
+    for child in &node.children {
+        append_tree_lines(lines, child, depth + 1);
+    }
+}
+
+fn render_genre_keywords(node: &GenreTreeNode) -> String {
+    if node.genre_keywords.is_empty() {
+        "(unlabeled)".to_string()
+    } else {
+        node.genre_keywords.join(", ")
+    }
+}
+
+fn paper_ids_for_indices(indices: &[usize], papers: &[PreparedPaper]) -> Vec<String> {
+    let mut items = indices
+        .iter()
+        .map(|index| {
+            (
+                papers[*index].title.to_ascii_lowercase(),
+                papers[*index].paper_id.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    items.sort();
+    items.into_iter().map(|(_, paper_id)| paper_id).collect()
+}
+
+fn representative_titles(
+    node: &crate::papers::cluster::WorkingNode,
+    papers: &[PreparedPaper],
+    embeddings: &[Vec<f64>],
+) -> Vec<String> {
+    let centroid = node
+        .leaf_indices
+        .iter()
+        .fold(vec![0.0; embeddings[0].len()], |mut acc, index| {
+            for (slot, value) in acc.iter_mut().zip(embeddings[*index].iter()) {
+                *slot += *value;
+            }
+            acc
+        })
+        .into_iter()
+        .map(|value| value / node.leaf_indices.len() as f64)
+        .collect::<Vec<_>>();
+    let mut ranked = node
+        .leaf_indices
+        .iter()
+        .map(|index| {
+            (
+                euclidean_distance(&embeddings[*index], &centroid),
+                papers[*index].title.to_ascii_lowercase(),
+                papers[*index].paper_id.clone(),
+                papers[*index].title.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_by(|left, right| {
+        left.0
+            .total_cmp(&right.0)
+            .then_with(|| left.1.cmp(&right.1))
+            .then_with(|| left.2.cmp(&right.2))
+    });
+    ranked
+        .into_iter()
+        .take(MAX_SAMPLE_TITLES)
+        .map(|(_, _, _, title)| title)
+        .collect()
+}
+
+fn euclidean_distance(left: &[f64], right: &[f64]) -> f64 {
+    left.iter()
+        .zip(right.iter())
+        .map(|(a, b)| {
+            let delta = a - b;
+            delta * delta
+        })
+        .sum::<f64>()
+        .sqrt()
+}
+
+fn normalize_keywords(raw_keywords: &[String]) -> Result<Vec<String>> {
+    if raw_keywords.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut seen = HashSet::<String>::new();
+    let mut keywords = Vec::new();
+    for raw in raw_keywords {
+        let keyword = raw
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase();
+        if !keyword.is_empty() && seen.insert(keyword.clone()) {
+            keywords.push(keyword);
+        }
+    }
+    Ok(keywords)
+}
+
+fn paper_keyword_response_schema() -> JsonResponseSchema {
+    JsonResponseSchema::new(
+        "reference_paper_keywords",
+        json!({
+            "type": "object",
+            "properties": {
+                "papers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "paper_id": {"type": "string"},
+                            "keywords": {
+                                "type": "array",
+                                "items": {"type": "string"}
+                            }
+                        },
+                        "required": ["paper_id", "keywords"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["papers"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn node_keyword_response_schema() -> JsonResponseSchema {
+    JsonResponseSchema::new(
+        "reference_node_keywords",
+        json!({
+            "type": "object",
+            "properties": {
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "node_id": {"type": "string"},
+                            "genre_keywords": {
+                                "type": "array",
+                                "items": {"type": "string"}
+                            }
+                        },
+                        "required": ["node_id", "genre_keywords"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["nodes"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn extract_abstract_text(value: &str) -> Option<String> {
+    if value.trim().is_empty() {
+        return None;
+    }
+
+    let lines = value.lines().map(str::trim).collect::<Vec<_>>();
+    for (index, line) in lines.iter().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+
+        if let Some(body) = abstract_inline_regex()
+            .captures(line)
+            .and_then(|captures| captures.name("body"))
+            .map(|body| body.as_str().trim().to_string())
+        {
+            return consume_abstract_lines(
+                std::iter::once(body).chain(lines[index + 1..].iter().map(|line| line.to_string())),
+            );
+        }
+
+        if abstract_heading_regex().is_match(line) {
+            return consume_abstract_lines(lines[index + 1..].iter().map(|line| line.to_string()));
+        }
+    }
+    None
+}
+
+fn consume_abstract_lines<I>(lines: I) -> Option<String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut collected = Vec::new();
+    for line in lines {
+        let stripped = line.trim();
+        if stripped.is_empty() {
+            if !collected.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if section_heading_regex().is_match(stripped) {
+            break;
+        }
+        collected.push(stripped.to_string());
+    }
+
+    let abstract_text = collected.join(" ");
+    let abstract_text = abstract_text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!abstract_text.is_empty()).then_some(abstract_text)
+}
+
+fn abstract_heading_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"(?i)^\s*abstract\s*[:.]?\s*$").expect("valid abstract regex"))
+}
+
+fn abstract_inline_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r"(?i)^\s*abstract\s*[:.\-]?\s+(?P<body>.+)$")
+            .expect("valid abstract inline regex")
+    })
+}
+
+fn section_heading_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r"(?i)^\s*(?:\d+(?:\.\d+)*)?\s*(?:introduction|keywords|index terms|related work|background|method(?:s)?|materials?|results?|discussion|experiments?|evaluation|conclusion|references)\s*[:.]?\s*$",
+        )
+        .expect("valid section heading regex")
+    })
+}
+
+fn default_output_dir(set_id: &str, options: &ReferenceGenreTreeOptions) -> Result<PathBuf> {
+    Ok(shared_cache_root()?
+        .join(set_id)
+        .join(DEFAULT_OUTPUT_SUBDIR)
+        .join(format!(
+            "{}__{}",
+            slugify_path_segment(provider_name(options.embedding_provider)),
+            slugify_path_segment(&options.embedding_model)
+        )))
+}
+
+fn slugify_path_segment(input: &str) -> String {
+    let mut slug = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+            slug.push(ch);
+        } else {
+            slug.push('-');
+        }
+    }
+    slug.trim_matches('-').to_string()
+}
+
+fn provider_name(provider: LlmProvider) -> &'static str {
+    match provider {
+        LlmProvider::Openai => "openai",
+        LlmProvider::Ollama => "ollama",
+        LlmProvider::Gemini => "gemini",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        GenreTreeNode, KeywordCount, NodeKeywordRequest, NodeKeywordResponseEntry,
+        PaperKeywordRequest, PaperKeywordResponseEntry, assign_tree_levels, extract_abstract_text,
+        normalize_keywords, render_report_markdown, validate_node_keyword_response,
+        validate_paper_keyword_response,
+    };
+    use crate::llm::LlmUsageSummary;
+    use std::path::PathBuf;
+
+    #[test]
+    fn extracts_abstract_after_heading() {
+        let text = "Title\n\nAbstract\nThis is the abstract.\nIt continues.\n\nIntroduction\nBody";
+        assert_eq!(
+            extract_abstract_text(text).as_deref(),
+            Some("This is the abstract. It continues.")
+        );
+    }
+
+    #[test]
+    fn extracts_inline_abstract() {
+        let text = "Abstract: This is the abstract.\nSecond sentence.\n1 Introduction\nBody";
+        assert_eq!(
+            extract_abstract_text(text).as_deref(),
+            Some("This is the abstract. Second sentence.")
+        );
+    }
+
+    #[test]
+    fn assigns_tree_levels_bottom_up() {
+        let mut node = GenreTreeNode {
+            node_id: "root".to_string(),
+            node_type: "root".to_string(),
+            merge_height: 1.0,
+            tree_level: 0,
+            paper_count: 4,
+            paper_ids: Vec::new(),
+            representative_titles: Vec::new(),
+            flat_cluster_label: None,
+            genre_keywords: Vec::new(),
+            keyword_source_counts: Vec::new(),
+            children: vec![
+                GenreTreeNode {
+                    node_id: "cluster-1".to_string(),
+                    node_type: "cluster".to_string(),
+                    merge_height: 0.0,
+                    tree_level: 0,
+                    paper_count: 2,
+                    paper_ids: Vec::new(),
+                    representative_titles: Vec::new(),
+                    flat_cluster_label: Some(1),
+                    genre_keywords: Vec::new(),
+                    keyword_source_counts: Vec::new(),
+                    children: Vec::new(),
+                },
+                GenreTreeNode {
+                    node_id: "merge-9".to_string(),
+                    node_type: "merge".to_string(),
+                    merge_height: 0.5,
+                    tree_level: 0,
+                    paper_count: 2,
+                    paper_ids: Vec::new(),
+                    representative_titles: Vec::new(),
+                    flat_cluster_label: None,
+                    genre_keywords: Vec::new(),
+                    keyword_source_counts: Vec::new(),
+                    children: vec![GenreTreeNode {
+                        node_id: "cluster-2".to_string(),
+                        node_type: "cluster".to_string(),
+                        merge_height: 0.0,
+                        tree_level: 0,
+                        paper_count: 2,
+                        paper_ids: Vec::new(),
+                        representative_titles: Vec::new(),
+                        flat_cluster_label: Some(2),
+                        genre_keywords: Vec::new(),
+                        keyword_source_counts: Vec::new(),
+                        children: Vec::new(),
+                    }],
+                },
+            ],
+        };
+
+        assert_eq!(assign_tree_levels(&mut node), 3);
+        assert_eq!(node.tree_level, 3);
+        assert_eq!(node.children[0].tree_level, 1);
+        assert_eq!(node.children[1].tree_level, 2);
+    }
+
+    #[test]
+    fn validates_paper_keyword_response_against_batch() {
+        let batch = vec![
+            PaperKeywordRequest {
+                paper_id: "p1".to_string(),
+                title: "Paper 1".to_string(),
+                source_kind: "pdf_abstract".to_string(),
+                text: "abstract".to_string(),
+            },
+            PaperKeywordRequest {
+                paper_id: "p2".to_string(),
+                title: "Paper 2".to_string(),
+                source_kind: "title_fallback".to_string(),
+                text: "title".to_string(),
+            },
+        ];
+        let response = vec![
+            PaperKeywordResponseEntry {
+                paper_id: "p1".to_string(),
+                keywords: vec!["Graph Learning".to_string(), "graph learning".to_string()],
+            },
+            PaperKeywordResponseEntry {
+                paper_id: "p2".to_string(),
+                keywords: vec!["Optimization".to_string()],
+            },
+        ];
+
+        let records =
+            validate_paper_keyword_response(&response, &batch).expect("response should validate");
+        assert_eq!(records[0].keywords, vec!["graph learning"]);
+        assert_eq!(records[1].source_kind, "title_fallback");
+    }
+
+    #[test]
+    fn rejects_unknown_node_keyword_response_ids() {
+        let batch = vec![NodeKeywordRequest {
+            node_id: "cluster-1".to_string(),
+            node_type: "cluster".to_string(),
+            tree_level: 1,
+            paper_count: 2,
+            child_node_ids: Vec::new(),
+            ranked_keywords: vec![KeywordCount {
+                keyword: "graph learning".to_string(),
+                count: 2,
+            }],
+        }];
+        let response = vec![NodeKeywordResponseEntry {
+            node_id: "cluster-99".to_string(),
+            genre_keywords: vec!["graph learning".to_string()],
+        }];
+        let err = validate_node_keyword_response(&response, &batch).expect_err("unknown ids fail");
+        assert!(err.to_string().contains("unknown node_id"));
+    }
+
+    #[test]
+    fn normalize_keywords_dedupes_case_insensitively() {
+        let normalized = normalize_keywords(&[
+            "Graph Learning".to_string(),
+            " graph   learning ".to_string(),
+            "Optimization".to_string(),
+        ])
+        .expect("keywords normalize");
+        assert_eq!(normalized, vec!["graph learning", "optimization"]);
+    }
+
+    #[test]
+    fn markdown_render_includes_genre_keywords() {
+        let report = super::ReferenceGenreTreeReport {
+            manifest_path: PathBuf::from("assets/testsets/demo.toml"),
+            output_dir: PathBuf::from("/tmp/out"),
+            paper_keywords_path: PathBuf::from("/tmp/out/paper_keywords.json"),
+            json_path: PathBuf::from("/tmp/out/genre_tree.json"),
+            markdown_path: PathBuf::from("/tmp/out/genre_tree.md"),
+            set_id: "demo".to_string(),
+            embedding_provider: "openai".to_string(),
+            embedding_model: "text-embedding-3-large".to_string(),
+            genre_provider: "openai".to_string(),
+            genre_model: "gpt-4o-mini".to_string(),
+            transform: "fast-umap-10".to_string(),
+            linkage: "ward".to_string(),
+            distance_metric: "euclidean".to_string(),
+            embedding_strategy: "cleaned-prose-chunked-mean-pool-v1".to_string(),
+            max_chunk_chars: 4000,
+            paper_count: 4,
+            flat_cluster_count: 2,
+            ari: 0.2,
+            nmi: 0.3,
+            tree_level_count: 2,
+            paper_keyword_batch_size: 20,
+            embedding_usage: LlmUsageSummary::default(),
+            paper_keyword_usage: LlmUsageSummary::default(),
+            node_keyword_usage: LlmUsageSummary::default(),
+            paper_keywords: Vec::new(),
+            tree: GenreTreeNode {
+                node_id: "root".to_string(),
+                node_type: "root".to_string(),
+                merge_height: 1.0,
+                tree_level: 2,
+                paper_count: 4,
+                paper_ids: Vec::new(),
+                representative_titles: vec!["Paper A".to_string()],
+                flat_cluster_label: None,
+                genre_keywords: vec!["machine learning".to_string()],
+                keyword_source_counts: vec![KeywordCount {
+                    keyword: "graph learning".to_string(),
+                    count: 2,
+                }],
+                children: Vec::new(),
+            },
+        };
+
+        let rendered = render_report_markdown(&report);
+        assert!(rendered.contains("Root: machine learning"));
+        assert!(rendered.contains("source keywords: graph learning (2)"));
+    }
+}

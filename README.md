@@ -148,11 +148,29 @@ cargo run -p syp -- \
   --linkage ward
 ```
 
+Build a Rust keyword genre tree over the same clustered reference set:
+```bash
+cargo run -p syp -- \
+  --llm-provider openai \
+  --llm-model gpt-5.4 \
+  --llm-base-url https://api.openai.com/v1 \
+  --api-key-env SYP_API_KEY \
+  --embedding-provider openai \
+  --embedding-model text-embedding-3-large \
+  --embedding-base-url https://api.openai.com/v1 \
+  --embedding-api-key-env SYP_EMBEDDING_API_KEY \
+  reference genre-tree \
+  --manifest assets/testsets/scijudgebench-diverse.toml \
+  --cluster-count 16 \
+  --linkage ward
+```
+
 ## Core Flags
 - `init [-f|--force]` create default XDG config file  
 - `extract-text [--page-cutoff <u8>] [--extractor <auto|pdf-oxide|pdftotext>] [-v|-vv] <PDF...>` extract text directly  
 - `reference index [--manifest <PATH>] [--force]` sync a curated manifest into the DuckDB reference index for embedding-guided taxonomy
 - `reference cluster [--manifest <PATH>] [--cluster-count <usize>] [--linkage <average|complete|single|ward>] [--output-dir <PATH>]` extract the full materialized test-set PDFs, clean and chunk prose like the Python experiment, cache pooled per-paper embeddings under the output directory, pick the best of 3 `fast-umap` 10D reductions against the labeled benchmark objective, and write `cluster_tree.md` plus `cluster_tree.json`
+- `reference genre-tree [--manifest <PATH>] [--cluster-count <usize>] [--linkage <average|complete|single|ward>] [--paper-keyword-batch-size <usize>] [--output-dir <PATH>]` reuse the Rust reference clustering pipeline, extract per-paper keywords from PDF-detected abstracts or title fallback, summarize flat clusters and merges bottom-up into generalized keyword genres, and write `paper_keywords.json`, `genre_tree.json`, and `genre_tree.md`
 - `session|ses resume [RUN_ID]` list saved sessions and prompt for a choice when `RUN_ID` is omitted, or resume a specific run id from the XDG cache state directory
 - `session|ses review [RUN_ID]` display the synthesized category tree for a completed saved session
 - `session|ses list|ls` print saved sessions for the current workspace
@@ -204,6 +222,7 @@ Use `session resume --quiet` if you only want the exit status without the progre
 - `uv run --project python paperfetch materialize assets/testsets/scijudgebench-diverse.toml` downloads the selected arXiv PDFs plus manifest/state metadata into the shared repo-relative cache from `dev.toml` (`.cache/sortyourpapers/testsets/` by default).
 - `uv run --project python paperfetch export assets/testsets/scijudgebench-diverse.toml ./tmp/scijudgebench` copies the cached PDFs into a local directory for runs or manual inspection.
 - `cargo run -p syp -- --embedding-provider openai --embedding-model text-embedding-3-large --embedding-base-url https://api.openai.com/v1 --embedding-api-key-env SYP_EMBEDDING_API_KEY reference cluster --manifest assets/testsets/scijudgebench-diverse.toml --linkage ward` runs the Rust-side clustering parity experiment on the materialized test set, cleans full-PDF prose into chunked mean-pooled embeddings, searches 3 `fast-umap` reductions before Ward clustering, caches pooled embeddings in `reference_embeddings.json`, and writes `cluster_tree.md` plus `cluster_tree.json` under the shared cache.
+- `cargo run -p syp -- --llm-provider openai --llm-model gpt-5.4 --llm-base-url https://api.openai.com/v1 --api-key-env SYP_API_KEY --embedding-provider openai --embedding-model text-embedding-3-large --embedding-base-url https://api.openai.com/v1 --embedding-api-key-env SYP_EMBEDDING_API_KEY reference genre-tree --manifest assets/testsets/scijudgebench-diverse.toml --linkage ward` runs the Rust-side keyword genre-tree experiment on top of the parity clustering path, extracts per-paper keywords from abstracts or title fallback, summarizes keyword genres bottom-up over the Ward tree, and writes `paper_keywords.json`, `genre_tree.json`, and `genre_tree.md` under the shared cache.
 - `uv run --project python --extra analysis python python/scripts/analyze_scijudgebench_embeddings.py` materializes the committed diverse set, cleans PDF prose for chunked mean-pooled embeddings, builds a separate topic-model text view for LDA, benchmarks density, graph, centroid, hierarchical, and mixture clustering methods across raw/PCA/UMAP spaces, and writes dual-leaderboard analysis artifacts under the shared test-set cache.
 - `uv run --project python --extra analysis python python/scripts/build_genre_tree.py` reuses the cleaned corpus pipeline, runs the fixed best agglomerative setup on `umap_10`, extracts per-paper keywords from detected PDF abstracts or title fallback, summarizes keyword sets bottom-up from flat clusters to the root, and writes `paper_keywords.json`, `genre_tree.json`, `genre_tree.md`, and a browsable `genre_folders/` directory under the analysis cache.
 - `uv run --project python --extra analysis python python/scripts/render_embedding_cluster_vis.py <analysis-dir>` turns the saved best cluster assignments into a static `markmap`-based `vis.html` for browsing cluster membership by paper title.

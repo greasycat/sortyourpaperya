@@ -79,6 +79,7 @@ pub struct ReferenceArgs {
 pub enum ReferenceCommands {
     Index(ReferenceIndexArgs),
     Cluster(ReferenceClusterArgs),
+    GenreTree(ReferenceGenreTreeArgs),
 }
 
 #[derive(Debug, Args)]
@@ -103,6 +104,24 @@ pub struct ReferenceClusterArgs {
 
     #[arg(long)]
     pub output_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct ReferenceGenreTreeArgs {
+    #[arg(long)]
+    pub manifest: Option<PathBuf>,
+
+    #[arg(long, default_value_t = DEFAULT_REFERENCE_CLUSTER_COUNT)]
+    pub cluster_count: usize,
+
+    #[arg(long, value_enum, default_value_t = ClusterLinkage::Ward)]
+    pub linkage: ClusterLinkage,
+
+    #[arg(long)]
+    pub output_dir: Option<PathBuf>,
+
+    #[arg(long, default_value_t = 20)]
+    pub paper_keyword_batch_size: usize,
 }
 
 #[derive(Debug, Subcommand)]
@@ -547,6 +566,7 @@ mod tests {
                     assert!(index.force);
                 }
                 ReferenceCommands::Cluster(_) => panic!("expected reference index command"),
+                ReferenceCommands::GenreTree(_) => panic!("expected reference index command"),
             },
             other => panic!("expected reference index command, got {other:?}"),
         }
@@ -580,6 +600,42 @@ mod tests {
                     assert_eq!(cluster.output_dir, Some("tmp/rust-cluster".into()));
                 }
                 other => panic!("expected reference cluster command, got {other:?}"),
+            },
+            other => panic!("expected reference command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_reference_genre_tree_subcommand() {
+        let cli = Cli::parse_from([
+            "syp",
+            "reference",
+            "genre-tree",
+            "--manifest",
+            "assets/testsets/scijudgebench-diverse.toml",
+            "--cluster-count",
+            "16",
+            "--linkage",
+            "ward",
+            "--output-dir",
+            "tmp/rust-genre-tree",
+            "--paper-keyword-batch-size",
+            "12",
+        ]);
+
+        match cli.command {
+            Some(Commands::Reference(args)) => match args.command {
+                ReferenceCommands::GenreTree(genre_tree) => {
+                    assert_eq!(
+                        genre_tree.manifest,
+                        Some("assets/testsets/scijudgebench-diverse.toml".into())
+                    );
+                    assert_eq!(genre_tree.cluster_count, 16);
+                    assert_eq!(genre_tree.linkage, ClusterLinkage::Ward);
+                    assert_eq!(genre_tree.output_dir, Some("tmp/rust-genre-tree".into()));
+                    assert_eq!(genre_tree.paper_keyword_batch_size, 12);
+                }
+                other => panic!("expected reference genre-tree command, got {other:?}"),
             },
             other => panic!("expected reference command, got {other:?}"),
         }
