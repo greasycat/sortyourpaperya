@@ -16,8 +16,8 @@ from .clustering import (
 from .dataset import DEFAULT_MAX_EMBEDDING_CHARS, build_analysis_corpus, extract_pdf_text
 from .embeddings import EmbeddingClientConfig, EmbeddingArtifacts, embed_documents
 from .genre_tree import (
-    DEFAULT_GENRE_LEVELS,
     DEFAULT_GENRE_MODEL,
+    DEFAULT_PAPER_KEYWORD_BATCH_SIZE,
     GenreTreeRunResult,
     render_genre_tree_text,
     run_genre_tree_analysis,
@@ -44,8 +44,8 @@ __all__ = [
     "CURRENT_BEST_AGGLOMERATIVE_LINKAGE",
     "CURRENT_BEST_AGGLOMERATIVE_TRANSFORM_NAME",
     "DEFAULT_MAX_EMBEDDING_CHARS",
-    "DEFAULT_GENRE_LEVELS",
     "DEFAULT_GENRE_MODEL",
+    "DEFAULT_PAPER_KEYWORD_BATCH_SIZE",
     "EmbeddingArtifacts",
     "EmbeddingClientConfig",
     "GenreLabelClientConfig",

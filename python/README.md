@@ -28,13 +28,12 @@ The analysis script reads these environment variables:
 - `SYP_ANALYSIS_FORCE_DOWNLOAD` (optional boolean)
 - `SYP_ANALYSIS_MAX_EMBEDDING_CHARS` (optional integer preview cap for stored cleaned prose, default `24000`)
 - `SYP_ANALYSIS_MAX_EMBEDDING_CHUNK_CHARS` (optional integer chunk size for embedding requests, default `4000`)
-- `SYP_ANALYSIS_LDA_TOPICS` (optional integer, default `4`)
 - `SYP_ANALYSIS_CLUSTERING_PROFILE` (optional `full|fast`, default `full`)
 - `SYP_ANALYSIS_FINE_GRAINED_CLUSTER_RANGE` (optional `LOW,HIGH`, default `6,16`)
 - `SYP_API_KEY` (used as the default genre-labeling API key)
 - `SYP_ANALYSIS_GENRE_MODEL` (optional genre-label model, default `gpt-4o-mini`)
 - `SYP_ANALYSIS_GENRE_BASE_URL` (optional override for the genre-label OpenAI-compatible endpoint)
 - `SYP_ANALYSIS_GENRE_API_KEY` (optional override for the genre-label API key)
-- `SYP_ANALYSIS_GENRE_LEVELS` (optional labeled split depth, default `3`)
+- `SYP_ANALYSIS_PAPER_KEYWORD_BATCH_SIZE` (optional integer, default `20`)
 
-`build_genre_tree.py` writes the final labeled hierarchy as `genre_tree.md` in the selected analysis output directory after one whole-tree prompt over the visible level-`N` hierarchy.
+`build_genre_tree.py` writes `paper_keywords.json`, `genre_tree.json`, and `genre_tree.md` in the selected analysis output directory after extracting paper keywords from PDF abstracts or title fallback and summarizing cluster keywords bottom-up from the agglomerative flat clusters to the root.

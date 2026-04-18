@@ -4,9 +4,9 @@ import os
 from pathlib import Path
 
 from syp_paperfetch.analysis import (
-    DEFAULT_GENRE_LEVELS,
     DEFAULT_GENRE_MODEL,
     DEFAULT_MAX_EMBEDDING_CHARS,
+    DEFAULT_PAPER_KEYWORD_BATCH_SIZE,
     EmbeddingClientConfig,
     GenreLabelClientConfig,
     run_genre_tree_analysis,
@@ -17,7 +17,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST_PATH = REPO_ROOT / "assets" / "testsets" / "scijudgebench-diverse.toml"
 DEFAULT_FORCE_DOWNLOAD = False
 DEFAULT_MAX_EMBEDDING_CHUNK_CHARS = 4_000
-DEFAULT_LDA_TOPICS = 4
 
 
 def main() -> None:
@@ -50,9 +49,11 @@ def main() -> None:
         max_embedding_chars=int(
             os.environ.get("SYP_ANALYSIS_MAX_EMBEDDING_CHARS", str(DEFAULT_MAX_EMBEDDING_CHARS))
         ),
-        lda_topics=int(os.environ.get("SYP_ANALYSIS_LDA_TOPICS", str(DEFAULT_LDA_TOPICS))),
-        genre_levels=int(
-            os.environ.get("SYP_ANALYSIS_GENRE_LEVELS", str(DEFAULT_GENRE_LEVELS))
+        paper_keyword_batch_size=int(
+            os.environ.get(
+                "SYP_ANALYSIS_PAPER_KEYWORD_BATCH_SIZE",
+                str(DEFAULT_PAPER_KEYWORD_BATCH_SIZE),
+            )
         ),
     )
 
