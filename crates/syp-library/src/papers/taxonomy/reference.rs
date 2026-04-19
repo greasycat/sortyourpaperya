@@ -66,7 +66,11 @@ pub async fn collect_reference_evidence(
 
     let mut usage = LlmUsageSummary::default();
     let db = PaperDb::open_default().map_err(map_paperdb_error)?;
-    let model_id = embedding_model_id(options.embedding.provider, options.embedding.model.clone());
+    let model_id = embedding_model_id(
+        options.embedding.provider,
+        options.embedding.model.clone(),
+        options.embedding.base_url.as_deref(),
+    );
     let manifest = load_manifest_from_path(&options.reference_manifest_path)?;
     let client = build_embedding_client(&build_embedding_config(
         options.embedding.provider,
@@ -138,7 +142,7 @@ pub async fn collect_reference_evidence(
 
     for paper in papers {
         let Some(embedding) = db
-            .get_embedding(&paper.file_id, &model_id.provider, &model_id.model)
+            .get_embedding(&paper.file_id, &model_id.provider, model_id.storage_model())
             .map_err(map_paperdb_error)?
         else {
             continue;
@@ -211,7 +215,11 @@ pub async fn index_reference_manifest(
     let reference_set = build_reference_set_input(&manifest, &manifest_path)?;
     let db_path = PaperDb::default_path().map_err(map_paperdb_error)?;
     let db = PaperDb::open(&db_path).map_err(map_paperdb_error)?;
-    let model_id = embedding_model_id(options.provider, options.model.clone());
+    let model_id = embedding_model_id(
+        options.provider,
+        options.model.clone(),
+        options.base_url.as_deref(),
+    );
     let client = build_embedding_client(&build_embedding_config(
         options.provider,
         options.model.clone(),

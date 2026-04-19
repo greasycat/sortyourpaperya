@@ -7,7 +7,11 @@ pub(super) async fn prepare_embedding_runtime(
     verbosity: crate::terminal::Verbosity,
 ) -> Result<(PlacementEmbeddingRuntime, LlmUsageSummary)> {
     let db = PaperDb::open_default().map_err(map_paperdb_error)?;
-    let model_id = embedding_model_id(options.provider, options.model.clone());
+    let model_id = embedding_model_id(
+        options.provider,
+        options.model.clone(),
+        options.base_url.as_deref(),
+    );
     let manifest = load_manifest_from_path(&options.reference_manifest_path)?;
     let reference_set = PreparedReferenceSetInput {
         set_id: manifest.set_id.clone(),
@@ -82,7 +86,7 @@ pub(super) async fn prepare_embedding_runtime(
     let paper_embeddings = papers
         .iter()
         .filter_map(|paper| {
-            db.get_embedding(&paper.file_id, &model_id.provider, &model_id.model)
+            db.get_embedding(&paper.file_id, &model_id.provider, model_id.storage_model())
                 .map_err(map_paperdb_error)
                 .transpose()
                 .map(|record| record.map(|record| (paper.file_id.clone(), record.embedding)))

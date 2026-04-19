@@ -37,15 +37,36 @@ pub enum PaperDbError {
 pub struct EmbeddingModelId {
     pub provider: String,
     pub model: String,
+    storage_model: String,
 }
 
 impl EmbeddingModelId {
     #[must_use]
     pub fn new(provider: impl Into<String>, model: impl Into<String>) -> Self {
+        let model = model.into();
+        Self {
+            provider: provider.into(),
+            storage_model: model.clone(),
+            model,
+        }
+    }
+
+    #[must_use]
+    pub fn with_storage_model(
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        storage_model: impl Into<String>,
+    ) -> Self {
         Self {
             provider: provider.into(),
             model: model.into(),
+            storage_model: storage_model.into(),
         }
+    }
+
+    #[must_use]
+    pub fn storage_model(&self) -> &str {
+        &self.storage_model
     }
 }
 
@@ -541,7 +562,7 @@ impl PaperDb {
             WHERE set_id = ? AND provider = ? AND model = ?
             "#,
         )?;
-        let mut rows = stmt.query(params![set_id, model_id.provider, model_id.model])?;
+        let mut rows = stmt.query(params![set_id, model_id.provider, model_id.storage_model()])?;
 
         if let Some(row) = rows.next()? {
             return Ok(Some(ReferenceSetRecord {
@@ -665,11 +686,15 @@ impl PaperDb {
             result.papers_upserted += 1;
             plans.push(PaperSyncPlan::new(
                 prepared,
-                self.get_embedding(&prepared.paper.file_id, &model_id.provider, &model_id.model)?,
+                self.get_embedding(
+                    &prepared.paper.file_id,
+                    &model_id.provider,
+                    model_id.storage_model(),
+                )?,
                 self.get_stored_paper_chunks(
                     &prepared.paper.file_id,
                     &model_id.provider,
-                    &model_id.model,
+                    model_id.storage_model(),
                 )?,
                 &mut result,
             )?);
@@ -819,13 +844,13 @@ impl PaperDb {
                     &set.set_id,
                     &prepared.paper.paper_id,
                     &model_id.provider,
-                    &model_id.model,
+                    model_id.storage_model(),
                 )?,
                 self.get_stored_reference_chunks(
                     &set.set_id,
                     &prepared.paper.paper_id,
                     &model_id.provider,
-                    &model_id.model,
+                    model_id.storage_model(),
                 )?,
                 &mut result,
             )?);
@@ -908,7 +933,7 @@ impl PaperDb {
             WHERE rp.provider = ? AND rp.model = ?
             "#,
         )?;
-        let mut rows = stmt.query(params![model_id.provider, model_id.model])?;
+        let mut rows = stmt.query(params![model_id.provider, model_id.storage_model()])?;
         let mut matches = Vec::new();
 
         while let Some(row) = rows.next()? {
@@ -1006,7 +1031,7 @@ impl PaperDb {
             params![
                 file_id,
                 model_id.provider,
-                model_id.model,
+                model_id.storage_model(),
                 i64::try_from(vector.dimensions()).map_err(|_| {
                     PaperDbError::Config("embedding dimensions exceeded i64 range".to_string())
                 })?,
@@ -1045,7 +1070,7 @@ impl PaperDb {
                 set_id,
                 paper_id,
                 model_id.provider,
-                model_id.model,
+                model_id.storage_model(),
                 i64::try_from(vector.dimensions()).map_err(|_| {
                     PaperDbError::Config("embedding dimensions exceeded i64 range".to_string())
                 })?,
@@ -1062,19 +1087,19 @@ impl PaperDb {
     fn delete_reference_rows(&self, set_id: &str, model_id: &EmbeddingModelId) -> Result<()> {
         self.conn.execute(
             "DELETE FROM reference_embedding_chunks WHERE set_id = ? AND provider = ? AND model = ?",
-            params![set_id, model_id.provider, model_id.model],
+            params![set_id, model_id.provider, model_id.storage_model()],
         )?;
         self.conn.execute(
             "DELETE FROM reference_embeddings WHERE set_id = ? AND provider = ? AND model = ?",
-            params![set_id, model_id.provider, model_id.model],
+            params![set_id, model_id.provider, model_id.storage_model()],
         )?;
         self.conn.execute(
             "DELETE FROM reference_papers WHERE set_id = ? AND provider = ? AND model = ?",
-            params![set_id, model_id.provider, model_id.model],
+            params![set_id, model_id.provider, model_id.storage_model()],
         )?;
         self.conn.execute(
             "DELETE FROM reference_sets WHERE set_id = ? AND provider = ? AND model = ?",
-            params![set_id, model_id.provider, model_id.model],
+            params![set_id, model_id.provider, model_id.storage_model()],
         )?;
         Ok(())
     }
@@ -1226,7 +1251,7 @@ impl PaperDb {
             params![
                 file_id,
                 model_id.provider,
-                model_id.model,
+                model_id.storage_model(),
                 i64::try_from(chunk_index).map_err(|_| {
                     PaperDbError::Config("chunk index exceeded i64 range".to_string())
                 })?,
@@ -1273,7 +1298,7 @@ impl PaperDb {
                 set_id,
                 paper_id,
                 model_id.provider,
-                model_id.model,
+                model_id.storage_model(),
                 i64::try_from(chunk_index).map_err(|_| {
                     PaperDbError::Config("chunk index exceeded i64 range".to_string())
                 })?,
@@ -1294,7 +1319,7 @@ impl PaperDb {
     fn delete_paper_chunks(&self, file_id: &str, model_id: &EmbeddingModelId) -> Result<()> {
         self.conn.execute(
             "DELETE FROM paper_embedding_chunks WHERE file_id = ? AND provider = ? AND model = ?",
-            params![file_id, model_id.provider, model_id.model],
+            params![file_id, model_id.provider, model_id.storage_model()],
         )?;
         Ok(())
     }
@@ -1307,7 +1332,7 @@ impl PaperDb {
     ) -> Result<()> {
         self.conn.execute(
             "DELETE FROM reference_embedding_chunks WHERE set_id = ? AND paper_id = ? AND provider = ? AND model = ?",
-            params![set_id, paper_id, model_id.provider, model_id.model],
+            params![set_id, paper_id, model_id.provider, model_id.storage_model()],
         )?;
         Ok(())
     }
@@ -1329,7 +1354,7 @@ impl PaperDb {
             WHERE set_id = ? AND provider = ? AND model = ?
             "#,
         )?;
-        let mut rows = stmt.query(params![set_id, model_id.provider, model_id.model])?;
+        let mut rows = stmt.query(params![set_id, model_id.provider, model_id.storage_model()])?;
         let mut stale = Vec::new();
         while let Some(row) = rows.next()? {
             let paper_id: String = row.get(0)?;
@@ -1340,15 +1365,15 @@ impl PaperDb {
         for paper_id in stale {
             self.conn.execute(
                 "DELETE FROM reference_embedding_chunks WHERE set_id = ? AND paper_id = ? AND provider = ? AND model = ?",
-                params![set_id, paper_id, model_id.provider, model_id.model],
+                params![set_id, paper_id, model_id.provider, model_id.storage_model()],
             )?;
             self.conn.execute(
                 "DELETE FROM reference_embeddings WHERE set_id = ? AND paper_id = ? AND provider = ? AND model = ?",
-                params![set_id, paper_id, model_id.provider, model_id.model],
+                params![set_id, paper_id, model_id.provider, model_id.storage_model()],
             )?;
             self.conn.execute(
                 "DELETE FROM reference_papers WHERE set_id = ? AND paper_id = ? AND provider = ? AND model = ?",
-                params![set_id, paper_id, model_id.provider, model_id.model],
+                params![set_id, paper_id, model_id.provider, model_id.storage_model()],
             )?;
         }
         Ok(())
@@ -1376,7 +1401,7 @@ impl PaperDb {
             params![
                 set.set_id,
                 model_id.provider,
-                model_id.model,
+                model_id.storage_model(),
                 set.manifest_path.display().to_string(),
                 set.manifest_fingerprint,
                 i64::try_from(set.papers.len()).map_err(|_| {
@@ -1414,7 +1439,7 @@ impl PaperDb {
                 set_id,
                 paper.paper_id,
                 model_id.provider,
-                model_id.model,
+                model_id.storage_model(),
                 paper.title,
                 paper.category,
                 paper.subcategory,
@@ -1437,7 +1462,7 @@ impl PaperDb {
                 &set.set_id,
                 &paper.paper.paper_id,
                 &model_id.provider,
-                &model_id.model,
+                model_id.storage_model(),
             )?
             else {
                 return Ok(false);
@@ -1446,7 +1471,7 @@ impl PaperDb {
                 &set.set_id,
                 &paper.paper.paper_id,
                 &model_id.provider,
-                &model_id.model,
+                model_id.storage_model(),
             )?;
             if !chunks_match(
                 &paper.paper.embedding_text,
@@ -1993,7 +2018,7 @@ mod tests {
         assert_eq!(*client.calls.lock().expect("calls lock"), 1);
 
         let stored = db
-            .get_embedding(&paper.file_id, &model_id.provider, &model_id.model)
+            .get_embedding(&paper.file_id, &model_id.provider, model_id.storage_model())
             .expect("get embedding")
             .expect("stored embedding");
         assert_eq!(stored.dimensions, 2);
@@ -2017,7 +2042,11 @@ mod tests {
 
         assert_eq!(*client.calls.lock().expect("calls lock"), 2);
         let stored = db
-            .get_embedding(&updated.file_id, &model_id.provider, &model_id.model)
+            .get_embedding(
+                &updated.file_id,
+                &model_id.provider,
+                model_id.storage_model(),
+            )
             .expect("get embedding")
             .expect("stored embedding");
         assert_eq!(stored.embedding, vec![1.0, 0.0]);
@@ -2136,7 +2165,11 @@ mod tests {
         );
 
         let stored_chunks = db
-            .get_embedding_chunks(&updated.paper.file_id, &model_id.provider, &model_id.model)
+            .get_embedding_chunks(
+                &updated.paper.file_id,
+                &model_id.provider,
+                model_id.storage_model(),
+            )
             .expect("get stored chunks");
         assert_eq!(stored_chunks.len(), 2);
         assert_eq!(stored_chunks[0].embedding, vector_for_input("graph intro"));

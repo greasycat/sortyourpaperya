@@ -321,7 +321,11 @@ pub(crate) async fn analyze_reference_manifest(
     }
 
     let prepared = prepared_papers(&manifest, &papers);
-    let model_id = embedding_model_id(options.provider, options.model.clone());
+    let model_id = embedding_model_id(
+        options.provider,
+        options.model.clone(),
+        options.base_url.as_deref(),
+    );
     let client = build_embedding_client(&build_embedding_config(
         options.provider,
         options.model.clone(),
@@ -333,7 +337,7 @@ pub(crate) async fn analyze_reference_manifest(
         &papers,
         client.as_ref(),
         &model_id.provider,
-        &model_id.model,
+        model_id.storage_model(),
         verbosity,
     )
     .await?;
@@ -548,15 +552,19 @@ async fn embed_reference_documents(
     let pooled = prepared_inputs
         .iter()
         .map(|paper| {
-            db.get_embedding(&paper.paper.file_id, &model_id.provider, &model_id.model)
-                .map_err(map_paperdb_error)?
-                .map(|record| record.embedding)
-                .ok_or_else(|| {
-                    AppError::Execution(format!(
-                        "missing stored clustering embedding for {}",
-                        paper.paper.file_id
-                    ))
-                })
+            db.get_embedding(
+                &paper.paper.file_id,
+                &model_id.provider,
+                model_id.storage_model(),
+            )
+            .map_err(map_paperdb_error)?
+            .map(|record| record.embedding)
+            .ok_or_else(|| {
+                AppError::Execution(format!(
+                    "missing stored clustering embedding for {}",
+                    paper.paper.file_id
+                ))
+            })
         })
         .collect::<Result<Vec<_>>>()?;
 

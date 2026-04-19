@@ -23,6 +23,10 @@ use crate::{
 pub(crate) const EMBEDDING_STRATEGY: &str = "cleaned-prose-chunked-mean-pool-v1";
 pub(crate) const EMBEDDING_BATCH_SIZE: usize = 16;
 pub(crate) const MAX_EMBEDDING_CHUNK_CHARS: usize = 4_000;
+const EMBEDDING_CACHE_KEY_VERSION: &str = "cache-v2";
+const OPENAI_DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+const GEMINI_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
+const OLLAMA_DEFAULT_BASE_URL: &str = "http://localhost:11434";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EmbeddingDocumentPlan {
@@ -94,8 +98,15 @@ pub(crate) fn build_embedding_config(
 pub(crate) fn embedding_model_id(
     provider: LlmProvider,
     model: impl Into<String>,
+    base_url: Option<&str>,
 ) -> EmbeddingModelId {
-    EmbeddingModelId::new(provider_name(provider), model.into())
+    let model = model.into();
+    let backend_key = embedding_backend_key(provider, base_url);
+    EmbeddingModelId::with_storage_model(
+        provider_name(provider),
+        model.clone(),
+        format!("{model}__{EMBEDDING_CACHE_KEY_VERSION}__{backend_key}"),
+    )
 }
 
 #[must_use]
@@ -266,9 +277,33 @@ fn provider_name(provider: LlmProvider) -> &'static str {
     }
 }
 
+fn embedding_backend_key(provider: LlmProvider, base_url: Option<&str>) -> String {
+    let normalized = match provider {
+        LlmProvider::Openai => normalize_base_url(base_url.unwrap_or(OPENAI_DEFAULT_BASE_URL)),
+        LlmProvider::Ollama => normalize_base_url(base_url.unwrap_or(OLLAMA_DEFAULT_BASE_URL)),
+        LlmProvider::Gemini => {
+            normalize_gemini_base_url(base_url.unwrap_or(GEMINI_DEFAULT_BASE_URL))
+        }
+    };
+    format!("{}:{normalized}", provider_name(provider))
+}
+
+fn normalize_base_url(base_url: &str) -> String {
+    base_url.trim_end_matches('/').to_string()
+}
+
+fn normalize_gemini_base_url(base_url: &str) -> String {
+    let trimmed = normalize_base_url(base_url);
+    trimmed
+        .strip_suffix("/v1beta")
+        .unwrap_or(&trimmed)
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::usage_from_db_metrics;
+    use super::{embedding_model_id, usage_from_db_metrics};
+    use crate::llm::LlmProvider;
     use paper_db::EmbeddingCallMetrics as DbEmbeddingCallMetrics;
 
     #[test]
@@ -295,5 +330,38 @@ mod tests {
         assert_eq!(usage.output_tokens, None);
         assert_eq!(usage.total_tokens, Some(42));
         assert_eq!(usage.http_attempt_count, 4);
+    }
+
+    #[test]
+    fn embedding_model_id_namespaces_storage_by_backend_and_version() {
+        let default_openai =
+            embedding_model_id(LlmProvider::Openai, "text-embedding-3-large", None);
+        let explicit_openai = embedding_model_id(
+            LlmProvider::Openai,
+            "text-embedding-3-large",
+            Some("https://api.openai.com/v1/"),
+        );
+        let local_openai = embedding_model_id(
+            LlmProvider::Openai,
+            "text-embedding-3-large",
+            Some("http://localhost:11434/v1"),
+        );
+        let gemini = embedding_model_id(
+            LlmProvider::Gemini,
+            "text-embedding-004",
+            Some("https://generativelanguage.googleapis.com/v1beta/"),
+        );
+
+        assert_eq!(default_openai.model, "text-embedding-3-large");
+        assert_eq!(
+            default_openai.storage_model(),
+            explicit_openai.storage_model()
+        );
+        assert_ne!(default_openai.storage_model(), default_openai.model);
+        assert_ne!(default_openai.storage_model(), local_openai.storage_model());
+        assert_eq!(
+            gemini.storage_model(),
+            "text-embedding-004__cache-v2__gemini:https://generativelanguage.googleapis.com"
+        );
     }
 }
