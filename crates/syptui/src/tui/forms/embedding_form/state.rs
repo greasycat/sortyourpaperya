@@ -125,6 +125,7 @@ pub(crate) struct EmbeddingGenreTreeFormPrefs {
 pub(crate) struct EmbeddingGenreTreeForm {
     pub(crate) selected: usize,
     pub(crate) reference_manifest_path: String,
+    pub(crate) configured_output_dir: String,
     pub(crate) output_dir: String,
     pub(crate) pdf_extract_workers: String,
     pub(crate) embedding_provider: LlmProvider,
@@ -207,6 +208,7 @@ impl EmbeddingGenreTreeForm {
         Self {
             selected: 0,
             reference_manifest_path: config.reference_manifest_path.display().to_string(),
+            configured_output_dir: config.output.display().to_string(),
             output_dir: String::new(),
             pdf_extract_workers: config.pdf_extract_workers.to_string(),
             embedding_provider: config.embedding_provider,
@@ -429,7 +431,7 @@ impl EmbeddingGenreTreeForm {
     pub(crate) fn value(&self, index: usize) -> String {
         match index {
             0 => self.reference_manifest_path.clone(),
-            1 => self.output_dir.clone(),
+            1 => self.destination_display_value(),
             2 => self.pdf_extract_workers.clone(),
             3 => provider_label(self.embedding_provider).to_string(),
             4 => self.embedding_model.clone(),
@@ -463,6 +465,20 @@ impl EmbeddingGenreTreeForm {
 
     pub(crate) fn run_button_selected(&self) -> bool {
         self.selected == Self::RUN_BUTTON_INDEX
+    }
+
+    pub(crate) fn destination_display_value(&self) -> String {
+        let trimmed_override = self.output_dir.trim();
+        if !trimmed_override.is_empty() {
+            return trimmed_override.to_string();
+        }
+
+        let trimmed_configured = self.configured_output_dir.trim();
+        if trimmed_configured.is_empty() {
+            "<default>".to_string()
+        } else {
+            trimmed_configured.to_string()
+        }
     }
 
     pub(crate) fn select_next(&mut self) {
@@ -656,6 +672,21 @@ mod tests {
         assert_eq!(
             request.config.output,
             temp.path().join("destination-override")
+        );
+    }
+
+    #[test]
+    fn value_shows_configured_output_when_destination_override_is_blank() {
+        let temp = tempdir().expect("tempdir");
+        let form = EmbeddingGenreTreeForm::from_config(&AppConfig {
+            output: temp.path().join("configured-output"),
+            ..AppConfig::default()
+        });
+
+        assert_eq!(form.output_dir, "");
+        assert_eq!(
+            form.value(1),
+            temp.path().join("configured-output").display().to_string()
         );
     }
 }

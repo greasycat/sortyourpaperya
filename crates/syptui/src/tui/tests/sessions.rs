@@ -264,6 +264,110 @@ fn sessions_preview_popup_shows_saved_genre_tree_for_embedding_runs() {
 }
 
 #[test]
+fn sessions_screen_shows_view_genre_tree_hint_for_embedding_runs() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-genre", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(SessionDetails {
+            run,
+            config: SessionConfigSummary {
+                dry_run: true,
+                llm_provider: "gemini".to_string(),
+                llm_model: "gemini-3-flash-preview".to_string(),
+            },
+            status: sample_session_status(true, false, false),
+            report: Some(RunReport::new(true)),
+            taxonomy: None,
+            preview_tree: Some(SessionTreePreview {
+                label: "Genre Tree".to_string(),
+                categories: vec![],
+            }),
+            available_stage_artifacts: vec![RunStage::BuildPlan],
+        });
+
+    let lines = render_lines(&app, 140, 32);
+
+    assert!(lines.iter().any(|line| line.contains("view genre tree")));
+    assert!(!lines.iter().any(|line| line.contains("review taxonomy")));
+}
+
+#[test]
+fn sessions_view_hotkey_opens_saved_genre_tree_for_embedding_runs() {
+    with_temp_xdg_cache_home(|_| {
+        struct CurrentDirGuard(std::path::PathBuf);
+
+        impl Drop for CurrentDirGuard {
+            fn drop(&mut self) {
+                std::env::set_current_dir(&self.0).expect("restore cwd");
+            }
+        }
+
+        let workspace_dir = tempfile::tempdir().expect("workspace tempdir");
+        let _cwd_guard = CurrentDirGuard(std::env::current_dir().expect("current cwd"));
+        std::env::set_current_dir(workspace_dir.path()).expect("switch cwd");
+
+        let mut config = AppConfig::default();
+        config.input = workspace_dir.path().join("papers");
+        config.output = workspace_dir.path().join("sorted");
+
+        let mut workspace = RunWorkspace::create(&config).expect("create workspace");
+        workspace
+            .save_report(&RunReport::new(true))
+            .expect("save report");
+        workspace
+            .save_artifact(
+                "session-tree-preview.json",
+                &SessionTreePreview {
+                    label: "Genre Tree".to_string(),
+                    categories: vec![crate::papers::taxonomy::CategoryTree {
+                        name: "Root: machine learning [3 papers]".to_string(),
+                        children: vec![crate::papers::taxonomy::CategoryTree {
+                            name: "Cluster 1: graph learning [1 paper]".to_string(),
+                            children: vec![],
+                        }],
+                    }],
+                },
+            )
+            .expect("save session tree preview");
+        workspace.mark_completed().expect("mark completed");
+
+        let mut app = test_app();
+        app.screen = Screen::Sessions;
+        app.session_view.refresh().expect("load session list");
+
+        let runtime = test_runtime();
+        runtime
+            .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE)))
+            .expect("v should open the saved tree");
+
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            app.drain_operation_events();
+            if matches!(app.operation.state, OperationState::Success) {
+                break;
+            }
+        }
+
+        assert!(matches!(app.screen, Screen::Operation));
+        assert_eq!(app.operation.title, "Review Session");
+        assert!(matches!(app.operation.state, OperationState::Success));
+        assert_eq!(app.operation.active_tab, OperationTab::Taxonomy);
+        assert!(matches!(
+            &app.operation.detail,
+            OperationDetail::Tree { title, categories }
+                if title == "Genre Tree"
+                    && categories
+                        .first()
+                        .is_some_and(|category| category.name == "Root: machine learning [3 papers]")
+        ));
+    });
+}
+
+#[test]
 fn sessions_preview_popup_escape_closes_before_leaving_sessions() {
     let mut app = test_app();
     app.screen = Screen::Sessions;

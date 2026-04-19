@@ -700,6 +700,11 @@ impl SessionView {
 fn session_action_lines(details: &SessionDetails, artifact_summary: String) -> [String; 8] {
     let review_line = if details.taxonomy.is_some() {
         "`v` review taxonomy  `d` delete session".to_string()
+    } else if let Some(tree) = details.preview_tree.as_ref() {
+        format!(
+            "`v` view {}  `d` delete session",
+            tree.label.to_ascii_lowercase()
+        )
     } else {
         "`d` delete session".to_string()
     };

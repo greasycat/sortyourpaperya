@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::{
     error::{AppError, Result},
-    papers::{SynthesizeCategoriesState, genre_tree::preview_category_tree},
+    papers::genre_tree::preview_category_tree,
     session::workspace::RunStage as WorkspaceRunStage,
     session::{RunWorkspace, stage_sequence},
     terminal::InspectReviewPrompt,
@@ -210,22 +210,26 @@ impl App {
                                 run.run_id
                             )));
                         }
-                        let categories = workspace
-                            .load_stage::<SynthesizeCategoriesState>(
-                                WorkspaceRunStage::SynthesizeCategories,
-                            )?
-                            .ok_or_else(|| {
-                                AppError::Execution(format!(
-                                    "run '{}' has no saved synthesized categories",
-                                    run.run_id
-                                ))
-                            })?;
-                        Ok(OperationOutcome::success(
-                            "Review Session",
-                            format!("loaded taxonomy for {}", run.run_id),
-                            OperationDetail::taxonomy(categories.categories),
-                        )
-                        .with_preferred_tab(OperationTab::Taxonomy))
+                        let details = workspace.inspect()?;
+                        let (summary, detail) = if let Some(categories) = details.taxonomy {
+                            (
+                                format!("loaded taxonomy for {}", run.run_id),
+                                OperationDetail::taxonomy(categories),
+                            )
+                        } else if let Some(tree) = details.preview_tree {
+                            let label = tree.label;
+                            (
+                                format!("loaded {} for {}", label.to_ascii_lowercase(), run.run_id),
+                                OperationDetail::tree(label, tree.categories),
+                            )
+                        } else {
+                            return Err(AppError::Execution(format!(
+                                "run '{}' has no saved taxonomy or genre tree",
+                                run.run_id
+                            )));
+                        };
+                        Ok(OperationOutcome::success("Review Session", summary, detail)
+                            .with_preferred_tab(OperationTab::Taxonomy))
                     });
                 }
             }

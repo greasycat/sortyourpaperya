@@ -156,7 +156,7 @@ impl EmbeddingGenreTreeForm {
             ),
             labeled_value_line(
                 "Output",
-                &display_path_line(&self.output_dir),
+                &display_path_line(&self.destination_display_value()),
                 theme.info,
                 theme.panel_fg,
             ),
