@@ -217,7 +217,7 @@ mod tests {
             StubAction::Close,
             StubAction::Respond(http_response(
                 "HTTP/1.1 200 OK",
-                r#"{"choices":[{"message":{"content":"{\"ok\":true}"}}]}"#,
+                r#"{"id":"chatcmpl_test","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"{\"ok\":true}"},"finish_reason":"stop"}]}"#,
             )),
         ]);
         let client = OpenAiClient::new("test-model".to_string(), Some(base_url), None);
@@ -245,7 +245,7 @@ mod tests {
             )),
             StubAction::Respond(http_response(
                 "HTTP/1.1 200 OK",
-                r#"{"choices":[{"message":{"content":"{\"ok\":true}"}}]}"#,
+                r#"{"id":"chatcmpl_test","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"{\"ok\":true}"},"finish_reason":"stop"}]}"#,
             )),
         ]);
         let client = OpenAiClient::new("test-model".to_string(), Some(base_url), None);

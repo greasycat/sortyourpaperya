@@ -126,13 +126,7 @@ async fn chat_with_retry(
 
 fn should_retry_llm_http_error(err: &AppError) -> bool {
     match err {
-        AppError::Http(http_err) => {
-            if let Some(status) = http_err.status() {
-                return status.as_u16() == 429 || status.is_server_error();
-            }
-
-            http_err.is_timeout() || http_err.is_connect() || http_err.is_request()
-        }
+        AppError::Transport(transport_err) => transport_err.is_retryable(),
         _ => false,
     }
 }
