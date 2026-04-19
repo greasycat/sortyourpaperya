@@ -157,14 +157,25 @@ fn render_llm_usage_stage(
         usage.semantic_retry_count,
     ));
 
-    if usage.calls_with_native_tokens > 0 {
+    if usage.calls_with_observed_tokens > 0 {
+        let mut token_parts = Vec::new();
+        if let Some(input_tokens) = usage.input_tokens {
+            token_parts.push(format!("prompt={input_tokens}"));
+        }
+        if let Some(output_tokens) = usage.output_tokens {
+            token_parts.push(format!("completion={output_tokens}"));
+        }
+        if let Some(total_tokens) = usage.total_tokens {
+            token_parts.push(format!("total={total_tokens}"));
+        }
+        token_parts.push(format!(
+            "observed_calls={}/{}",
+            usage.calls_with_observed_tokens, usage.call_count
+        ));
         lines.push(format!(
-            "  {} prompt={} completion={} total={} native_token_calls={}",
-            verbosity.muted("tokens"),
-            usage.input_tokens,
-            usage.output_tokens,
-            usage.total_tokens,
-            usage.calls_with_native_tokens,
+            "  {} {}",
+            verbosity.muted("tokens(best-effort)"),
+            token_parts.join(" "),
         ));
     }
 }
@@ -180,5 +191,71 @@ fn render_category_children(children: &[CategoryTree], prefix: String, lines: &m
             format!("{prefix}|   ")
         };
         render_category_children(&child.children, next_prefix, lines);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_report_summary_lines;
+    use crate::{llm::LlmUsageSummary, report::RunReport, terminal::Verbosity};
+
+    #[test]
+    fn report_renders_best_effort_token_coverage() {
+        let mut report = RunReport::new(true);
+        report.llm_usage.keywords = LlmUsageSummary {
+            providers: vec!["openai".to_string()],
+            models: vec!["gpt-5-mini".to_string()],
+            endpoint_kinds: vec!["responses".to_string()],
+            call_count: 4,
+            request_chars: 100,
+            response_chars: 50,
+            calls_with_observed_tokens: 2,
+            input_tokens: Some(80),
+            total_tokens: Some(120),
+            ..LlmUsageSummary::default()
+        };
+
+        let lines = render_report_summary_lines(&report, Verbosity::new(false, false, true));
+
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("tokens(best-effort)"))
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("observed_calls=2/4")),
+            "expected best-effort token coverage line, got: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("prompt=80")),
+            "expected prompt token total, got: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("total=120")),
+            "expected total token total, got: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn report_omits_token_line_when_no_token_usage_is_available() {
+        let mut report = RunReport::new(true);
+        report.llm_usage.placements = LlmUsageSummary {
+            providers: vec!["gemini".to_string()],
+            models: vec!["gemini-embedding-2-preview".to_string()],
+            endpoint_kinds: vec!["embedding".to_string()],
+            call_count: 3,
+            request_chars: 240,
+            response_chars: 0,
+            ..LlmUsageSummary::default()
+        };
+
+        let lines = render_report_summary_lines(&report, Verbosity::new(false, false, true));
+
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.contains("tokens(best-effort)")),
+            "did not expect token line when token usage is unavailable: {lines:?}"
+        );
     }
 }

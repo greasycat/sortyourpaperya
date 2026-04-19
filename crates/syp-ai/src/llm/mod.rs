@@ -58,13 +58,13 @@ pub struct LlmUsageSummary {
     #[serde(default)]
     pub response_chars: u64,
     #[serde(default)]
-    pub calls_with_native_tokens: u64,
+    pub calls_with_observed_tokens: u64,
     #[serde(default)]
-    pub input_tokens: u64,
+    pub input_tokens: Option<u64>,
     #[serde(default)]
-    pub output_tokens: u64,
+    pub output_tokens: Option<u64>,
     #[serde(default)]
-    pub total_tokens: u64,
+    pub total_tokens: Option<u64>,
 }
 
 impl LlmUsageSummary {
@@ -84,11 +84,11 @@ impl LlmUsageSummary {
             || metrics.output_tokens.is_some()
             || metrics.total_tokens.is_some()
         {
-            self.calls_with_native_tokens += 1;
+            self.calls_with_observed_tokens += 1;
         }
-        self.input_tokens += metrics.input_tokens.unwrap_or(0);
-        self.output_tokens += metrics.output_tokens.unwrap_or(0);
-        self.total_tokens += metrics.total_tokens.unwrap_or(0);
+        self.input_tokens = sum_optional(self.input_tokens, metrics.input_tokens);
+        self.output_tokens = sum_optional(self.output_tokens, metrics.output_tokens);
+        self.total_tokens = sum_optional(self.total_tokens, metrics.total_tokens);
     }
 
     pub fn merge(&mut self, other: &Self) {
@@ -108,10 +108,10 @@ impl LlmUsageSummary {
         self.semantic_retry_count += other.semantic_retry_count;
         self.request_chars += other.request_chars;
         self.response_chars += other.response_chars;
-        self.calls_with_native_tokens += other.calls_with_native_tokens;
-        self.input_tokens += other.input_tokens;
-        self.output_tokens += other.output_tokens;
-        self.total_tokens += other.total_tokens;
+        self.calls_with_observed_tokens += other.calls_with_observed_tokens;
+        self.input_tokens = sum_optional(self.input_tokens, other.input_tokens);
+        self.output_tokens = sum_optional(self.output_tokens, other.output_tokens);
+        self.total_tokens = sum_optional(self.total_tokens, other.total_tokens);
     }
 
     #[must_use]

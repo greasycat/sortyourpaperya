@@ -54,11 +54,13 @@ pub struct EmbeddingCallMetrics {
     pub provider: String,
     pub model: String,
     pub endpoint_kind: String,
+    pub call_count: u64,
     pub request_chars: u64,
     pub response_chars: u64,
     pub http_attempt_count: u64,
     pub json_retry_count: u64,
     pub semantic_retry_count: u64,
+    pub calls_with_observed_tokens: u64,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub total_tokens: Option<u64>,
@@ -1724,11 +1726,13 @@ fn merge_embedding_metrics(
 ) {
     match total {
         Some(accumulated) => {
+            accumulated.call_count += current.call_count;
             accumulated.request_chars += current.request_chars;
             accumulated.response_chars += current.response_chars;
             accumulated.http_attempt_count += current.http_attempt_count;
             accumulated.json_retry_count += current.json_retry_count;
             accumulated.semantic_retry_count += current.semantic_retry_count;
+            accumulated.calls_with_observed_tokens += current.calls_with_observed_tokens;
             accumulated.input_tokens = sum_option(accumulated.input_tokens, current.input_tokens);
             accumulated.output_tokens =
                 sum_option(accumulated.output_tokens, current.output_tokens);
@@ -1823,6 +1827,7 @@ mod tests {
                     provider: "openai".to_string(),
                     model: "text-embedding-3-small".to_string(),
                     endpoint_kind: "embeddings".to_string(),
+                    call_count: 1,
                     request_chars: request.inputs.iter().map(|input| input.len() as u64).sum(),
                     response_chars: 0,
                     ..EmbeddingCallMetrics::default()
@@ -1841,6 +1846,52 @@ mod tests {
         } else {
             vec![1.0, 0.0]
         }
+    }
+
+    #[test]
+    fn merge_embedding_metrics_keeps_call_counts_and_best_effort_tokens() {
+        let mut total = Some(EmbeddingCallMetrics {
+            provider: "openai".to_string(),
+            model: "text-embedding-3-small".to_string(),
+            endpoint_kind: "embeddings".to_string(),
+            call_count: 2,
+            request_chars: 40,
+            response_chars: 0,
+            http_attempt_count: 2,
+            json_retry_count: 0,
+            semantic_retry_count: 0,
+            calls_with_observed_tokens: 1,
+            input_tokens: Some(12),
+            output_tokens: None,
+            total_tokens: Some(12),
+        });
+        let current = EmbeddingCallMetrics {
+            provider: "openai".to_string(),
+            model: "text-embedding-3-small".to_string(),
+            endpoint_kind: "embeddings".to_string(),
+            call_count: 3,
+            request_chars: 60,
+            response_chars: 0,
+            http_attempt_count: 4,
+            json_retry_count: 1,
+            semantic_retry_count: 0,
+            calls_with_observed_tokens: 2,
+            input_tokens: Some(18),
+            output_tokens: None,
+            total_tokens: Some(18),
+        };
+
+        merge_embedding_metrics(&mut total, &current);
+        let total = total.expect("merged metrics");
+
+        assert_eq!(total.call_count, 5);
+        assert_eq!(total.calls_with_observed_tokens, 3);
+        assert_eq!(total.request_chars, 100);
+        assert_eq!(total.http_attempt_count, 6);
+        assert_eq!(total.json_retry_count, 1);
+        assert_eq!(total.input_tokens, Some(30));
+        assert_eq!(total.output_tokens, None);
+        assert_eq!(total.total_tokens, Some(30));
     }
 
     fn sample_prepared_paper(source_text: &str, chunks: &[&str]) -> PreparedPaperInput {
