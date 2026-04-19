@@ -14,5 +14,5 @@ pub use runtime::stage_sequence;
 pub use workspace::RunStage;
 pub use workspace::{
     ExtractTextState, FilterSizeState, RunSummary, RunWorkspace, SessionConfigSummary,
-    SessionDetails, SessionStatusSummary, StageFailure,
+    SessionDetails, SessionStatusSummary, SessionTreePreview, StageFailure,
 };

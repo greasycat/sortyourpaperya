@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::{
     error::{AppError, Result},
-    papers::{SynthesizeCategoriesState, genre_tree::GenreTreeNode, taxonomy::CategoryTree},
+    papers::{SynthesizeCategoriesState, genre_tree::preview_category_tree},
     session::workspace::RunStage as WorkspaceRunStage,
     session::{RunWorkspace, stage_sequence},
     terminal::InspectReviewPrompt,
@@ -508,7 +508,7 @@ impl App {
                         ),
                         OperationDetail::tree(
                             "Genre Tree",
-                            vec![genre_tree_category(&result.genre_tree.tree)],
+                            vec![preview_category_tree(&result.genre_tree.tree)],
                         ),
                     )
                     .with_preferred_tab(OperationTab::Taxonomy)
@@ -1063,63 +1063,13 @@ impl App {
     }
 }
 
-fn genre_tree_category(node: &GenreTreeNode) -> CategoryTree {
-    let mut children = node
-        .children
-        .iter()
-        .map(genre_tree_category)
-        .collect::<Vec<_>>();
-    if children.is_empty() {
-        children.extend(
-            node.representative_titles
-                .iter()
-                .cloned()
-                .map(|title| CategoryTree {
-                    name: title,
-                    children: Vec::new(),
-                }),
-        );
-    }
-
-    CategoryTree {
-        name: genre_tree_label(node),
-        children,
-    }
-}
-
-fn genre_tree_label(node: &GenreTreeNode) -> String {
-    let paper_label = if node.paper_count == 1 {
-        "1 paper".to_string()
-    } else {
-        format!("{} papers", node.paper_count)
-    };
-    let keyword_label = if node.genre_keywords.is_empty() {
-        match node.node_type.as_str() {
-            "root" => "Root".to_string(),
-            "flat-cluster" => format!("Cluster {}", node.flat_cluster_label.unwrap_or_default()),
-            _ => format!("Merge {}", node.node_id),
-        }
-    } else if node.node_type == "flat-cluster" {
-        format!(
-            "Cluster {}: {}",
-            node.flat_cluster_label.unwrap_or_default(),
-            node.genre_keywords.join(", ")
-        )
-    } else if node.node_type == "root" {
-        format!("Root: {}", node.genre_keywords.join(", "))
-    } else {
-        node.genre_keywords.join(", ")
-    };
-    format!("{keyword_label} [{paper_label}]")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{genre_tree_category, genre_tree_label};
+    use super::preview_category_tree;
     use crate::papers::genre_tree::GenreTreeNode;
 
     #[test]
-    fn genre_tree_label_formats_clusters_and_paper_counts() {
+    fn preview_category_tree_formats_clusters_and_paper_counts() {
         let node = GenreTreeNode {
             node_id: "flat-1".to_string(),
             node_type: "flat-cluster".to_string(),
@@ -1138,13 +1088,13 @@ mod tests {
         };
 
         assert_eq!(
-            genre_tree_label(&node),
+            preview_category_tree(&node).name,
             "Cluster 3: graph learning, representation learning [2 papers]"
         );
     }
 
     #[test]
-    fn genre_tree_category_uses_representative_titles_for_leaf_nodes() {
+    fn preview_category_tree_uses_representative_titles_for_leaf_nodes() {
         let node = GenreTreeNode {
             node_id: "leaf".to_string(),
             node_type: "flat-cluster".to_string(),
@@ -1159,7 +1109,7 @@ mod tests {
             children: Vec::new(),
         };
 
-        let category = genre_tree_category(&node);
+        let category = preview_category_tree(&node);
 
         assert_eq!(category.name, "Cluster 1: computer vision [1 paper]");
         assert_eq!(category.children.len(), 2);
@@ -1168,8 +1118,8 @@ mod tests {
     }
 
     #[test]
-    fn genre_tree_category_preserves_hierarchy_for_merge_nodes() {
-        let category = genre_tree_category(&GenreTreeNode {
+    fn preview_category_tree_preserves_hierarchy_for_merge_nodes() {
+        let category = preview_category_tree(&GenreTreeNode {
             node_id: "root".to_string(),
             node_type: "root".to_string(),
             merge_height: 0.0,

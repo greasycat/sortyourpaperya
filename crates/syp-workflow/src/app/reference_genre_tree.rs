@@ -13,9 +13,11 @@ use crate::{
             DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER, ReferenceGenreCategorizationReport,
             ReferenceGenreTreeOptions, ReferenceGenreTreeReport,
             build_reference_genre_categorization, build_reference_genre_tree,
+            preview_category_tree,
         },
     },
-    session::RunWorkspace,
+    session::workspace::SESSION_TREE_PREVIEW_FILE,
+    session::{RunWorkspace, SessionTreePreview},
     terminal::Verbosity,
 };
 
@@ -147,6 +149,13 @@ pub async fn build_reference_genre_tree_categorization(
     )
     .await?;
     workspace.save_report(&result.run_report)?;
+    workspace.save_artifact(
+        SESSION_TREE_PREVIEW_FILE,
+        &SessionTreePreview {
+            label: "Genre Tree".to_string(),
+            categories: vec![preview_category_tree(&result.genre_tree.tree)],
+        },
+    )?;
     workspace.mark_completed()?;
 
     println!(

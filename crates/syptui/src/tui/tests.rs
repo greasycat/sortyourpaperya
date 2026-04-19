@@ -14,7 +14,10 @@ use crate::{
     papers::placement::{PlacementAssistance, PlacementMode},
     papers::taxonomy::{CategoryTree, TaxonomyMode},
     report::{FileAction, PlanAction, RunReport},
-    session::{RunStage, RunSummary, SessionConfigSummary, SessionDetails, SessionStatusSummary},
+    session::{
+        RunStage, RunSummary, SessionConfigSummary, SessionDetails, SessionStatusSummary,
+        SessionTreePreview,
+    },
     terminal::{AlertSeverity, InspectReviewPrompt, InspectReviewRequest},
 };
 
@@ -310,6 +313,16 @@ fn sample_session_details(run: RunSummary) -> SessionDetails {
                 children: vec![],
             }],
         }]),
+        preview_tree: Some(SessionTreePreview {
+            label: "Taxonomy".to_string(),
+            categories: vec![crate::papers::taxonomy::CategoryTree {
+                name: "AI".to_string(),
+                children: vec![crate::papers::taxonomy::CategoryTree {
+                    name: "Vision".to_string(),
+                    children: vec![],
+                }],
+            }],
+        }),
         available_stage_artifacts: vec![
             RunStage::ExtractText,
             RunStage::SynthesizeCategories,

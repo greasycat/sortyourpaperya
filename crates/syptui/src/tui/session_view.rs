@@ -12,8 +12,10 @@ use ratatui::{
 };
 
 use crate::{
-    papers::taxonomy::CategoryTree,
-    session::{RunStage, RunSummary, RunWorkspace, SessionDetails, SessionStatusSummary},
+    session::{
+        RunStage, RunSummary, RunWorkspace, SessionDetails, SessionStatusSummary,
+        SessionTreePreview,
+    },
     terminal::{Verbosity, report::render_report_lines},
 };
 
@@ -107,11 +109,13 @@ enum SessionPreviewTab {
 impl SessionPreviewTab {
     const ALL: [Self; 3] = [Self::Overview, Self::Report, Self::Taxonomy];
 
-    fn label(self) -> &'static str {
+    fn label(self, details: Option<&SessionDetails>) -> String {
         match self {
-            Self::Overview => "Overview",
-            Self::Report => "Report",
-            Self::Taxonomy => "Taxonomy",
+            Self::Overview => "Overview".to_string(),
+            Self::Report => "Report".to_string(),
+            Self::Taxonomy => details
+                .and_then(|details| details.preview_tree.as_ref())
+                .map_or_else(|| "Taxonomy".to_string(), |tree| tree.label.clone()),
         }
     }
 
@@ -295,8 +299,8 @@ impl SessionView {
     }
 
     #[cfg(test)]
-    pub(super) fn preview_tab_label_for_tests(&self) -> &'static str {
-        self.preview_tab.label()
+    pub(super) fn preview_tab_label_for_tests(&self) -> String {
+        self.preview_tab.label(self.selected_details.as_ref())
     }
 
     #[cfg(test)]
@@ -464,7 +468,14 @@ impl SessionView {
             .iter()
             .enumerate()
             .map(|(index, tab)| {
-                Line::styled(format!("{} {}", index + 1, tab.label()), muted_style(theme))
+                Line::styled(
+                    format!(
+                        "{} {}",
+                        index + 1,
+                        tab.label(self.selected_details.as_ref())
+                    ),
+                    muted_style(theme),
+                )
             })
             .collect::<Vec<_>>();
         render_tabs(
@@ -476,17 +487,20 @@ impl SessionView {
             theme,
         );
 
-        let preview_title = format!("Preview: {}", self.preview_tab.label());
+        let preview_title = format!(
+            "Preview: {}",
+            self.preview_tab.label(self.selected_details.as_ref())
+        );
         match self.preview_tab {
             SessionPreviewTab::Taxonomy => {
-                if let Some(categories) = self.preview_taxonomy_categories() {
+                if let Some(tree) = self.preview_tree() {
                     let mut tree_state = TaxonomyTreeState::default();
-                    reset_state_for_categories(&mut tree_state, categories);
+                    reset_state_for_categories(&mut tree_state, &tree.categories);
                     render_category_tree(
                         frame,
                         chunks[1],
                         theme.block(preview_title),
-                        categories,
+                        &tree.categories,
                         &mut tree_state,
                         theme,
                     );
@@ -495,7 +509,9 @@ impl SessionView {
                         frame,
                         chunks[1],
                         theme.block(preview_title),
-                        vec![Line::from("No saved taxonomy exists for this session.")],
+                        vec![Line::from(
+                            "No saved taxonomy or genre tree exists for this session.",
+                        )],
                         0,
                         true,
                         theme,
@@ -569,8 +585,9 @@ impl SessionView {
                 details.config.llm_provider, details.config.llm_model
             )));
             lines.push(Line::from(format!(
-                "report: {}  taxonomy: {}",
+                "report: {}  preview tree: {}  taxonomy review: {}",
                 bool_label(details.report.is_some()),
+                bool_label(details.preview_tree.is_some()),
                 bool_label(details.taxonomy.is_some())
             )));
         } else if let Some(error) = &self.selected_error {
@@ -616,26 +633,7 @@ impl SessionView {
                 .join(", ")
         };
 
-        stylized_body_lines(
-            [
-                format!("workspace: {}", details.run.cwd.display()),
-                format!(
-                    "saved mode: {}",
-                    if details.config.dry_run {
-                        "preview"
-                    } else {
-                        "apply"
-                    }
-                ),
-                format!("artifacts: {artifact_summary}"),
-                String::new(),
-                "`Enter` open preview popup".to_string(),
-                "`r` open the re-run selection panel".to_string(),
-                "`v` review taxonomy  `d` delete session".to_string(),
-                "`c` clear incomplete `C` clear all".to_string(),
-            ],
-            theme,
-        )
+        stylized_body_lines(session_action_lines(details, artifact_summary), theme)
     }
 
     fn preview_lines(&self) -> Vec<String> {
@@ -658,10 +656,10 @@ impl SessionView {
         }
     }
 
-    fn preview_taxonomy_categories(&self) -> Option<&[CategoryTree]> {
+    fn preview_tree(&self) -> Option<&SessionTreePreview> {
         self.selected_details
             .as_ref()
-            .and_then(|details| details.taxonomy.as_deref())
+            .and_then(|details| details.preview_tree.as_ref())
     }
 
     fn overview_preview_lines(&self, details: &SessionDetails) -> Vec<String> {
@@ -697,6 +695,32 @@ impl SessionView {
 
         lines
     }
+}
+
+fn session_action_lines(details: &SessionDetails, artifact_summary: String) -> [String; 8] {
+    let review_line = if details.taxonomy.is_some() {
+        "`v` review taxonomy  `d` delete session".to_string()
+    } else {
+        "`d` delete session".to_string()
+    };
+
+    [
+        format!("workspace: {}", details.run.cwd.display()),
+        format!(
+            "saved mode: {}",
+            if details.config.dry_run {
+                "preview"
+            } else {
+                "apply"
+            }
+        ),
+        format!("artifacts: {artifact_summary}"),
+        String::new(),
+        "`Enter` open preview popup".to_string(),
+        "`r` open the re-run selection panel".to_string(),
+        review_line,
+        "`c` clear incomplete `C` clear all".to_string(),
+    ]
 }
 
 fn run_key(run: &RunSummary) -> (PathBuf, String) {
@@ -828,7 +852,9 @@ pub(super) fn rerun_stage_name(stage: RunStage) -> &'static str {
 mod tests {
     use std::path::PathBuf;
 
-    use crate::session::{RunSummary, SessionConfigSummary, SessionDetails, SessionStatusSummary};
+    use crate::session::{
+        RunSummary, SessionConfigSummary, SessionDetails, SessionStatusSummary, SessionTreePreview,
+    };
 
     use super::{
         SessionPreviewTab, format_exact_time, format_relative_age, format_run_summary,
@@ -940,6 +966,10 @@ mod tests {
             status: sample_status(true, false, false),
             report: Some(RunReport::new(true)),
             taxonomy: None,
+            preview_tree: Some(SessionTreePreview {
+                label: "Genre Tree".to_string(),
+                categories: vec![],
+            }),
             available_stage_artifacts: vec![RunStage::ExtractText],
         };
 

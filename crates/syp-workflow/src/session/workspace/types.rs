@@ -9,6 +9,8 @@ use crate::{
     report::RunReport,
 };
 
+pub(crate) const SESSION_TREE_PREVIEW_FILE: &str = "session-tree-preview.json";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 #[value(rename_all = "kebab-case")]
@@ -116,6 +118,12 @@ pub struct SessionStatusSummary {
     pub is_failed_looking: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionTreePreview {
+    pub label: String,
+    pub categories: Vec<CategoryTree>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionDetails {
     pub run: RunSummary,
@@ -123,6 +131,7 @@ pub struct SessionDetails {
     pub status: SessionStatusSummary,
     pub report: Option<RunReport>,
     pub taxonomy: Option<Vec<CategoryTree>>,
+    pub preview_tree: Option<SessionTreePreview>,
     pub available_stage_artifacts: Vec<RunStage>,
 }
 

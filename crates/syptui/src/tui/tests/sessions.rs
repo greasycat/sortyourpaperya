@@ -205,6 +205,65 @@ fn sessions_preview_popup_remaps_number_keys_to_tabs() {
 }
 
 #[test]
+fn sessions_preview_popup_shows_saved_genre_tree_for_embedding_runs() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-genre", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(SessionDetails {
+            run,
+            config: SessionConfigSummary {
+                dry_run: true,
+                llm_provider: "gemini".to_string(),
+                llm_model: "gemini-3-flash-preview".to_string(),
+            },
+            status: sample_session_status(true, false, false),
+            report: Some(RunReport::new(true)),
+            taxonomy: None,
+            preview_tree: Some(SessionTreePreview {
+                label: "Genre Tree".to_string(),
+                categories: vec![crate::papers::taxonomy::CategoryTree {
+                    name: "Root: machine learning [3 papers]".to_string(),
+                    children: vec![crate::papers::taxonomy::CategoryTree {
+                        name: "Cluster 1: graph learning [1 paper]".to_string(),
+                        children: vec![crate::papers::taxonomy::CategoryTree {
+                            name: "Paper A".to_string(),
+                            children: vec![],
+                        }],
+                    }],
+                }],
+            }),
+            available_stage_artifacts: vec![RunStage::BuildPlan],
+        });
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open the preview popup");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE)))
+        .expect("3 should switch to the tree preview");
+
+    let lines = render_lines(&app, 140, 32);
+
+    assert_eq!(app.session_view.preview_tab_label_for_tests(), "Genre Tree");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Preview: Genre Tree"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Cluster 1: graph learning [1 paper]"))
+    );
+    assert!(!lines.iter().any(|line| line.contains("review taxonomy")));
+}
+
+#[test]
 fn sessions_preview_popup_escape_closes_before_leaving_sessions() {
     let mut app = test_app();
     app.screen = Screen::Sessions;

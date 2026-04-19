@@ -26,6 +26,7 @@ use crate::{
         },
         extract::ExtractorMode,
         fs_ops::{execute::execute_plan, planner::build_move_plan_from_relative_targets},
+        taxonomy::CategoryTree,
     },
     report::RunReport,
     terminal::{ProgressTracker, Verbosity, check_for_abort},
@@ -1350,6 +1351,57 @@ fn render_genre_keywords(node: &GenreTreeNode) -> String {
     } else {
         node.genre_keywords.join(", ")
     }
+}
+
+#[must_use]
+pub fn preview_category_tree(node: &GenreTreeNode) -> CategoryTree {
+    let mut children = node
+        .children
+        .iter()
+        .map(preview_category_tree)
+        .collect::<Vec<_>>();
+    if children.is_empty() {
+        children.extend(
+            node.representative_titles
+                .iter()
+                .cloned()
+                .map(|title| CategoryTree {
+                    name: title,
+                    children: Vec::new(),
+                }),
+        );
+    }
+
+    CategoryTree {
+        name: preview_tree_label(node),
+        children,
+    }
+}
+
+fn preview_tree_label(node: &GenreTreeNode) -> String {
+    let paper_label = if node.paper_count == 1 {
+        "1 paper".to_string()
+    } else {
+        format!("{} papers", node.paper_count)
+    };
+    let keyword_label = if node.genre_keywords.is_empty() {
+        match node.node_type.as_str() {
+            "root" => "Root".to_string(),
+            "flat-cluster" => format!("Cluster {}", node.flat_cluster_label.unwrap_or_default()),
+            _ => format!("Merge {}", node.node_id),
+        }
+    } else if node.node_type == "flat-cluster" {
+        format!(
+            "Cluster {}: {}",
+            node.flat_cluster_label.unwrap_or_default(),
+            node.genre_keywords.join(", ")
+        )
+    } else if node.node_type == "root" {
+        format!("Root: {}", node.genre_keywords.join(", "))
+    } else {
+        node.genre_keywords.join(", ")
+    };
+    format!("{keyword_label} [{paper_label}]")
 }
 
 fn paper_ids_for_indices(indices: &[usize], papers: &[PreparedPaper]) -> Vec<String> {

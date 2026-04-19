@@ -4,9 +4,10 @@ mod queries;
 mod store;
 mod types;
 
+pub(crate) use types::SESSION_TREE_PREVIEW_FILE;
 pub use types::{
     ExtractTextState, FilterSizeState, RunStage, RunSummary, RunWorkspace, SessionConfigSummary,
-    SessionDetails, SessionStatusSummary, StageFailure,
+    SessionDetails, SessionStatusSummary, SessionTreePreview, StageFailure,
 };
 
 #[cfg(test)]
@@ -17,8 +18,8 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        ExtractTextState, FilterSizeState, RunStage, RunWorkspace, SessionConfigSummary,
-        SessionStatusSummary, StageFailure,
+        ExtractTextState, FilterSizeState, RunStage, RunWorkspace, SESSION_TREE_PREVIEW_FILE,
+        SessionConfigSummary, SessionStatusSummary, SessionTreePreview, StageFailure,
     };
     use crate::config::{ApiKeySource, AppConfig};
     use crate::llm::LlmProvider;
@@ -443,8 +444,46 @@ mod tests {
         assert_eq!(details.report.expect("report").scanned, 4);
         assert_eq!(details.taxonomy.expect("taxonomy")[0].name, "AI");
         assert_eq!(
+            details.preview_tree.expect("preview tree").label,
+            "Taxonomy"
+        );
+        assert_eq!(
             details.available_stage_artifacts,
             vec![RunStage::ExtractText, RunStage::SynthesizeCategories]
+        );
+    }
+
+    #[test]
+    fn inspect_run_loads_saved_genre_tree_preview_when_taxonomy_stage_is_missing() {
+        let dir = tempdir().expect("tempdir");
+        let cache_root = dir.path().join("cache");
+        let cfg = sample_config();
+        let mut workspace = RunWorkspace::create_with_cache_root(dir.path(), &cache_root, &cfg)
+            .expect("create workspace");
+
+        workspace.mark_completed().expect("mark completed");
+        workspace
+            .save_artifact(
+                SESSION_TREE_PREVIEW_FILE,
+                &SessionTreePreview {
+                    label: "Genre Tree".to_string(),
+                    categories: vec![CategoryTree {
+                        name: "Root: machine learning [2 papers]".to_string(),
+                        children: vec![CategoryTree {
+                            name: "Cluster 1: graph learning [1 paper]".to_string(),
+                            children: vec![],
+                        }],
+                    }],
+                },
+            )
+            .expect("save preview tree");
+
+        let details = workspace.inspect().expect("inspect run");
+
+        assert!(details.taxonomy.is_none());
+        assert_eq!(
+            details.preview_tree.expect("preview tree").label,
+            "Genre Tree"
         );
     }
 
