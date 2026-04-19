@@ -160,3 +160,107 @@ impl EmbeddingClient for OllamaClient {
         self.send_embeddings(request).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::OllamaClient;
+    use crate::llm::{EmbeddingClient, EmbeddingRequest, LlmClient};
+    use serde_json::json;
+
+    use super::support::test_support::{
+        request_body_json, request_path, spawn_single_request_server, test_response_schema,
+    };
+
+    #[tokio::test]
+    async fn chat_json_uses_ollama_chat_endpoint_and_schema_format() {
+        let (base_url, request_rx, handle) = spawn_single_request_server(
+            "HTTP/1.1 200 OK",
+            &chat_success_body(r#"{"ok":true}"#, Some((10, 5))),
+        );
+        let client = OllamaClient::new("llama3.1".to_string(), Some(base_url));
+
+        let response = client
+            .chat_json("system prompt", "user prompt", &test_response_schema())
+            .await
+            .expect("ollama request should succeed");
+
+        assert_eq!(response.content, r#"{"ok":true}"#);
+        assert_eq!(response.metrics.input_tokens, Some(10));
+        assert_eq!(response.metrics.output_tokens, Some(5));
+        assert_eq!(response.metrics.total_tokens, Some(15));
+
+        let request = String::from_utf8(request_rx.recv().expect("captured request"))
+            .expect("request should be utf8");
+        let payload = request_body_json(&request);
+
+        assert_eq!(request_path(&request), "/api/chat");
+        assert_eq!(payload["model"], "llama3.1");
+        assert_eq!(payload["messages"][0]["role"], "system");
+        assert_eq!(payload["messages"][0]["content"], "system prompt");
+        assert_eq!(payload["messages"][1]["role"], "user");
+        assert_eq!(payload["messages"][1]["content"], "user prompt");
+        assert_eq!(payload["format"]["type"], "object");
+        assert_eq!(payload["format"]["properties"]["ok"]["type"], "boolean");
+
+        handle.join().expect("server thread");
+    }
+
+    #[tokio::test]
+    async fn embeddings_use_ollama_embed_endpoint() {
+        let (base_url, request_rx, handle) = spawn_single_request_server(
+            "HTTP/1.1 200 OK",
+            &embedding_success_body(vec![vec![0.1, 0.2], vec![0.3, 0.4]]),
+        );
+        let client = OllamaClient::new("nomic-embed-text".to_string(), Some(base_url));
+        let request = EmbeddingRequest::from_texts(["first paper", "second paper"]);
+
+        let response = client
+            .embed(&request)
+            .await
+            .expect("embedding request should succeed");
+
+        assert_eq!(response.embeddings.len(), 2);
+        assert_eq!(response.embeddings[0].values, vec![0.1_f32, 0.2_f32]);
+        assert_eq!(response.embeddings[1].values, vec![0.3_f32, 0.4_f32]);
+        assert_eq!(response.metrics.endpoint_kind, "embedding");
+        assert_eq!(response.metrics.request_chars, 23);
+
+        let request = String::from_utf8(request_rx.recv().expect("captured request"))
+            .expect("request should be utf8");
+        let payload = request_body_json(&request);
+
+        assert_eq!(request_path(&request), "/api/embed");
+        assert_eq!(payload["model"], "nomic-embed-text");
+        assert_eq!(payload["input"][0], "first paper");
+        assert_eq!(payload["input"][1], "second paper");
+
+        handle.join().expect("server thread");
+    }
+
+    fn chat_success_body(content: &str, usage: Option<(u64, u64)>) -> String {
+        let mut body = json!({
+            "model": "llama3.1",
+            "created_at": "2025-01-01T00:00:00Z",
+            "message": {
+                "role": "assistant",
+                "content": content,
+                "tool_calls": []
+            },
+            "done": true
+        });
+        if let Some((prompt_eval_count, eval_count)) = usage {
+            body["prompt_eval_count"] = json!(prompt_eval_count);
+            body["eval_count"] = json!(eval_count);
+        }
+        body.to_string()
+    }
+
+    fn embedding_success_body(embeddings: Vec<Vec<f64>>) -> String {
+        json!({
+            "model": "nomic-embed-text",
+            "embeddings": embeddings,
+            "prompt_eval_count": 8
+        })
+        .to_string()
+    }
+}

@@ -156,3 +156,137 @@ pub fn strip_code_fence(raw: &str) -> String {
 
     lines[start..end].join("\n")
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::VecDeque,
+        sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    use async_trait::async_trait;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::{
+        error::{AppError, LlmTransportError, Result},
+        llm::{JsonResponseSchema, LlmCallMetrics},
+    };
+
+    struct StubLlmClient {
+        chat_json_calls: AtomicUsize,
+        prompts: Mutex<Vec<String>>,
+        responses: Mutex<VecDeque<Result<LlmResponse>>>,
+    }
+
+    impl StubLlmClient {
+        fn new(responses: Vec<Result<LlmResponse>>) -> Self {
+            Self {
+                chat_json_calls: AtomicUsize::new(0),
+                prompts: Mutex::new(Vec::new()),
+                responses: Mutex::new(VecDeque::from(responses)),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl LlmClient for StubLlmClient {
+        async fn chat(&self, _system_prompt: &str, _user_prompt: &str) -> Result<LlmResponse> {
+            Err(AppError::Execution(
+                "chat should not be called in retry tests".to_string(),
+            ))
+        }
+
+        async fn chat_json(
+            &self,
+            _system_prompt: &str,
+            user_prompt: &str,
+            _schema: &JsonResponseSchema,
+        ) -> Result<LlmResponse> {
+            self.chat_json_calls.fetch_add(1, Ordering::SeqCst);
+            self.prompts
+                .lock()
+                .expect("prompts lock")
+                .push(user_prompt.to_string());
+            self.responses
+                .lock()
+                .expect("responses lock")
+                .pop_front()
+                .expect("stub response should be configured")
+        }
+    }
+
+    #[tokio::test]
+    async fn call_json_with_retry_counts_json_repair_attempts() {
+        let client = StubLlmClient::new(vec![
+            Ok(stub_response("not-json")),
+            Ok(stub_response(r#"{"ok":true}"#)),
+        ]);
+
+        let response: ParsedLlmResponse<Value> =
+            call_json_with_retry(&client, "system", "user", &test_response_schema(), 2)
+                .await
+                .expect("json repair should succeed");
+
+        assert_eq!(response.value["ok"], true);
+        assert_eq!(response.metrics.http_attempt_count, 2);
+        assert_eq!(response.metrics.json_retry_count, 1);
+        assert_eq!(client.chat_json_calls.load(Ordering::SeqCst), 2);
+
+        let prompts = client.prompts.lock().expect("prompts lock");
+        assert_eq!(prompts.len(), 2);
+        assert_eq!(prompts[0], "user");
+        assert!(
+            prompts[1].contains("Your previous response was invalid JSON"),
+            "expected retry prompt to explain the JSON failure, got: {prompts:?}"
+        );
+    }
+
+    #[test]
+    fn strip_code_fence_removes_wrapping_fences() {
+        assert_eq!(
+            strip_code_fence("```json\n{\"ok\":true}\n```"),
+            "{\"ok\":true}"
+        );
+    }
+
+    #[test]
+    fn retryable_transport_errors_are_recognized() {
+        let err = AppError::Transport(LlmTransportError::new("temporary", Some(503), true));
+        assert!(should_retry_llm_http_error(&err));
+
+        let err = AppError::Transport(LlmTransportError::new("fatal", Some(400), false));
+        assert!(!should_retry_llm_http_error(&err));
+    }
+
+    fn stub_response(content: &str) -> LlmResponse {
+        LlmResponse {
+            content: content.to_string(),
+            metrics: LlmCallMetrics {
+                provider: "stub".to_string(),
+                model: "test-model".to_string(),
+                endpoint_kind: "structured".to_string(),
+                ..LlmCallMetrics::default()
+            },
+        }
+    }
+
+    fn test_response_schema() -> JsonResponseSchema {
+        JsonResponseSchema::new(
+            "test_response",
+            json!({
+                "type": "object",
+                "properties": {
+                    "ok": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["ok"],
+                "additionalProperties": false
+            }),
+        )
+    }
+}

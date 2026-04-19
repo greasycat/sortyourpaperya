@@ -1,5 +1,8 @@
 # Step 3: Tests, Docs, and Final Verification
 
+## Status
+- Implemented and verified on `feat/rig-step3`; the three-step Rig migration is now complete.
+
 ## Goal
 - Finish the Rig migration by aligning tests, docs, and release hygiene with the new transport and metrics behavior.
 

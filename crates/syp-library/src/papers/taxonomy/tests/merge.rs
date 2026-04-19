@@ -285,6 +285,7 @@ async fn taxonomy_merge_plain_text_retry_repairs_invalid_response() {
     .expect("fallback retry should succeed");
 
     assert_eq!(usage.call_count, 2);
+    assert_eq!(usage.semantic_retry_count, 1);
     assert_eq!(client.chat_calls.load(Ordering::SeqCst), 2);
     assert_eq!(categories[0].name, "AI");
 

@@ -513,6 +513,9 @@ mod tests {
 
         assert_eq!(categories[0].name, "AI (Merge speech categories)");
         assert_eq!(report.llm_usage.taxonomy.call_count, 1);
+        assert_eq!(report.llm_usage.taxonomy.calls_with_observed_tokens, 1);
+        assert_eq!(report.llm_usage.taxonomy.input_tokens, Some(12));
+        assert_eq!(report.llm_usage.taxonomy.total_tokens, Some(12));
         assert_eq!(prompt_calls.get(), 1);
         assert_eq!(continue_calls.get(), 1);
         assert_eq!(
@@ -653,8 +656,12 @@ mod tests {
     }
 
     fn sample_usage() -> LlmUsageSummary {
-        let mut usage = LlmUsageSummary::default();
-        usage.call_count = 1;
-        usage
+        LlmUsageSummary {
+            call_count: 1,
+            calls_with_observed_tokens: 1,
+            input_tokens: Some(12),
+            total_tokens: Some(12),
+            ..LlmUsageSummary::default()
+        }
     }
 }

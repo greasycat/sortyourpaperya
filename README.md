@@ -2,6 +2,9 @@
 Use LLMs to sort papers.
 
 ## Architecture
+- `crates/syp-ai/` holds the Rig-backed OpenAI, Gemini, and Ollama chat/embedding adapters plus retry and usage accounting helpers.
+- `crates/syp-library/` holds the reusable paper-domain workflows such as taxonomy synthesis, placement, clustering, and reference-index support.
+- `crates/syp-workflow/` holds session orchestration and stage flow that bridge the domain library into the CLI and TUI.
 - `crates/syp-core/` holds the shared runtime, config resolution, session persistence, paper pipeline, report types, and plain terminal backend.
 - `crates/paper-db/` holds the DuckDB-backed paper/embedding store, including chunk-level plus pooled embedding persistence for the Rust workflows.
 - `python/` holds the `uv`-managed maintainer tooling for SciJudgeBench-backed arXiv test-set curation and export.
@@ -31,6 +34,11 @@ Use LLMs to sort papers.
 - Persists each run under the XDG cache dir so interrupted runs can be resumed, including partial keyword/preliminary-category batches
 - Shows `indicatif` progress bars in the plain CLI and embedded `ratatui` progress bars in the TUI for preprocessing, keyword batching, taxonomy synthesis, placement batching, and apply-mode moves
 - Keeps warnings/errors and the final summary visible by default while suppressing most staging chatter unless `-v` or `-vv` is enabled
+
+## LLM Transport And Reporting
+- The Rust workspace uses Rig as the shared provider transport layer for OpenAI, Gemini, and Ollama instead of keeping per-provider handwritten HTTP request code in `syp-ai`.
+- Run reports keep exact provider/model labels, call counts, retry counts, and character counts computed locally by the workspace.
+- Token totals are best-effort: completion token usage is preserved when the provider exposes it, and embedding token usage may be absent depending on the provider and endpoint.
 
 ## Configuration Priority
 `CLI > ENV > XDG config > defaults`

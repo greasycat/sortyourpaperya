@@ -250,6 +250,13 @@ impl EmbeddingClient for OpenAiClient {
 #[cfg(test)]
 mod tests {
     use super::OpenAiClient;
+    use crate::llm::{EmbeddingClient, EmbeddingRequest, LlmClient};
+    use serde_json::json;
+
+    use super::support::test_support::{
+        request_body_json, request_header, request_path, spawn_single_request_server,
+        test_response_schema,
+    };
 
     #[test]
     fn routes_gpt5_models_to_responses_api() {
@@ -258,5 +265,232 @@ mod tests {
 
         let client = OpenAiClient::new("gpt-4o-mini".to_string(), None, None);
         assert!(!client.use_responses_api());
+    }
+
+    #[tokio::test]
+    async fn gpt5_chat_json_uses_responses_api_with_auth_header() {
+        let (base_url, request_rx, handle) = spawn_single_request_server(
+            "HTTP/1.1 200 OK",
+            &responses_api_success_body(r#"{"ok":true}"#, (11, 7, 18)),
+        );
+        let client = OpenAiClient::new(
+            "gpt-5-mini".to_string(),
+            Some(base_url),
+            Some("test-key".to_string()),
+        );
+
+        let response = client
+            .chat_json("system prompt", "user prompt", &test_response_schema())
+            .await
+            .expect("responses api request should succeed");
+
+        assert_eq!(response.content, r#"{"ok":true}"#);
+        assert_eq!(response.metrics.input_tokens, Some(11));
+        assert_eq!(response.metrics.output_tokens, Some(7));
+        assert_eq!(response.metrics.total_tokens, Some(18));
+
+        let request = String::from_utf8(request_rx.recv().expect("captured request"))
+            .expect("request should be utf8");
+        let payload = request_body_json(&request);
+
+        assert_eq!(request_path(&request), "/responses");
+        assert_eq!(
+            request_header(&request, "authorization").as_deref(),
+            Some("Bearer test-key")
+        );
+        assert_eq!(payload["model"], "gpt-5-mini");
+        assert_eq!(payload["input"][0]["role"], "system");
+        assert_eq!(payload["input"][0]["content"][0]["text"], "system prompt");
+        assert_eq!(payload["input"][1]["role"], "user");
+        assert_eq!(payload["input"][1]["content"][0]["text"], "user prompt");
+        assert_eq!(payload["text"]["format"]["type"], "json_schema");
+        assert_eq!(payload["text"]["format"]["name"], "response_schema");
+        assert_eq!(payload["text"]["format"]["strict"], true);
+        assert_eq!(payload["text"]["format"]["schema"]["type"], "object");
+        assert!(
+            payload.get("instructions").is_none(),
+            "responses request should keep the system prompt inside input items"
+        );
+
+        handle.join().expect("server thread");
+    }
+
+    #[tokio::test]
+    async fn legacy_models_keep_chat_completions_shape() {
+        let (base_url, request_rx, handle) = spawn_single_request_server(
+            "HTTP/1.1 200 OK",
+            &chat_completion_success_body("ok", Some((5, 3, 8))),
+        );
+        let client = OpenAiClient::new("gpt-4o-mini".to_string(), Some(base_url), None);
+
+        let response = client
+            .chat_json("system prompt", "user prompt", &test_response_schema())
+            .await
+            .expect("chat completions request should succeed");
+
+        assert_eq!(response.content, "ok");
+        assert_eq!(response.metrics.input_tokens, Some(5));
+        assert_eq!(response.metrics.output_tokens, Some(3));
+        assert_eq!(response.metrics.total_tokens, Some(8));
+
+        let request = String::from_utf8(request_rx.recv().expect("captured request"))
+            .expect("request should be utf8");
+        let payload = request_body_json(&request);
+
+        assert_eq!(request_path(&request), "/chat/completions");
+        assert_eq!(payload["model"], "gpt-4o-mini");
+        assert_eq!(payload["temperature"], 0.0);
+        assert_eq!(payload["messages"][0]["role"], "system");
+        assert_eq!(
+            message_text(&payload["messages"][0]["content"]),
+            "system prompt"
+        );
+        assert_eq!(payload["messages"][1]["role"], "user");
+        assert_eq!(
+            message_text(&payload["messages"][1]["content"]),
+            "user prompt"
+        );
+        assert_eq!(payload["response_format"]["type"], "json_schema");
+        assert_eq!(
+            payload["response_format"]["json_schema"]["name"],
+            "response_schema"
+        );
+
+        handle.join().expect("server thread");
+    }
+
+    #[tokio::test]
+    async fn embeddings_use_openai_embeddings_endpoint() {
+        let (base_url, request_rx, handle) = spawn_single_request_server(
+            "HTTP/1.1 200 OK",
+            &embedding_success_body(vec![vec![0.1, 0.2], vec![0.3, 0.4]]),
+        );
+        let client = OpenAiClient::new(
+            "text-embedding-3-small".to_string(),
+            Some(base_url),
+            Some("test-key".to_string()),
+        );
+        let request = EmbeddingRequest::from_texts(["first paper", "second paper"]);
+
+        let response = client
+            .embed(&request)
+            .await
+            .expect("embedding request should succeed");
+
+        assert_eq!(response.embeddings.len(), 2);
+        assert_eq!(response.embeddings[0].values, vec![0.1_f32, 0.2_f32]);
+        assert_eq!(response.embeddings[1].values, vec![0.3_f32, 0.4_f32]);
+        assert_eq!(response.metrics.endpoint_kind, "embedding");
+        assert_eq!(response.metrics.request_chars, 23);
+
+        let request = String::from_utf8(request_rx.recv().expect("captured request"))
+            .expect("request should be utf8");
+        let payload = request_body_json(&request);
+
+        assert_eq!(request_path(&request), "/embeddings");
+        assert_eq!(
+            request_header(&request, "authorization").as_deref(),
+            Some("Bearer test-key")
+        );
+        assert_eq!(payload["model"], "text-embedding-3-small");
+        assert_eq!(payload["input"][0], "first paper");
+        assert_eq!(payload["input"][1], "second paper");
+        assert_eq!(payload["dimensions"], 1536);
+
+        handle.join().expect("server thread");
+    }
+
+    fn responses_api_success_body(content: &str, usage: (u64, u64, u64)) -> String {
+        json!({
+            "id": "resp_test",
+            "object": "response",
+            "created_at": 1,
+            "status": "completed",
+            "model": "gpt-5-mini",
+            "usage": {
+                "input_tokens": usage.0,
+                "input_tokens_details": {
+                    "cached_tokens": 0
+                },
+                "output_tokens": usage.1,
+                "output_tokens_details": {
+                    "reasoning_tokens": 0
+                },
+                "total_tokens": usage.2
+            },
+            "output": [{
+                "type": "message",
+                "id": "msg_test",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{
+                    "type": "output_text",
+                    "text": content
+                }]
+            }]
+        })
+        .to_string()
+    }
+
+    fn chat_completion_success_body(content: &str, usage: Option<(u64, u64, u64)>) -> String {
+        let mut body = json!({
+            "id": "chatcmpl_test",
+            "object": "chat.completion",
+            "created": 1,
+            "model": "gpt-4o-mini",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": content
+                },
+                "finish_reason": "stop"
+            }]
+        });
+        if let Some((prompt, completion, total)) = usage {
+            body["usage"] = json!({
+                "prompt_tokens": prompt,
+                "completion_tokens": completion,
+                "total_tokens": total
+            });
+        }
+        body.to_string()
+    }
+
+    fn embedding_success_body(embeddings: Vec<Vec<f64>>) -> String {
+        let data = embeddings
+            .into_iter()
+            .enumerate()
+            .map(|(index, embedding)| {
+                json!({
+                    "object": "embedding",
+                    "embedding": embedding,
+                    "index": index
+                })
+            })
+            .collect::<Vec<_>>();
+
+        json!({
+            "object": "list",
+            "data": data,
+            "model": "text-embedding-3-small",
+            "usage": {
+                "prompt_tokens": 5,
+                "total_tokens": 5
+            }
+        })
+        .to_string()
+    }
+
+    fn message_text(content: &serde_json::Value) -> &str {
+        content
+            .as_str()
+            .or_else(|| {
+                content
+                    .get(0)
+                    .and_then(|part| part.get("text"))
+                    .and_then(|text| text.as_str())
+            })
+            .expect("message content should be a string or a single text part")
     }
 }

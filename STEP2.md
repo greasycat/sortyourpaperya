@@ -1,5 +1,8 @@
 # Step 2: Metrics and Reporting Rewrite
 
+## Status
+- Implemented on `feat/rig-step2`.
+
 ## Goal
 - Replace the current provider-specific usage accounting with a Rig-backed, best-effort metrics model across `syp-ai`, `paper-db`, `syp-library`, and `syp-workflow`.
 
