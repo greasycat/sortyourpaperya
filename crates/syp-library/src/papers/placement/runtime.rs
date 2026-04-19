@@ -12,7 +12,7 @@ use std::{
     time::Instant,
 };
 
-use paper_db::{PaperDb, ReferenceMatchRecord, ReferencePaperInput, ReferenceSetInput};
+use paper_db::{PaperDb, PreparedReferenceSetInput, ReferenceMatchRecord};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -24,13 +24,14 @@ use crate::{
     papers::{
         PaperText, PreliminaryCategoryPair,
         embedding_support::{
-            PaperDbEmbeddingAdapter, build_embedding_config, embedding_model_id, map_paperdb_error,
-            paper_input_from, usage_from_db_metrics,
+            EMBEDDING_BATCH_SIZE, PaperDbEmbeddingAdapter, build_embedding_config,
+            embedding_model_id, map_paperdb_error, prepared_paper_input_from,
+            prepared_reference_paper_input_from, usage_from_db_metrics,
         },
         taxonomy::CategoryTree,
     },
     terminal::{ProgressTracker, check_for_abort, format_duration},
-    testsets::{CuratedPaper, load_manifest_from_path},
+    testsets::load_manifest_from_path,
 };
 
 use super::{

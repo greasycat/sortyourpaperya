@@ -9,14 +9,14 @@ pub(super) async fn prepare_embedding_runtime(
     let db = PaperDb::open_default().map_err(map_paperdb_error)?;
     let model_id = embedding_model_id(options.provider, options.model.clone());
     let manifest = load_manifest_from_path(&options.reference_manifest_path)?;
-    let reference_set = ReferenceSetInput {
+    let reference_set = PreparedReferenceSetInput {
         set_id: manifest.set_id.clone(),
         manifest_path: options.reference_manifest_path.clone(),
         manifest_fingerprint: manifest_fingerprint(&options.reference_manifest_path)?,
         papers: manifest
             .papers
             .iter()
-            .map(reference_paper_input_from)
+            .map(prepared_reference_paper_input_from)
             .collect(),
     };
     let embedding_client = build_embedding_client(&build_embedding_config(
@@ -31,7 +31,13 @@ pub(super) async fn prepare_embedding_runtime(
 
     let mut usage = LlmUsageSummary::default();
     let reference_sync = db
-        .sync_reference_set(&reference_set, &adapter, &model_id, false)
+        .sync_prepared_reference_set(
+            &reference_set,
+            &adapter,
+            &model_id,
+            false,
+            EMBEDDING_BATCH_SIZE,
+        )
         .await
         .map_err(map_paperdb_error)?;
     usage.merge(&usage_from_db_metrics(reference_sync.metrics.as_ref()));
@@ -49,9 +55,12 @@ pub(super) async fn prepare_embedding_runtime(
         ),
     );
 
-    let paper_inputs = papers.iter().map(paper_input_from).collect::<Vec<_>>();
+    let paper_inputs = papers
+        .iter()
+        .map(prepared_paper_input_from)
+        .collect::<Vec<_>>();
     let paper_sync = db
-        .sync_embeddings(&paper_inputs, &adapter, &model_id)
+        .sync_prepared_papers(&paper_inputs, &adapter, &model_id, EMBEDDING_BATCH_SIZE)
         .await
         .map_err(map_paperdb_error)?;
     usage.merge(&usage_from_db_metrics(paper_sync.metrics.as_ref()));
@@ -213,20 +222,6 @@ fn reference_support_from(record: &ReferenceMatchRecord) -> PlacementReferenceSu
         paper_id: record.paper_id.clone(),
         title: record.title.clone(),
         similarity: record.similarity,
-    }
-}
-
-fn reference_paper_input_from(paper: &CuratedPaper) -> ReferencePaperInput {
-    ReferencePaperInput {
-        paper_id: paper.paper_id.clone(),
-        title: paper.title.clone(),
-        category: paper.category.clone(),
-        subcategory: paper.subcategory.clone(),
-        abstract_excerpt: paper.abstract_excerpt.clone(),
-        embedding_text: format!(
-            "title: {}\ncategory: {}\nsubcategory: {}\nabstract: {}",
-            paper.title, paper.category, paper.subcategory, paper.abstract_excerpt
-        ),
     }
 }
 

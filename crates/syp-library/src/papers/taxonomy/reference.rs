@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use paper_db::{PaperDb, ReferencePaperInput, ReferenceSetInput};
+use paper_db::{PaperDb, PreparedReferenceSetInput};
 
 use crate::{
     error::Result,
@@ -14,12 +14,13 @@ use crate::{
     papers::{
         PaperText,
         embedding_support::{
-            PaperDbEmbeddingAdapter, build_embedding_config, embedding_model_id, map_paperdb_error,
-            paper_input_from, usage_from_db_metrics,
+            EMBEDDING_BATCH_SIZE, PaperDbEmbeddingAdapter, build_embedding_config,
+            embedding_model_id, map_paperdb_error, prepared_paper_input_from,
+            prepared_reference_paper_input_from, usage_from_db_metrics,
         },
     },
     terminal::Verbosity,
-    testsets::{CuratedPaper, CuratedTestSet, load_manifest_from_path},
+    testsets::{CuratedTestSet, load_manifest_from_path},
 };
 
 const MAX_REFERENCE_LABELS: usize = 10;
@@ -78,7 +79,13 @@ pub async fn collect_reference_evidence(
     };
     let reference_set = build_reference_set_input(&manifest, &options.reference_manifest_path)?;
     let index_result = db
-        .sync_reference_set(&reference_set, &adapter, &model_id, false)
+        .sync_prepared_reference_set(
+            &reference_set,
+            &adapter,
+            &model_id,
+            false,
+            EMBEDDING_BATCH_SIZE,
+        )
         .await
         .map_err(map_paperdb_error)?;
     usage.merge(&usage_from_db_metrics(index_result.metrics.as_ref()));
@@ -100,9 +107,12 @@ pub async fn collect_reference_evidence(
         );
     }
 
-    let paper_inputs = papers.iter().map(paper_input_from).collect::<Vec<_>>();
+    let paper_inputs = papers
+        .iter()
+        .map(prepared_paper_input_from)
+        .collect::<Vec<_>>();
     let paper_sync = db
-        .sync_embeddings(&paper_inputs, &adapter, &model_id)
+        .sync_prepared_papers(&paper_inputs, &adapter, &model_id, EMBEDDING_BATCH_SIZE)
         .await
         .map_err(map_paperdb_error)?;
     usage.merge(&usage_from_db_metrics(paper_sync.metrics.as_ref()));
@@ -205,7 +215,13 @@ pub async fn index_reference_manifest(
         inner: client.as_ref(),
     };
     let result = db
-        .sync_reference_set(&reference_set, &adapter, &model_id, force)
+        .sync_prepared_reference_set(
+            &reference_set,
+            &adapter,
+            &model_id,
+            force,
+            EMBEDDING_BATCH_SIZE,
+        )
         .await
         .map_err(map_paperdb_error)?;
 
@@ -235,35 +251,17 @@ pub async fn index_reference_manifest(
 fn build_reference_set_input(
     manifest: &CuratedTestSet,
     manifest_path: &Path,
-) -> Result<ReferenceSetInput> {
-    Ok(ReferenceSetInput {
+) -> Result<PreparedReferenceSetInput> {
+    Ok(PreparedReferenceSetInput {
         set_id: manifest.set_id.clone(),
         manifest_path: manifest_path.to_path_buf(),
         manifest_fingerprint: manifest_fingerprint(manifest_path)?,
         papers: manifest
             .papers
             .iter()
-            .map(reference_paper_input_from)
+            .map(prepared_reference_paper_input_from)
             .collect(),
     })
-}
-
-fn reference_paper_input_from(paper: &CuratedPaper) -> ReferencePaperInput {
-    ReferencePaperInput {
-        paper_id: paper.paper_id.clone(),
-        title: paper.title.clone(),
-        category: paper.category.clone(),
-        subcategory: paper.subcategory.clone(),
-        abstract_excerpt: paper.abstract_excerpt.clone(),
-        embedding_text: reference_embedding_text(paper),
-    }
-}
-
-fn reference_embedding_text(paper: &CuratedPaper) -> String {
-    format!(
-        "title: {}\ncategory: {}\nsubcategory: {}\nabstract: {}",
-        paper.title, paper.category, paper.subcategory, paper.abstract_excerpt
-    )
 }
 
 fn manifest_fingerprint(path: &Path) -> Result<String> {

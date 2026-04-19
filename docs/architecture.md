@@ -22,7 +22,7 @@ This document is a repo-structure reference for the current codebase. It reflect
 ## Top-Level Source Modules
 - `crates/syp/src/cli.rs`: clap argument types for the batch CLI, including run arguments, session commands, and `extract-text`.
 - `crates/syp/src/entrypoints.rs`: CLI dispatch and top-level error hint printing.
-- `crates/paper-db/src/lib.rs`: DuckDB schema bootstrap, paper upserts, and embedding-sync APIs.
+- `crates/paper-db/src/lib.rs`: DuckDB schema bootstrap, paper/reference upserts, and chunk-aware embedding-sync APIs.
 - `python/src/syp_paperfetch/`: SciJudgeBench catalog loading through Hugging Face Hub, deterministic sampling, manifest I/O, and arXiv PDF materialization.
 - `crates/syp-core/src/error.rs`: application error types and shared result aliases.
 - `crates/syp-core/src/report.rs`: final run report structures and file action summaries.

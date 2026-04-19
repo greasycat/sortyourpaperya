@@ -3,14 +3,31 @@ use paper_db::{
     EmbeddingCallMetrics as DbEmbeddingCallMetrics, EmbeddingClient as DbEmbeddingClient,
     EmbeddingModelId, EmbeddingRequest as DbEmbeddingRequest,
     EmbeddingResponse as DbEmbeddingResponse, EmbeddingVector as DbEmbeddingVector, PaperDbError,
-    PaperInput,
+    PaperInput, PreparedPaperInput, PreparedReferencePaperInput, ReferencePaperInput,
 };
 
 use crate::{
     error::AppError,
     llm::{EmbeddingConfig, LlmCallMetrics, LlmProvider, LlmUsageSummary},
-    papers::PaperText,
+    papers::{
+        PaperText,
+        analysis_text::{
+            build_embedding_payload, clean_for_embedding_prose, normalize_text,
+            split_prose_into_segments,
+        },
+    },
+    testsets::CuratedPaper,
 };
+
+pub(crate) const EMBEDDING_STRATEGY: &str = "cleaned-prose-chunked-mean-pool-v1";
+pub(crate) const EMBEDDING_BATCH_SIZE: usize = 16;
+pub(crate) const MAX_EMBEDDING_CHUNK_CHARS: usize = 4_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EmbeddingDocumentPlan {
+    pub(crate) source_text: String,
+    pub(crate) chunk_texts: Vec<String>,
+}
 
 pub(crate) struct PaperDbEmbeddingAdapter<'a> {
     pub(crate) inner: &'a dyn crate::llm::EmbeddingClient,
@@ -75,13 +92,75 @@ pub(crate) fn embedding_model_id(
 }
 
 #[must_use]
-pub(crate) fn paper_input_from(paper: &PaperText) -> PaperInput {
-    PaperInput {
-        file_id: paper.file_id.clone(),
-        source_path: paper.path.clone(),
-        extracted_text: paper.extracted_text.clone(),
-        llm_ready_text: paper.llm_ready_text.clone(),
-        pages_read: paper.pages_read,
+pub(crate) fn prepare_cleaned_prose_document(
+    title: &str,
+    raw_text: &str,
+    fallback_body: Option<&str>,
+) -> EmbeddingDocumentPlan {
+    let mut body = clean_for_embedding_prose(&normalize_text(raw_text));
+    if body.is_empty()
+        && let Some(fallback_body) = fallback_body
+    {
+        body = clean_for_embedding_prose(&normalize_text(fallback_body));
+    }
+    build_document_plan(title, &body)
+}
+
+#[must_use]
+pub(crate) fn prepare_structured_document(title: &str, body: &str) -> EmbeddingDocumentPlan {
+    build_document_plan(title, body)
+}
+
+#[must_use]
+pub(crate) fn prepared_paper_input_from(paper: &PaperText) -> PreparedPaperInput {
+    prepared_paper_input_from_parts(
+        paper,
+        &infer_title_from_path(paper),
+        Some(&paper.llm_ready_text),
+    )
+}
+
+#[must_use]
+pub(crate) fn prepared_paper_input_from_parts(
+    paper: &PaperText,
+    title: &str,
+    fallback_body: Option<&str>,
+) -> PreparedPaperInput {
+    let plan = prepare_cleaned_prose_document(title, &paper.extracted_text, fallback_body);
+    PreparedPaperInput {
+        paper: PaperInput {
+            file_id: paper.file_id.clone(),
+            source_path: paper.path.clone(),
+            extracted_text: paper.extracted_text.clone(),
+            llm_ready_text: paper.llm_ready_text.clone(),
+            pages_read: paper.pages_read,
+        },
+        embedding_source_text: plan.source_text,
+        embedding_chunks: plan.chunk_texts,
+    }
+}
+
+#[must_use]
+pub(crate) fn prepared_reference_paper_input_from(
+    paper: &CuratedPaper,
+) -> PreparedReferencePaperInput {
+    let plan = prepare_structured_document(
+        &paper.title,
+        &format!(
+            "Category: {}\nSubcategory: {}\nAbstract:\n{}",
+            paper.category, paper.subcategory, paper.abstract_excerpt
+        ),
+    );
+    PreparedReferencePaperInput {
+        paper: ReferencePaperInput {
+            paper_id: paper.paper_id.clone(),
+            title: paper.title.clone(),
+            category: paper.category.clone(),
+            subcategory: paper.subcategory.clone(),
+            abstract_excerpt: paper.abstract_excerpt.clone(),
+            embedding_text: plan.source_text,
+        },
+        embedding_chunks: plan.chunk_texts,
     }
 }
 
@@ -110,6 +189,43 @@ pub(crate) fn usage_from_db_metrics(metrics: Option<&DbEmbeddingCallMetrics>) ->
 
 pub(crate) fn map_paperdb_error(err: PaperDbError) -> AppError {
     AppError::Execution(format!("paper-db error: {err}"))
+}
+
+fn build_document_plan(title: &str, body: &str) -> EmbeddingDocumentPlan {
+    let source_text = build_embedding_payload(title, body, None);
+    let title_prefix = format!("Title: {}\n\nContent:\n", title.trim());
+    let body_limit = MAX_EMBEDDING_CHUNK_CHARS
+        .saturating_sub(title_prefix.chars().count())
+        .max(64);
+    let segments = split_prose_into_segments(body, body_limit);
+    let chunk_texts = if segments.is_empty() {
+        vec![build_embedding_payload(
+            title,
+            body,
+            Some(MAX_EMBEDDING_CHUNK_CHARS),
+        )]
+    } else {
+        segments
+            .into_iter()
+            .map(|segment| {
+                build_embedding_payload(title, &segment, Some(MAX_EMBEDDING_CHUNK_CHARS))
+            })
+            .collect()
+    };
+    EmbeddingDocumentPlan {
+        source_text,
+        chunk_texts,
+    }
+}
+
+fn infer_title_from_path(paper: &PaperText) -> String {
+    paper
+        .path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(|stem| stem.replace(['_', '-'], " "))
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or_else(|| paper.file_id.clone())
 }
 
 fn provider_name(provider: LlmProvider) -> &'static str {
