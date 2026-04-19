@@ -24,7 +24,9 @@ use crate::{
             ClusterLinkage, PreparedPaper, ReferenceClusterOptions, analyze_reference_manifest,
         },
         extract::ExtractorMode,
+        fs_ops::{execute::execute_plan, planner::build_move_plan_from_relative_targets},
     },
+    report::RunReport,
     terminal::{ProgressTracker, Verbosity, check_for_abort},
     testsets::{load_manifest_from_path, shared_cache_root},
 };
@@ -134,6 +136,21 @@ pub struct ReferenceGenreTreeReport {
     pub tree: GenreTreeNode,
 }
 
+#[derive(Debug, Clone)]
+struct ReferenceGenreTreeBuildArtifacts {
+    report: ReferenceGenreTreeReport,
+    prepared_papers: Vec<PreparedPaper>,
+    extracted_papers: Vec<PaperText>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReferenceGenreCategorizationReport {
+    pub genre_tree: ReferenceGenreTreeReport,
+    pub destination_root: PathBuf,
+    pub run_report: RunReport,
+    pub moved_files: usize,
+}
+
 #[derive(Debug, Deserialize)]
 struct PaperKeywordResponse {
     papers: Vec<PaperKeywordResponseEntry>,
@@ -186,6 +203,51 @@ pub async fn build_reference_genre_tree(
     options: &ReferenceGenreTreeOptions,
     verbosity: Verbosity,
 ) -> Result<ReferenceGenreTreeReport> {
+    Ok(
+        build_reference_genre_tree_artifacts(manifest_path, options, verbosity)
+            .await?
+            .report,
+    )
+}
+
+/// Builds the Rust keyword-based genre tree and converts the visible hierarchy
+/// into move actions rooted at `destination_root`.
+///
+/// # Errors
+/// Returns an error when genre-tree construction fails, the visible tree cannot
+/// be converted into deterministic destinations, or apply mode fails while
+/// executing the generated plan.
+pub async fn build_reference_genre_categorization(
+    manifest_path: &Path,
+    options: &ReferenceGenreTreeOptions,
+    destination_root: &Path,
+    dry_run: bool,
+    verbosity: Verbosity,
+) -> Result<ReferenceGenreCategorizationReport> {
+    let artifacts = build_reference_genre_tree_artifacts(manifest_path, options, verbosity).await?;
+    let actions = build_move_actions_from_genre_tree(
+        destination_root,
+        &artifacts.prepared_papers,
+        &artifacts.extracted_papers,
+        &artifacts.report.tree,
+    )?;
+    let moved_files = execute_plan(&actions, dry_run, verbosity)?;
+    let run_report =
+        build_genre_move_report(artifacts.report.paper_count, actions, dry_run, moved_files);
+
+    Ok(ReferenceGenreCategorizationReport {
+        genre_tree: artifacts.report,
+        destination_root: destination_root.to_path_buf(),
+        run_report,
+        moved_files,
+    })
+}
+
+async fn build_reference_genre_tree_artifacts(
+    manifest_path: &Path,
+    options: &ReferenceGenreTreeOptions,
+    verbosity: Verbosity,
+) -> Result<ReferenceGenreTreeBuildArtifacts> {
     if options.pdf_extract_workers == 0 {
         return Err(AppError::Validation(
             "pdf_extract_workers must be greater than 0".to_string(),
@@ -339,7 +401,11 @@ pub async fn build_reference_genre_tree(
         ),
     );
     write_report_artifacts(&report, verbosity)?;
-    Ok(report)
+    Ok(ReferenceGenreTreeBuildArtifacts {
+        report,
+        prepared_papers: cluster_artifacts.prepared_papers,
+        extracted_papers: cluster_artifacts.extracted_papers,
+    })
 }
 
 async fn extract_paper_keywords(
@@ -1087,6 +1153,186 @@ fn truncate_tree_for_depth_from(
     truncated
 }
 
+fn build_genre_move_report(
+    paper_count: usize,
+    actions: Vec<crate::report::PlanAction>,
+    dry_run: bool,
+    moved_files: usize,
+) -> RunReport {
+    let planned_actions = actions.len();
+    let mut report = RunReport::new(dry_run);
+    report.scanned = paper_count;
+    report.processed = if dry_run {
+        planned_actions
+    } else {
+        moved_files
+    };
+    report.skipped = paper_count.saturating_sub(planned_actions);
+    report.failed = 0;
+    report.actions = actions;
+    report
+}
+
+fn build_move_actions_from_genre_tree(
+    output_root: &Path,
+    prepared_papers: &[PreparedPaper],
+    papers: &[PaperText],
+    tree: &GenreTreeNode,
+) -> Result<Vec<crate::report::PlanAction>> {
+    let mut relative_targets_by_paper_id = HashMap::<String, String>::new();
+    collect_visible_targets(tree, &[], &mut relative_targets_by_paper_id)?;
+
+    let mut relative_targets = Vec::with_capacity(relative_targets_by_paper_id.len());
+    for paper in prepared_papers {
+        let rel_path = relative_targets_by_paper_id
+            .remove(&paper.paper_id)
+            .ok_or_else(|| {
+                AppError::Validation(format!(
+                    "genre tree is missing a visible destination for paper '{}'",
+                    paper.paper_id
+                ))
+            })?;
+        relative_targets.push((paper.file_id.as_str(), rel_path));
+    }
+
+    if let Some((paper_id, _)) = relative_targets_by_paper_id.into_iter().next() {
+        return Err(AppError::Validation(format!(
+            "genre tree produced a destination for unknown paper '{}'",
+            paper_id
+        )));
+    }
+
+    let planner_targets = relative_targets
+        .iter()
+        .map(|(file_id, rel_path)| (*file_id, rel_path.as_str()))
+        .collect::<Vec<_>>();
+    build_move_plan_from_relative_targets(output_root, papers, &planner_targets)
+}
+
+fn collect_visible_targets(
+    node: &GenreTreeNode,
+    parent_segments: &[String],
+    assignments: &mut HashMap<String, String>,
+) -> Result<HashSet<String>> {
+    let mut current_segments = parent_segments.to_vec();
+    if node.node_type != "root" {
+        let segment = node_folder_segment(node);
+        if current_segments.last() != Some(&segment) {
+            current_segments.push(segment);
+        }
+    }
+
+    if node.children.is_empty() {
+        let relative_path = joined_relative_path(&current_segments);
+        for paper_id in &node.paper_ids {
+            assign_visible_target(assignments, paper_id, &relative_path)?;
+        }
+        return Ok(node.paper_ids.iter().cloned().collect());
+    }
+
+    let child_paths = disambiguated_child_paths(&current_segments, &node.children);
+    let mut assigned = HashSet::new();
+    for (child, child_segments) in node.children.iter().zip(child_paths.iter()) {
+        let child_assigned = collect_visible_targets(child, child_segments, assignments)?;
+        assigned.extend(child_assigned);
+    }
+
+    let relative_path = joined_relative_path(&current_segments);
+    for paper_id in &node.paper_ids {
+        if assigned.insert(paper_id.clone()) {
+            assign_visible_target(assignments, paper_id, &relative_path)?;
+        }
+    }
+    Ok(assigned)
+}
+
+fn assign_visible_target(
+    assignments: &mut HashMap<String, String>,
+    paper_id: &str,
+    relative_path: &str,
+) -> Result<()> {
+    if let Some(existing) = assignments.get(paper_id) {
+        if existing != relative_path {
+            return Err(AppError::Validation(format!(
+                "paper '{}' was assigned to multiple visible genre paths ('{}' and '{}')",
+                paper_id, existing, relative_path
+            )));
+        }
+        return Ok(());
+    }
+
+    assignments.insert(paper_id.to_string(), relative_path.to_string());
+    Ok(())
+}
+
+fn disambiguated_child_paths(
+    parent_segments: &[String],
+    children: &[GenreTreeNode],
+) -> Vec<Vec<String>> {
+    let mut paths = children
+        .iter()
+        .map(|child| {
+            let mut path = parent_segments.to_vec();
+            let segment = node_folder_segment(child);
+            if path.last() != Some(&segment) {
+                path.push(segment);
+            }
+            path
+        })
+        .collect::<Vec<_>>();
+
+    let mut counts = HashMap::<String, usize>::new();
+    for path in &paths {
+        *counts.entry(joined_relative_path(path)).or_insert(0) += 1;
+    }
+
+    for (path, child) in paths.iter_mut().zip(children.iter()) {
+        let key = joined_relative_path(path);
+        if counts.get(&key).copied().unwrap_or_default() > 1 {
+            let disambiguator = slugify_path_segment(&child.node_id);
+            if disambiguator.is_empty() {
+                continue;
+            }
+            if let Some(last) = path.last_mut() {
+                *last = format!("{last}__{disambiguator}");
+            } else {
+                path.push(disambiguator);
+            }
+        }
+    }
+
+    paths
+}
+
+fn joined_relative_path(segments: &[String]) -> String {
+    if segments.is_empty() {
+        ".".to_string()
+    } else {
+        segments.join("/")
+    }
+}
+
+fn node_folder_segment(node: &GenreTreeNode) -> String {
+    let mut parts = node
+        .genre_keywords
+        .iter()
+        .map(|keyword| slugify_path_segment(keyword))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>();
+    parts.dedup();
+    let segment = parts.into_iter().take(2).collect::<Vec<_>>().join("__");
+    if segment.is_empty() {
+        let fallback = slugify_path_segment(&node.node_id);
+        if fallback.is_empty() {
+            "node".to_string()
+        } else {
+            fallback
+        }
+    } else {
+        segment
+    }
+}
+
 fn render_genre_keywords(node: &GenreTreeNode) -> String {
     if node.genre_keywords.is_empty() {
         "(unlabeled)".to_string()
@@ -1358,13 +1604,15 @@ fn provider_name(provider: LlmProvider) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use tempfile::tempdir;
+
     use super::{
         GenreTreeNode, KeywordCount, NodeKeywordRequest, NodeKeywordResponseEntry,
-        PaperKeywordRequest, PaperKeywordResponseEntry, assign_tree_levels, extract_abstract_text,
-        normalize_keywords, render_report_markdown, validate_node_keyword_response,
-        validate_paper_keyword_response,
+        PaperKeywordRequest, PaperKeywordResponseEntry, PreparedPaper, assign_tree_levels,
+        build_move_actions_from_genre_tree, extract_abstract_text, normalize_keywords,
+        render_report_markdown, validate_node_keyword_response, validate_paper_keyword_response,
     };
-    use crate::llm::LlmUsageSummary;
+    use crate::{llm::LlmUsageSummary, papers::PaperText};
     use std::path::PathBuf;
 
     #[test]
@@ -1566,5 +1814,215 @@ mod tests {
         let rendered = render_report_markdown(&report);
         assert!(rendered.contains("Root: machine learning"));
         assert!(rendered.contains("source keywords: graph learning (2)"));
+    }
+
+    #[test]
+    fn move_actions_follow_deepest_visible_genre_path() {
+        let dir = tempdir().expect("tempdir");
+        let output_root = dir.path().join("sorted");
+        let prepared = vec![
+            prepared_paper("paper-1", "file-1", dir.path().join("p1.pdf")),
+            prepared_paper("paper-2", "file-2", dir.path().join("p2.pdf")),
+            prepared_paper("paper-3", "file-3", dir.path().join("p3.pdf")),
+        ];
+        let papers = vec![
+            paper_text("file-1", dir.path().join("p1.pdf")),
+            paper_text("file-2", dir.path().join("p2.pdf")),
+            paper_text("file-3", dir.path().join("p3.pdf")),
+        ];
+        let tree = GenreTreeNode {
+            node_id: "root".to_string(),
+            node_type: "root".to_string(),
+            merge_height: 1.0,
+            tree_level: 3,
+            paper_count: 3,
+            paper_ids: vec![
+                "paper-1".to_string(),
+                "paper-2".to_string(),
+                "paper-3".to_string(),
+            ],
+            representative_titles: Vec::new(),
+            flat_cluster_label: None,
+            genre_keywords: vec!["all papers".to_string()],
+            keyword_source_counts: Vec::new(),
+            children: vec![
+                GenreTreeNode {
+                    node_id: "merge-10".to_string(),
+                    node_type: "merge".to_string(),
+                    merge_height: 0.7,
+                    tree_level: 2,
+                    paper_count: 2,
+                    paper_ids: vec!["paper-1".to_string(), "paper-2".to_string()],
+                    representative_titles: Vec::new(),
+                    flat_cluster_label: None,
+                    genre_keywords: vec!["machine learning".to_string()],
+                    keyword_source_counts: Vec::new(),
+                    children: vec![
+                        GenreTreeNode {
+                            node_id: "cluster-1".to_string(),
+                            node_type: "cluster".to_string(),
+                            merge_height: 0.0,
+                            tree_level: 1,
+                            paper_count: 1,
+                            paper_ids: vec!["paper-1".to_string()],
+                            representative_titles: Vec::new(),
+                            flat_cluster_label: Some(1),
+                            genre_keywords: vec!["graph learning".to_string()],
+                            keyword_source_counts: Vec::new(),
+                            children: Vec::new(),
+                        },
+                        GenreTreeNode {
+                            node_id: "cluster-2".to_string(),
+                            node_type: "cluster".to_string(),
+                            merge_height: 0.0,
+                            tree_level: 1,
+                            paper_count: 1,
+                            paper_ids: vec!["paper-2".to_string()],
+                            representative_titles: Vec::new(),
+                            flat_cluster_label: Some(2),
+                            genre_keywords: vec!["computer vision".to_string()],
+                            keyword_source_counts: Vec::new(),
+                            children: Vec::new(),
+                        },
+                    ],
+                },
+                GenreTreeNode {
+                    node_id: "cluster-3".to_string(),
+                    node_type: "cluster".to_string(),
+                    merge_height: 0.0,
+                    tree_level: 1,
+                    paper_count: 1,
+                    paper_ids: vec!["paper-3".to_string()],
+                    representative_titles: Vec::new(),
+                    flat_cluster_label: Some(3),
+                    genre_keywords: vec!["physics".to_string()],
+                    keyword_source_counts: Vec::new(),
+                    children: Vec::new(),
+                },
+            ],
+        };
+
+        let actions = build_move_actions_from_genre_tree(&output_root, &prepared, &papers, &tree)
+            .expect("genre move plan");
+
+        let destinations = actions
+            .iter()
+            .map(|action| action.destination.display().to_string())
+            .collect::<Vec<_>>();
+        assert!(
+            destinations
+                .iter()
+                .any(|path| path.contains("machine-learning/graph-learning/p1.pdf"))
+        );
+        assert!(
+            destinations
+                .iter()
+                .any(|path| path.contains("machine-learning/computer-vision/p2.pdf"))
+        );
+        assert!(
+            destinations
+                .iter()
+                .any(|path| path.contains("physics/p3.pdf"))
+        );
+        assert!(destinations.iter().all(|path| !path.contains("root")));
+    }
+
+    #[test]
+    fn duplicate_sibling_keywords_are_disambiguated() {
+        let dir = tempdir().expect("tempdir");
+        let output_root = dir.path().join("sorted");
+        let prepared = vec![
+            prepared_paper("paper-1", "file-1", dir.path().join("a.pdf")),
+            prepared_paper("paper-2", "file-2", dir.path().join("b.pdf")),
+        ];
+        let papers = vec![
+            paper_text("file-1", dir.path().join("a.pdf")),
+            paper_text("file-2", dir.path().join("b.pdf")),
+        ];
+        let tree = GenreTreeNode {
+            node_id: "root".to_string(),
+            node_type: "root".to_string(),
+            merge_height: 1.0,
+            tree_level: 2,
+            paper_count: 2,
+            paper_ids: vec!["paper-1".to_string(), "paper-2".to_string()],
+            representative_titles: Vec::new(),
+            flat_cluster_label: None,
+            genre_keywords: Vec::new(),
+            keyword_source_counts: Vec::new(),
+            children: vec![
+                GenreTreeNode {
+                    node_id: "cluster-1".to_string(),
+                    node_type: "cluster".to_string(),
+                    merge_height: 0.0,
+                    tree_level: 1,
+                    paper_count: 1,
+                    paper_ids: vec!["paper-1".to_string()],
+                    representative_titles: Vec::new(),
+                    flat_cluster_label: Some(1),
+                    genre_keywords: vec!["physics".to_string()],
+                    keyword_source_counts: Vec::new(),
+                    children: Vec::new(),
+                },
+                GenreTreeNode {
+                    node_id: "cluster-2".to_string(),
+                    node_type: "cluster".to_string(),
+                    merge_height: 0.0,
+                    tree_level: 1,
+                    paper_count: 1,
+                    paper_ids: vec!["paper-2".to_string()],
+                    representative_titles: Vec::new(),
+                    flat_cluster_label: Some(2),
+                    genre_keywords: vec!["physics".to_string()],
+                    keyword_source_counts: Vec::new(),
+                    children: Vec::new(),
+                },
+            ],
+        };
+
+        let actions = build_move_actions_from_genre_tree(&output_root, &prepared, &papers, &tree)
+            .expect("genre move plan");
+        let parents = actions
+            .iter()
+            .map(|action| {
+                action
+                    .destination
+                    .parent()
+                    .expect("destination parent")
+                    .strip_prefix(&output_root)
+                    .expect("under output root")
+                    .display()
+                    .to_string()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(parents.len(), 2);
+        assert_ne!(parents[0], parents[1]);
+        assert!(
+            parents
+                .iter()
+                .all(|path| path.starts_with("physics__cluster-"))
+        );
+    }
+
+    fn prepared_paper(paper_id: &str, file_id: &str, path: PathBuf) -> PreparedPaper {
+        PreparedPaper {
+            paper_id: paper_id.to_string(),
+            title: paper_id.to_string(),
+            category: "cat".to_string(),
+            subcategory: "sub".to_string(),
+            abstract_excerpt: String::new(),
+            file_id: file_id.to_string(),
+            path,
+        }
+    }
+
+    fn paper_text(file_id: &str, path: PathBuf) -> PaperText {
+        PaperText {
+            file_id: file_id.to_string(),
+            path,
+            extracted_text: String::new(),
+            llm_ready_text: String::new(),
+            pages_read: 1,
+        }
     }
 }

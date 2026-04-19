@@ -205,3 +205,33 @@ fn embedding_assisted_run_with_missing_manifest_opens_notice() {
     assert!(matches!(app.screen, Screen::RunForm));
     assert!(matches!(app.overlay, Some(Overlay::Notice { .. })));
 }
+
+#[test]
+fn embedding_assisted_request_uses_apply_toggle_for_dry_run() {
+    let temp = tempdir().expect("tempdir should build");
+    let manifest_path = temp.path().join("demo.toml");
+    std::fs::write(&manifest_path, "set_id = \"demo\"\n").expect("manifest should exist");
+
+    let mut app = test_app();
+    app.screen = Screen::RunForm;
+    app.run_form_mode = super::model::RunFormMode::EmbeddingAssisted;
+    app.embedding_form.reference_manifest_path = manifest_path.display().to_string();
+    app.embedding_form.apply_moves = false;
+
+    let preview_request = app
+        .embedding_form
+        .analysis()
+        .request
+        .expect("preview request should build");
+    assert!(preview_request.config.dry_run);
+    assert!(!preview_request.apply_moves);
+
+    app.embedding_form.apply_moves = true;
+    let apply_request = app
+        .embedding_form
+        .analysis()
+        .request
+        .expect("apply request should build");
+    assert!(!apply_request.config.dry_run);
+    assert!(apply_request.apply_moves);
+}

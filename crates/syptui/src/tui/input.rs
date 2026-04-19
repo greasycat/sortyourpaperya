@@ -467,15 +467,17 @@ impl App {
 
         let Some(request) = analysis.request else {
             self.overlay = Some(Overlay::Notice {
-                title: "Genre Tree Configuration".to_string(),
-                message: "The embedding-assisted configuration is not ready yet.".to_string(),
+                title: "Embedding-Assisted Configuration".to_string(),
+                message: "The embedding-assisted categorization settings are not ready yet."
+                    .to_string(),
             });
             return;
         };
 
         let operation_title = panel_title.clone();
         self.start_async_operation(&operation_title, move |tx| async move {
-            let outcome = match crate::app::build_reference_genre_tree_report(
+            let apply_moves = request.apply_moves;
+            let outcome = match crate::app::build_reference_genre_tree_categorization(
                 request.config,
                 None,
                 request.output_dir,
@@ -490,19 +492,28 @@ impl App {
             )
             .await
             {
-                Ok(report) => OperationOutcome::success(
-                    &panel_title,
-                    format!(
-                        "built embedding-assisted genre tree for {} paper(s) into {} flat cluster(s)",
-                        report.paper_count, report.flat_cluster_count
-                    ),
-                    OperationDetail::Text {
-                        title: "Genre Tree Artifacts".to_string(),
-                        lines: render_embedding_genre_tree_result_lines(&report),
-                        empty_message: "No genre tree artifacts were produced.".to_string(),
-                    },
-                )
-                .with_preferred_tab(OperationTab::Taxonomy),
+                Ok(result) => {
+                    crate::terminal::report::print_report(
+                        &result.run_report,
+                        crate::terminal::Verbosity::new(false, false, false),
+                    );
+                    OperationOutcome::success(
+                        &panel_title,
+                        format!(
+                            "{} {} planned action(s) for {} paper(s) rooted at {}",
+                            if apply_moves { "applied" } else { "prepared" },
+                            result.run_report.actions.len(),
+                            result.genre_tree.paper_count,
+                            result.destination_root.display()
+                        ),
+                        OperationDetail::Text {
+                            title: "Genre Tree + Moves".to_string(),
+                            lines: render_embedding_genre_tree_result_lines(&result),
+                            empty_message: "No genre tree artifacts were produced.".to_string(),
+                        },
+                    )
+                    .with_preferred_tab(OperationTab::Report)
+                }
                 Err(err) => {
                     OperationOutcome::failure(&panel_title, err.to_string(), OperationDetail::None)
                 }
@@ -1054,11 +1065,26 @@ impl App {
 }
 
 fn render_embedding_genre_tree_result_lines(
-    report: &crate::papers::genre_tree::ReferenceGenreTreeReport,
+    result: &crate::papers::genre_tree::ReferenceGenreCategorizationReport,
 ) -> Vec<String> {
-    vec![
+    let report = &result.genre_tree;
+    let mut lines = vec![
         format!("manifest: {}", report.manifest_path.display()),
-        format!("output: {}", report.output_dir.display()),
+        format!("artifact output: {}", report.output_dir.display()),
+        format!(
+            "move destination root: {}",
+            result.destination_root.display()
+        ),
+        format!(
+            "mode: {}",
+            if result.run_report.dry_run {
+                "preview"
+            } else {
+                "apply"
+            }
+        ),
+        format!("planned actions: {}", result.run_report.actions.len()),
+        format!("moved files: {}", result.moved_files),
         String::new(),
         format!(
             "embedding model: {} / {}",
@@ -1091,5 +1117,18 @@ fn render_embedding_genre_tree_result_lines(
         format!("paper keywords: {}", report.paper_keywords_path.display()),
         format!("genre tree json: {}", report.json_path.display()),
         format!("genre tree markdown: {}", report.markdown_path.display()),
-    ]
+    ];
+    if !result.run_report.actions.is_empty() {
+        lines.push(String::new());
+        lines.push("sample destinations:".to_string());
+        lines.extend(
+            result
+                .run_report
+                .actions
+                .iter()
+                .take(5)
+                .map(|action| format!("  - {}", action.destination.display())),
+        );
+    }
+    lines
 }

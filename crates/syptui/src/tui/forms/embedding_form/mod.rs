@@ -9,7 +9,7 @@ struct EmbeddingFieldDescriptor {
     help: &'static str,
 }
 
-const EMBEDDING_FIELDS: [EmbeddingFieldDescriptor; 24] = [
+const EMBEDDING_FIELDS: [EmbeddingFieldDescriptor; 25] = [
     EmbeddingFieldDescriptor {
         label: "Reference Manifest",
         help: "Curated test-set manifest used as the source corpus for the embedding-assisted genre-tree experiment.",
@@ -95,6 +95,10 @@ const EMBEDDING_FIELDS: [EmbeddingFieldDescriptor; 24] = [
         help: "Maximum ranked child keywords passed into each merge-node keyword summarization request.",
     },
     EmbeddingFieldDescriptor {
+        label: "Apply Moves",
+        help: "Execute the generated file moves. Leave this off to preview the embedding-assisted categorization without moving anything.",
+    },
+    EmbeddingFieldDescriptor {
         label: "Verbosity",
         help: "Backend log detail level for the embedding-assisted experiment.",
     },
@@ -103,8 +107,8 @@ const EMBEDDING_FIELDS: [EmbeddingFieldDescriptor; 24] = [
         help: "Reduce runtime output to warnings, errors, and essential summaries.",
     },
     EmbeddingFieldDescriptor {
-        label: "Build Genre Tree",
-        help: "Launch the embedding-assisted Rust reference genre-tree experiment.",
+        label: "Run Categorization",
+        help: "Build the embedding-assisted Rust reference genre tree, generate move actions, and then preview or apply them.",
     },
 ];
 

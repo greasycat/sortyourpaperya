@@ -15,6 +15,24 @@ pub fn build_move_plan(
     papers: &[PaperText],
     placements: &[PlacementDecision],
 ) -> Result<Vec<PlanAction>> {
+    let targets = placements
+        .iter()
+        .map(|placement| {
+            (
+                placement.file_id.as_str(),
+                placement.target_rel_path.as_str(),
+            )
+        })
+        .collect::<Vec<_>>();
+
+    build_move_plan_from_relative_targets(output_root, papers, &targets)
+}
+
+pub fn build_move_plan_from_relative_targets(
+    output_root: &Path,
+    papers: &[PaperText],
+    relative_targets: &[(&str, &str)],
+) -> Result<Vec<PlanAction>> {
     let mut paper_map = HashMap::new();
     for paper in papers {
         paper_map.insert(paper.file_id.as_str(), paper.path.clone());
@@ -23,22 +41,16 @@ pub fn build_move_plan(
     let mut used_destinations = HashSet::<PathBuf>::new();
     let mut actions = Vec::new();
 
-    for placement in placements {
-        let source = paper_map
-            .get(placement.file_id.as_str())
-            .cloned()
-            .ok_or_else(|| {
-                AppError::Validation(format!(
-                    "placement references missing paper {}",
-                    placement.file_id
-                ))
-            })?;
+    for (file_id, target_rel_path) in relative_targets {
+        let source = paper_map.get(file_id).cloned().ok_or_else(|| {
+            AppError::Validation(format!("placement references missing paper {}", file_id))
+        })?;
 
         let file_name = source
             .file_name()
             .ok_or_else(|| AppError::Validation("source file has no filename".to_string()))?;
 
-        let rel_dir = placement.target_rel_path.trim();
+        let rel_dir = target_rel_path.trim();
         let target_dir = if rel_dir == "." {
             output_root.to_path_buf()
         } else {

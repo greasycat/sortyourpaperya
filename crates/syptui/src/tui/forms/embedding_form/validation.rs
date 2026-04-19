@@ -34,7 +34,8 @@ impl EmbeddingGenreTreeFormAnalysis {
             return "No blocking validation issues.".to_string();
         }
 
-        let mut lines = vec!["Fix these issues before building the genre tree:".to_string()];
+        let mut lines =
+            vec!["Fix these issues before running embedding-assisted categorization:".to_string()];
         for issue in errors.into_iter().take(4) {
             if let Some(field) = issue.field {
                 lines.push(format!(
@@ -70,11 +71,11 @@ impl EmbeddingGenreTreeFormAnalysis {
                     .count()
             )
         } else if warnings > 0 {
-            format!("Ready to build with {warnings} warning(s) and {infos} note(s)")
+            format!("Ready to run with {warnings} warning(s) and {infos} note(s)")
         } else if infos > 0 {
-            format!("Ready to build with {infos} note(s)")
+            format!("Ready to run with {infos} note(s)")
         } else {
-            "Ready to build".to_string()
+            "Ready to run".to_string()
         }
     }
 
@@ -131,7 +132,7 @@ impl EmbeddingGenreTreeForm {
 
         if self.quiet && !matches!(self.verbosity, UiVerbosity::Normal) {
             issues.push(ValidationIssue {
-                field: Some(22),
+                field: Some(23),
                 severity: ValidationSeverity::Warning,
                 message: "Quiet mode will suppress most of the extra output from verbose/debug."
                     .to_string(),

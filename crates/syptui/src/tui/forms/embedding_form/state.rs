@@ -19,7 +19,8 @@ use crate::{
         },
     },
     tui::forms::{
-        ApiKeySourceMode, UiVerbosity, cycle_linkage, cycle_provider, linkage_label, provider_label,
+        ApiKeySourceMode, UiVerbosity, bool_label, cycle_linkage, cycle_provider, linkage_label,
+        provider_label,
     },
 };
 
@@ -75,6 +76,7 @@ pub(crate) struct ValidationIssue {
 pub(crate) struct EmbeddingGenreTreeLaunch {
     pub(crate) config: AppConfig,
     pub(crate) output_dir: Option<PathBuf>,
+    pub(crate) apply_moves: bool,
     pub(crate) cluster_count: usize,
     pub(crate) linkage: ClusterLinkage,
     pub(crate) paper_keyword_batch_size: usize,
@@ -115,6 +117,7 @@ pub(crate) struct EmbeddingGenreTreeFormPrefs {
     pub(crate) paper_keyword_batch_size: Option<String>,
     pub(crate) max_keywords_per_paper: Option<String>,
     pub(crate) max_child_keywords_per_merge_node: Option<String>,
+    pub(crate) apply_moves: Option<bool>,
     pub(crate) verbosity: Option<UiVerbosity>,
     pub(crate) quiet: Option<bool>,
 }
@@ -143,12 +146,13 @@ pub(crate) struct EmbeddingGenreTreeForm {
     pub(crate) paper_keyword_batch_size: String,
     pub(crate) max_keywords_per_paper: String,
     pub(crate) max_child_keywords_per_merge_node: String,
+    pub(crate) apply_moves: bool,
     pub(crate) verbosity: UiVerbosity,
     pub(crate) quiet: bool,
 }
 
 impl EmbeddingGenreTreeForm {
-    pub(crate) const RUN_BUTTON_INDEX: usize = 23;
+    pub(crate) const RUN_BUTTON_INDEX: usize = 24;
 
     pub(crate) const COLUMN_FIELDS: [&'static [usize]; 3] = [
         &[0, 1, 2, 13, 14],
@@ -167,11 +171,12 @@ impl EmbeddingGenreTreeForm {
             20,
             21,
             22,
+            23,
             Self::RUN_BUTTON_INDEX,
         ],
     ];
 
-    pub(crate) const VISIBLE_FIELDS: [usize; 24] = [
+    pub(crate) const VISIBLE_FIELDS: [usize; 25] = [
         0,
         1,
         2,
@@ -195,6 +200,7 @@ impl EmbeddingGenreTreeForm {
         20,
         21,
         22,
+        23,
         Self::RUN_BUTTON_INDEX,
     ];
 
@@ -223,6 +229,7 @@ impl EmbeddingGenreTreeForm {
             max_keywords_per_paper: DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER.to_string(),
             max_child_keywords_per_merge_node:
                 DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE.to_string(),
+            apply_moves: !config.dry_run,
             verbosity: if config.debug {
                 UiVerbosity::Debug
             } else if config.verbose {
@@ -298,6 +305,9 @@ impl EmbeddingGenreTreeForm {
         if let Some(value) = &prefs.max_child_keywords_per_merge_node {
             self.max_child_keywords_per_merge_node = value.clone();
         }
+        if let Some(value) = prefs.apply_moves {
+            self.apply_moves = value;
+        }
         if let Some(value) = prefs.verbosity {
             self.verbosity = value;
         }
@@ -329,6 +339,7 @@ impl EmbeddingGenreTreeForm {
             paper_keyword_batch_size: Some(self.paper_keyword_batch_size.clone()),
             max_keywords_per_paper: Some(self.max_keywords_per_paper.clone()),
             max_child_keywords_per_merge_node: Some(self.max_child_keywords_per_merge_node.clone()),
+            apply_moves: Some(self.apply_moves),
             verbosity: Some(self.verbosity),
             quiet: Some(self.quiet),
         }
@@ -341,7 +352,7 @@ impl EmbeddingGenreTreeForm {
     pub(crate) fn editable(&self, index: usize) -> bool {
         !matches!(
             index,
-            3 | 6 | 8 | 11 | 16 | 21 | 22 | Self::RUN_BUTTON_INDEX
+            3 | 6 | 8 | 11 | 16 | 21 | 22 | 23 | Self::RUN_BUTTON_INDEX
         )
     }
 
@@ -356,8 +367,9 @@ impl EmbeddingGenreTreeForm {
                 self.genre_api_key_source = self.genre_api_key_source.next();
             }
             16 => self.linkage = cycle_linkage(self.linkage, 1),
-            21 => self.verbosity = self.verbosity.next(),
-            22 => self.quiet = !self.quiet,
+            21 => self.apply_moves = !self.apply_moves,
+            22 => self.verbosity = self.verbosity.next(),
+            23 => self.quiet = !self.quiet,
             _ => self.cycle_selected(1),
         }
     }
@@ -381,7 +393,7 @@ impl EmbeddingGenreTreeForm {
                 };
             }
             16 => self.linkage = cycle_linkage(self.linkage, direction),
-            21 => {
+            22 => {
                 self.verbosity = if direction >= 0 {
                     self.verbosity.next()
                 } else {
@@ -440,9 +452,12 @@ impl EmbeddingGenreTreeForm {
             18 => self.paper_keyword_batch_size.clone(),
             19 => self.max_keywords_per_paper.clone(),
             20 => self.max_child_keywords_per_merge_node.clone(),
-            21 => self.verbosity.label().to_string(),
-            22 => if self.quiet { "yes" } else { "no" }.to_string(),
-            Self::RUN_BUTTON_INDEX => "Press `Enter`, `Space`, or `r` to build.".to_string(),
+            21 => bool_label(self.apply_moves).to_string(),
+            22 => self.verbosity.label().to_string(),
+            23 => bool_label(self.quiet).to_string(),
+            Self::RUN_BUTTON_INDEX => {
+                "Press `Enter`, `Space`, or `r` to run categorization.".to_string()
+            }
             _ => String::new(),
         }
     }
@@ -540,11 +555,13 @@ impl EmbeddingGenreTreeForm {
         );
         cli.verbosity = self.verbosity.raw();
         cli.quiet = self.quiet;
+        cli.apply = self.apply_moves;
 
         let config = config::resolve_config(cli)?;
         Ok(EmbeddingGenreTreeLaunch {
             config,
             output_dir: trimmed_option(&self.output_dir).map(PathBuf::from),
+            apply_moves: self.apply_moves,
             cluster_count: parse_required_usize("cluster_count", &self.cluster_count)?,
             linkage: self.linkage,
             paper_keyword_batch_size: parse_required_usize(

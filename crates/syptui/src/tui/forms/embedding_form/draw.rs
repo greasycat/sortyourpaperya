@@ -95,7 +95,7 @@ impl EmbeddingGenreTreeForm {
                 ("Tags", &[18, 19, 20]),
                 (
                     "Output",
-                    &[21, 22, EmbeddingGenreTreeForm::RUN_BUTTON_INDEX],
+                    &[21, 22, 23, EmbeddingGenreTreeForm::RUN_BUTTON_INDEX],
                 ),
             ],
         ];
@@ -120,6 +120,11 @@ impl EmbeddingGenreTreeForm {
         } else {
             theme.success
         };
+        let move_root = analysis
+            .request
+            .as_ref()
+            .map(|request| request.config.output.display().to_string())
+            .unwrap_or_else(|| "<pending validation>".to_string());
         let mut lines = vec![
             Line::from(vec![
                 badge_span("STATUS", readiness_color),
@@ -155,6 +160,7 @@ impl EmbeddingGenreTreeForm {
                 theme.info,
                 theme.panel_fg,
             ),
+            labeled_value_line("Moves", &move_root, theme.info, theme.panel_fg),
             labeled_value_line(
                 "Workers",
                 self.pdf_extract_workers.trim(),
@@ -257,6 +263,16 @@ impl EmbeddingGenreTreeForm {
             section_header_line("Output", theme.info),
             labeled_value_line(
                 "Mode",
+                if self.apply_moves {
+                    "apply moves"
+                } else {
+                    "preview only"
+                },
+                theme.info,
+                theme.panel_fg,
+            ),
+            labeled_value_line(
+                "Logs",
                 if self.quiet {
                     "quiet"
                 } else {
@@ -372,7 +388,7 @@ impl EmbeddingGenreTreeForm {
                         selected_item = Some(items.len());
                     }
                     items.push(ListItem::new(Line::styled(
-                        "  [ Build Genre Tree ]  ",
+                        "  [ Run Categorization ]  ",
                         Style::default()
                             .fg(theme.selection_fg)
                             .bg(theme.selection_bg)
