@@ -88,7 +88,7 @@ fn preferred_operation_tab_is_applied_when_outcome_arrives() {
             super::model::OperationOutcome::success(
                 "Review Session",
                 "loaded taxonomy".to_string(),
-                OperationDetail::Tree(sample_taxonomy_categories()),
+                OperationDetail::taxonomy(sample_taxonomy_categories()),
             )
             .with_preferred_tab(OperationTab::Taxonomy),
         )
@@ -400,7 +400,7 @@ fn operation_taxonomy_space_toggles_tree_visibility() {
     let categories = sample_taxonomy_categories();
     app.screen = Screen::Operation;
     app.operation.active_tab = OperationTab::Taxonomy;
-    app.operation.detail = OperationDetail::Tree(categories.clone());
+    app.operation.detail = OperationDetail::taxonomy(categories.clone());
     reset_state_for_categories(
         &mut app.operation.taxonomy_tree_state.borrow_mut(),
         &categories,
@@ -421,6 +421,19 @@ fn operation_taxonomy_space_toggles_tree_visibility() {
         .expect("space should unfold the selected taxonomy node");
     let reopened_lines = render_lines(&app, 100, 24);
     assert!(reopened_lines.iter().any(|line| line.contains("Vision")));
+}
+
+#[test]
+fn operation_custom_tree_detail_uses_custom_tab_and_panel_title() {
+    let mut app = test_app();
+    app.operation.state = OperationState::Success;
+    app.operation.active_tab = OperationTab::Taxonomy;
+    app.operation.detail = OperationDetail::tree("Genre Tree", sample_taxonomy_categories());
+
+    let lines = render_lines(&app, 100, 24);
+
+    assert!(lines.iter().any(|line| line.contains("3 Genre Tree")));
+    assert!(lines.iter().any(|line| line.contains("Genre Tree")));
 }
 
 #[test]

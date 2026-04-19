@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::{
     error::{AppError, Result},
-    papers::SynthesizeCategoriesState,
+    papers::{SynthesizeCategoriesState, genre_tree::GenreTreeNode, taxonomy::CategoryTree},
     session::workspace::RunStage as WorkspaceRunStage,
     session::{RunWorkspace, stage_sequence},
     terminal::InspectReviewPrompt,
@@ -223,7 +223,7 @@ impl App {
                         Ok(OperationOutcome::success(
                             "Review Session",
                             format!("loaded taxonomy for {}", run.run_id),
-                            OperationDetail::Tree(categories.categories),
+                            OperationDetail::taxonomy(categories.categories),
                         )
                         .with_preferred_tab(OperationTab::Taxonomy))
                     });
@@ -506,13 +506,12 @@ impl App {
                             result.genre_tree.paper_count,
                             result.destination_root.display()
                         ),
-                        OperationDetail::Text {
-                            title: "Genre Tree + Moves".to_string(),
-                            lines: render_embedding_genre_tree_result_lines(&result),
-                            empty_message: "No genre tree artifacts were produced.".to_string(),
-                        },
+                        OperationDetail::tree(
+                            "Genre Tree",
+                            vec![genre_tree_category(&result.genre_tree.tree)],
+                        ),
                     )
-                    .with_preferred_tab(OperationTab::Report)
+                    .with_preferred_tab(OperationTab::Taxonomy)
                 }
                 Err(err) => {
                     OperationOutcome::failure(&panel_title, err.to_string(), OperationDetail::None)
@@ -1064,159 +1063,143 @@ impl App {
     }
 }
 
-fn render_embedding_genre_tree_result_lines(
-    result: &crate::papers::genre_tree::ReferenceGenreCategorizationReport,
-) -> Vec<String> {
-    let report = &result.genre_tree;
-    let mut lines = vec![
-        format!("manifest: {}", report.manifest_path.display()),
-        format!("session artifact output: {}", report.output_dir.display()),
-        format!(
-            "move destination root: {}",
-            result.destination_root.display()
-        ),
-        format!(
-            "mode: {}",
-            if result.run_report.dry_run {
-                "preview"
-            } else {
-                "apply"
-            }
-        ),
-        format!("planned actions: {}", result.run_report.actions.len()),
-        format!("moved files: {}", result.moved_files),
-        format!(
-            "embedding chunks processed: {}",
-            result.run_report.embedding_chunks_processed
-        ),
-        String::new(),
-        format!(
-            "embedding model: {} / {}",
-            report.embedding_provider, report.embedding_model
-        ),
-        format!(
-            "genre model: {} / {}",
-            report.genre_provider, report.genre_model
-        ),
-        format!(
-            "umap: {} component(s), {} neighbor(s)",
-            report.umap_n_components, report.umap_n_neighbors
-        ),
-        format!(
-            "agglomerative: {} flat cluster(s), {} linkage",
-            report.flat_cluster_count, report.linkage
-        ),
-        format!(
-            "merge depth: {}",
-            report
-                .merge_depth
-                .map_or_else(|| "full tree".to_string(), |depth| depth.to_string())
-        ),
-        format!("full tree levels: {}", report.full_tree_level_count),
-        format!("exported tree levels: {}", report.tree_level_count),
-        String::new(),
-        format!("ARI: {:.4}", report.ari),
-        format!("NMI: {:.4}", report.nmi),
-        String::new(),
-        format!("paper keywords: {}", report.paper_keywords_path.display()),
-        format!("genre tree json: {}", report.json_path.display()),
-        format!("genre tree markdown: {}", report.markdown_path.display()),
-    ];
-    if !result.run_report.actions.is_empty() {
-        lines.push(String::new());
-        lines.push("sample destinations:".to_string());
-        lines.extend(
-            result
-                .run_report
-                .actions
+fn genre_tree_category(node: &GenreTreeNode) -> CategoryTree {
+    let mut children = node
+        .children
+        .iter()
+        .map(genre_tree_category)
+        .collect::<Vec<_>>();
+    if children.is_empty() {
+        children.extend(
+            node.representative_titles
                 .iter()
-                .take(5)
-                .map(|action| format!("  - {}", action.destination.display())),
+                .cloned()
+                .map(|title| CategoryTree {
+                    name: title,
+                    children: Vec::new(),
+                }),
         );
     }
-    lines
+
+    CategoryTree {
+        name: genre_tree_label(node),
+        children,
+    }
+}
+
+fn genre_tree_label(node: &GenreTreeNode) -> String {
+    let paper_label = if node.paper_count == 1 {
+        "1 paper".to_string()
+    } else {
+        format!("{} papers", node.paper_count)
+    };
+    let keyword_label = if node.genre_keywords.is_empty() {
+        match node.node_type.as_str() {
+            "root" => "Root".to_string(),
+            "flat-cluster" => format!("Cluster {}", node.flat_cluster_label.unwrap_or_default()),
+            _ => format!("Merge {}", node.node_id),
+        }
+    } else if node.node_type == "flat-cluster" {
+        format!(
+            "Cluster {}: {}",
+            node.flat_cluster_label.unwrap_or_default(),
+            node.genre_keywords.join(", ")
+        )
+    } else if node.node_type == "root" {
+        format!("Root: {}", node.genre_keywords.join(", "))
+    } else {
+        node.genre_keywords.join(", ")
+    };
+    format!("{keyword_label} [{paper_label}]")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::render_embedding_genre_tree_result_lines;
-    use crate::{
-        llm::LlmUsageSummary,
-        papers::cluster::EmbeddingComputationSummary,
-        papers::genre_tree::{
-            GenreTreeNode, ReferenceGenreCategorizationReport, ReferenceGenreTreeReport,
-        },
-        report::RunReport,
-    };
-    use std::path::PathBuf;
+    use super::{genre_tree_category, genre_tree_label};
+    use crate::papers::genre_tree::GenreTreeNode;
 
     #[test]
-    fn embedding_genre_tree_result_lines_include_chunk_count() {
-        let mut run_report = RunReport::new(true);
-        run_report.embedding_chunks_processed = 27;
-        let result = ReferenceGenreCategorizationReport {
-            genre_tree: ReferenceGenreTreeReport {
-                manifest_path: PathBuf::from("/tmp/demo.toml"),
-                output_dir: PathBuf::from("/tmp/artifacts"),
-                paper_keywords_path: PathBuf::from("/tmp/artifacts/paper_keywords.json"),
-                json_path: PathBuf::from("/tmp/artifacts/genre_tree.json"),
-                markdown_path: PathBuf::from("/tmp/artifacts/genre_tree.md"),
-                set_id: "demo".to_string(),
-                embedding_provider: "openai".to_string(),
-                embedding_model: "text-embedding-3-small".to_string(),
-                genre_provider: "openai".to_string(),
-                genre_model: "gpt-4.1-mini".to_string(),
-                transform: "fast-umap-10".to_string(),
-                umap_n_components: 10,
-                umap_n_neighbors: 15,
-                linkage: "average".to_string(),
-                distance_metric: "cosine".to_string(),
-                embedding_strategy: "cleaned-prose-chunked-mean-pool-v1".to_string(),
-                max_chunk_chars: 4000,
-                paper_count: 4,
-                flat_cluster_count: 2,
-                ari: 0.1,
-                nmi: 0.2,
-                full_tree_level_count: 3,
-                tree_level_count: 2,
-                merge_depth: Some(2),
-                paper_keyword_batch_size: 20,
-                max_keywords_per_paper: 12,
-                max_child_keywords_per_merge_node: 40,
-                embedding_computation: EmbeddingComputationSummary {
-                    documents_embedded: 1,
-                    documents_reused: 3,
-                    chunk_count: 27,
-                },
-                embedding_usage: LlmUsageSummary::default(),
-                paper_keyword_usage: LlmUsageSummary::default(),
-                node_keyword_usage: LlmUsageSummary::default(),
-                paper_keywords: Vec::new(),
-                tree: GenreTreeNode {
-                    node_id: "root".to_string(),
-                    node_type: "root".to_string(),
-                    merge_height: 0.0,
-                    tree_level: 1,
-                    paper_count: 4,
-                    paper_ids: Vec::new(),
-                    representative_titles: Vec::new(),
-                    flat_cluster_label: None,
-                    genre_keywords: Vec::new(),
-                    keyword_source_counts: Vec::new(),
-                    children: Vec::new(),
-                },
-            },
-            destination_root: PathBuf::from("/tmp/output"),
-            run_report,
-            moved_files: 0,
+    fn genre_tree_label_formats_clusters_and_paper_counts() {
+        let node = GenreTreeNode {
+            node_id: "flat-1".to_string(),
+            node_type: "flat-cluster".to_string(),
+            merge_height: 0.0,
+            tree_level: 1,
+            paper_count: 2,
+            paper_ids: Vec::new(),
+            representative_titles: Vec::new(),
+            flat_cluster_label: Some(3),
+            genre_keywords: vec![
+                "graph learning".to_string(),
+                "representation learning".to_string(),
+            ],
+            keyword_source_counts: Vec::new(),
+            children: Vec::new(),
         };
 
-        let lines = render_embedding_genre_tree_result_lines(&result);
+        assert_eq!(
+            genre_tree_label(&node),
+            "Cluster 3: graph learning, representation learning [2 papers]"
+        );
+    }
 
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("embedding chunks processed: 27"))
+    #[test]
+    fn genre_tree_category_uses_representative_titles_for_leaf_nodes() {
+        let node = GenreTreeNode {
+            node_id: "leaf".to_string(),
+            node_type: "flat-cluster".to_string(),
+            merge_height: 0.0,
+            tree_level: 2,
+            paper_count: 1,
+            paper_ids: vec!["p1".to_string()],
+            representative_titles: vec!["Paper A".to_string(), "Paper B".to_string()],
+            flat_cluster_label: Some(1),
+            genre_keywords: vec!["computer vision".to_string()],
+            keyword_source_counts: Vec::new(),
+            children: Vec::new(),
+        };
+
+        let category = genre_tree_category(&node);
+
+        assert_eq!(category.name, "Cluster 1: computer vision [1 paper]");
+        assert_eq!(category.children.len(), 2);
+        assert_eq!(category.children[0].name, "Paper A");
+        assert_eq!(category.children[1].name, "Paper B");
+    }
+
+    #[test]
+    fn genre_tree_category_preserves_hierarchy_for_merge_nodes() {
+        let category = genre_tree_category(&GenreTreeNode {
+            node_id: "root".to_string(),
+            node_type: "root".to_string(),
+            merge_height: 0.0,
+            tree_level: 1,
+            paper_count: 3,
+            paper_ids: vec!["p1".to_string(), "p2".to_string(), "p3".to_string()],
+            representative_titles: Vec::new(),
+            flat_cluster_label: None,
+            genre_keywords: vec!["machine learning".to_string()],
+            keyword_source_counts: Vec::new(),
+            children: vec![GenreTreeNode {
+                node_id: "flat-1".to_string(),
+                node_type: "flat-cluster".to_string(),
+                merge_height: 0.0,
+                tree_level: 2,
+                paper_count: 1,
+                paper_ids: vec!["p1".to_string()],
+                representative_titles: vec!["Paper A".to_string()],
+                flat_cluster_label: Some(1),
+                genre_keywords: vec!["graph learning".to_string()],
+                keyword_source_counts: Vec::new(),
+                children: Vec::new(),
+            }],
+        });
+
+        assert_eq!(category.name, "Root: machine learning [3 papers]");
+        assert_eq!(category.children.len(), 1);
+        assert_eq!(
+            category.children[0].name,
+            "Cluster 1: graph learning [1 paper]"
         );
     }
 }

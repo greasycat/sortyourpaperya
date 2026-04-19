@@ -373,12 +373,12 @@ impl App {
                 empty_message,
                 self.theme,
             ),
-            OperationDetail::Tree(categories) => {
+            OperationDetail::Tree { title, categories } => {
                 let mut state = self.operation.taxonomy_tree_state.borrow_mut();
                 render_category_tree(
                     frame,
                     area,
-                    self.theme.block("Taxonomy"),
+                    self.theme.block(title.clone()),
                     categories,
                     &mut state,
                     self.theme,

@@ -194,7 +194,10 @@ pub(super) struct StageTiming {
 pub(super) enum OperationDetail {
     #[default]
     None,
-    Tree(Vec<CategoryTree>),
+    Tree {
+        title: String,
+        categories: Vec<CategoryTree>,
+    },
     Text {
         title: String,
         lines: Vec<String>,
@@ -203,10 +206,24 @@ pub(super) enum OperationDetail {
 }
 
 impl OperationDetail {
+    pub(super) fn taxonomy(categories: Vec<CategoryTree>) -> Self {
+        Self::Tree {
+            title: "Taxonomy".to_string(),
+            categories,
+        }
+    }
+
+    pub(super) fn tree(title: impl Into<String>, categories: Vec<CategoryTree>) -> Self {
+        Self::Tree {
+            title: title.into(),
+            categories,
+        }
+    }
+
     pub(super) fn tab_label(&self) -> &str {
         match self {
             Self::None => "Taxonomy",
-            Self::Tree(_) => "Taxonomy",
+            Self::Tree { title, .. } => title.as_str(),
             Self::Text { title, .. } => title.as_str(),
         }
     }

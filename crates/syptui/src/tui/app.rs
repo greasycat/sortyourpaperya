@@ -225,7 +225,7 @@ impl App {
             if let Some(preferred_tab) = preferred_tab {
                 self.operation.active_tab = preferred_tab;
             }
-            if let OperationDetail::Tree(categories) = &self.operation.detail {
+            if let OperationDetail::Tree { categories, .. } = &self.operation.detail {
                 self.last_category_tree = Some(categories.clone());
                 reset_state_for_categories(
                     &mut self.operation.taxonomy_tree_state.borrow_mut(),
@@ -275,7 +275,7 @@ impl App {
         if matches!(active_tab, OperationTab::Taxonomy)
             && matches!(
                 self.operation.detail,
-                OperationDetail::Tree(_) | OperationDetail::None
+                OperationDetail::Tree { .. } | OperationDetail::None
             )
         {
             if delta < 0 {
@@ -315,7 +315,7 @@ impl App {
         if matches!(active_tab, OperationTab::Taxonomy)
             && matches!(
                 self.operation.detail,
-                OperationDetail::Tree(_) | OperationDetail::None
+                OperationDetail::Tree { .. } | OperationDetail::None
             )
         {
             if to_end {
@@ -353,7 +353,7 @@ impl App {
         }
         if !matches!(
             self.operation.detail,
-            OperationDetail::Tree(_) | OperationDetail::None
+            OperationDetail::Tree { .. } | OperationDetail::None
         ) {
             return;
         }
@@ -405,7 +405,7 @@ impl App {
 
     pub(super) fn operation_taxonomy_lines(&self) -> Vec<String> {
         match &self.operation.detail {
-            OperationDetail::Tree(_) => Vec::new(),
+            OperationDetail::Tree { .. } => Vec::new(),
             OperationDetail::Text { lines, .. } => lines.clone(),
             OperationDetail::None => self
                 .last_category_tree
