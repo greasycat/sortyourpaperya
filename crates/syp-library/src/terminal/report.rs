@@ -73,6 +73,14 @@ pub fn render_report_summary_lines(report: &RunReport, verbosity: Verbosity) -> 
         ),
     ];
 
+    if report.embedding_chunks_processed > 0 {
+        lines.push(format!(
+            "{} {}",
+            verbosity.muted("embedding_chunks"),
+            verbosity.accent(report.embedding_chunks_processed.to_string())
+        ));
+    }
+
     if report.llm_usage.has_activity() {
         lines.push(String::new());
         lines.push(verbosity.header_stdout("LLM Usage"));

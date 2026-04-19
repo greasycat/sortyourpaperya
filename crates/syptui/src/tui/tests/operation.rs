@@ -278,6 +278,7 @@ fn operation_summary_panel_includes_report_summary_information() {
     report.processed = 9;
     report.skipped = 2;
     report.failed = 1;
+    report.embedding_chunks_processed = 27;
     report.actions = vec![PlanAction {
         source: "/tmp/in/paper.pdf".into(),
         destination: "/tmp/out/topic/paper.pdf".into(),
@@ -287,7 +288,6 @@ fn operation_summary_panel_includes_report_summary_information() {
     app.operation.summary = "run completed".to_string();
 
     let lines = render_lines(&app, 120, 28);
-
     assert!(
         !lines
             .iter()
@@ -295,6 +295,11 @@ fn operation_summary_panel_includes_report_summary_information() {
     );
     assert!(lines.iter().any(|line| line.contains("scanned 12")));
     assert!(lines.iter().any(|line| line.contains("processed 9")));
+    assert!(
+        app.operation_report_summary_lines()
+            .iter()
+            .any(|line| line.contains("embedding_chunks 27"))
+    );
 }
 
 #[test]

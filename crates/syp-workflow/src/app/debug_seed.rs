@@ -134,6 +134,7 @@ pub(crate) fn seed_debug_stages(
         processed: papers.len(),
         skipped: skipped.len(),
         failed: 0,
+        embedding_chunks_processed: 0,
         actions: actions.clone(),
         dry_run: true,
         llm_usage: Default::default(),

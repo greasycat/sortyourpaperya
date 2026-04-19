@@ -21,7 +21,8 @@ use crate::{
         PaperText,
         analysis_text::normalize_text,
         cluster::{
-            ClusterLinkage, PreparedPaper, ReferenceClusterOptions, analyze_reference_manifest,
+            ClusterLinkage, EmbeddingComputationSummary, PreparedPaper, ReferenceClusterOptions,
+            analyze_reference_manifest,
         },
         extract::ExtractorMode,
         fs_ops::{execute::execute_plan, planner::build_move_plan_from_relative_targets},
@@ -129,6 +130,8 @@ pub struct ReferenceGenreTreeReport {
     pub paper_keyword_batch_size: usize,
     pub max_keywords_per_paper: usize,
     pub max_child_keywords_per_merge_node: usize,
+    #[serde(default)]
+    pub embedding_computation: EmbeddingComputationSummary,
     pub embedding_usage: LlmUsageSummary,
     pub paper_keyword_usage: LlmUsageSummary,
     pub node_keyword_usage: LlmUsageSummary,
@@ -232,8 +235,13 @@ pub async fn build_reference_genre_categorization(
         &artifacts.report.tree,
     )?;
     let moved_files = execute_plan(&actions, dry_run, verbosity)?;
-    let run_report =
-        build_genre_move_report(artifacts.report.paper_count, actions, dry_run, moved_files);
+    let run_report = build_genre_move_report(
+        artifacts.report.paper_count,
+        actions,
+        dry_run,
+        moved_files,
+        artifacts.report.embedding_computation.chunk_count,
+    );
 
     Ok(ReferenceGenreCategorizationReport {
         genre_tree: artifacts.report,
@@ -386,6 +394,7 @@ async fn build_reference_genre_tree_artifacts(
         paper_keyword_batch_size: options.paper_keyword_batch_size,
         max_keywords_per_paper: options.max_keywords_per_paper,
         max_child_keywords_per_merge_node: options.max_child_keywords_per_merge_node,
+        embedding_computation: cluster_artifacts.report.embedding_computation.clone(),
         embedding_usage: cluster_artifacts.report.embedding_usage.clone(),
         paper_keyword_usage,
         node_keyword_usage,
@@ -1158,6 +1167,7 @@ fn build_genre_move_report(
     actions: Vec<crate::report::PlanAction>,
     dry_run: bool,
     moved_files: usize,
+    embedding_chunks_processed: usize,
 ) -> RunReport {
     let planned_actions = actions.len();
     let mut report = RunReport::new(dry_run);
@@ -1169,6 +1179,7 @@ fn build_genre_move_report(
     };
     report.skipped = paper_count.saturating_sub(planned_actions);
     report.failed = 0;
+    report.embedding_chunks_processed = embedding_chunks_processed;
     report.actions = actions;
     report
 }
@@ -1607,10 +1618,11 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        GenreTreeNode, KeywordCount, NodeKeywordRequest, NodeKeywordResponseEntry,
-        PaperKeywordRequest, PaperKeywordResponseEntry, PreparedPaper, assign_tree_levels,
-        build_move_actions_from_genre_tree, extract_abstract_text, normalize_keywords,
-        render_report_markdown, validate_node_keyword_response, validate_paper_keyword_response,
+        EmbeddingComputationSummary, GenreTreeNode, KeywordCount, NodeKeywordRequest,
+        NodeKeywordResponseEntry, PaperKeywordRequest, PaperKeywordResponseEntry, PreparedPaper,
+        assign_tree_levels, build_move_actions_from_genre_tree, extract_abstract_text,
+        normalize_keywords, render_report_markdown, validate_node_keyword_response,
+        validate_paper_keyword_response,
     };
     use crate::{llm::LlmUsageSummary, papers::PaperText};
     use std::path::PathBuf;
@@ -1789,6 +1801,11 @@ mod tests {
             paper_keyword_batch_size: 20,
             max_keywords_per_paper: 12,
             max_child_keywords_per_merge_node: 40,
+            embedding_computation: EmbeddingComputationSummary {
+                documents_embedded: 1,
+                documents_reused: 3,
+                chunk_count: 7,
+            },
             embedding_usage: LlmUsageSummary::default(),
             paper_keyword_usage: LlmUsageSummary::default(),
             node_keyword_usage: LlmUsageSummary::default(),

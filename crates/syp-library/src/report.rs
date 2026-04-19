@@ -22,6 +22,8 @@ pub struct RunReport {
     pub processed: usize,
     pub skipped: usize,
     pub failed: usize,
+    #[serde(default)]
+    pub embedding_chunks_processed: usize,
     pub actions: Vec<PlanAction>,
     pub dry_run: bool,
     #[serde(default)]
@@ -36,6 +38,7 @@ impl RunReport {
             processed: 0,
             skipped: 0,
             failed: 0,
+            embedding_chunks_processed: 0,
             actions: Vec::new(),
             dry_run,
             llm_usage: LlmRunUsage::default(),

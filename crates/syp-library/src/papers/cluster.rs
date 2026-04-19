@@ -108,7 +108,7 @@ pub struct ReferenceClusterOptions {
     pub output_dir: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EmbeddingComputationSummary {
     pub documents_embedded: usize,
     pub documents_reused: usize,

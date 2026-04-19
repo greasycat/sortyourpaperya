@@ -1085,6 +1085,10 @@ fn render_embedding_genre_tree_result_lines(
         ),
         format!("planned actions: {}", result.run_report.actions.len()),
         format!("moved files: {}", result.moved_files),
+        format!(
+            "embedding chunks processed: {}",
+            result.run_report.embedding_chunks_processed
+        ),
         String::new(),
         format!(
             "embedding model: {} / {}",
@@ -1131,4 +1135,88 @@ fn render_embedding_genre_tree_result_lines(
         );
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_embedding_genre_tree_result_lines;
+    use crate::{
+        llm::LlmUsageSummary,
+        papers::cluster::EmbeddingComputationSummary,
+        papers::genre_tree::{
+            GenreTreeNode, ReferenceGenreCategorizationReport, ReferenceGenreTreeReport,
+        },
+        report::RunReport,
+    };
+    use std::path::PathBuf;
+
+    #[test]
+    fn embedding_genre_tree_result_lines_include_chunk_count() {
+        let mut run_report = RunReport::new(true);
+        run_report.embedding_chunks_processed = 27;
+        let result = ReferenceGenreCategorizationReport {
+            genre_tree: ReferenceGenreTreeReport {
+                manifest_path: PathBuf::from("/tmp/demo.toml"),
+                output_dir: PathBuf::from("/tmp/artifacts"),
+                paper_keywords_path: PathBuf::from("/tmp/artifacts/paper_keywords.json"),
+                json_path: PathBuf::from("/tmp/artifacts/genre_tree.json"),
+                markdown_path: PathBuf::from("/tmp/artifacts/genre_tree.md"),
+                set_id: "demo".to_string(),
+                embedding_provider: "openai".to_string(),
+                embedding_model: "text-embedding-3-small".to_string(),
+                genre_provider: "openai".to_string(),
+                genre_model: "gpt-4.1-mini".to_string(),
+                transform: "fast-umap-10".to_string(),
+                umap_n_components: 10,
+                umap_n_neighbors: 15,
+                linkage: "average".to_string(),
+                distance_metric: "cosine".to_string(),
+                embedding_strategy: "cleaned-prose-chunked-mean-pool-v1".to_string(),
+                max_chunk_chars: 4000,
+                paper_count: 4,
+                flat_cluster_count: 2,
+                ari: 0.1,
+                nmi: 0.2,
+                full_tree_level_count: 3,
+                tree_level_count: 2,
+                merge_depth: Some(2),
+                paper_keyword_batch_size: 20,
+                max_keywords_per_paper: 12,
+                max_child_keywords_per_merge_node: 40,
+                embedding_computation: EmbeddingComputationSummary {
+                    documents_embedded: 1,
+                    documents_reused: 3,
+                    chunk_count: 27,
+                },
+                embedding_usage: LlmUsageSummary::default(),
+                paper_keyword_usage: LlmUsageSummary::default(),
+                node_keyword_usage: LlmUsageSummary::default(),
+                paper_keywords: Vec::new(),
+                tree: GenreTreeNode {
+                    node_id: "root".to_string(),
+                    node_type: "root".to_string(),
+                    merge_height: 0.0,
+                    tree_level: 1,
+                    paper_count: 4,
+                    paper_ids: Vec::new(),
+                    representative_titles: Vec::new(),
+                    flat_cluster_label: None,
+                    genre_keywords: Vec::new(),
+                    keyword_source_counts: Vec::new(),
+                    children: Vec::new(),
+                },
+            },
+            destination_root: PathBuf::from("/tmp/output"),
+            run_report,
+            moved_files: 0,
+        };
+
+        let lines = render_embedding_genre_tree_result_lines(&result);
+
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("embedding chunks processed: 27"))
+        );
+    }
 }
