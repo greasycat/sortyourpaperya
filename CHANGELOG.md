@@ -73,3 +73,4 @@
 - TUI embedding-assisted run summaries now show the total embedding chunks processed so DuckDB-backed reuse runs still expose the chunk workload at a glance.
 - Emit live DuckDB chunk-embedding progress into the TUI so embedding-assisted runs show `x/y` chunk processing instead of a static “syncing … chunks” status line.
 - Let the Sessions `v` action open saved embedding genre trees and show the configured output path in the embedding-assisted form even when no destination override is set.
+- Collapse planned move actions in the TUI into compact `filename -> folder` rows so the Planned Actions tab scrolls cleanly without wrapping full absolute paths.

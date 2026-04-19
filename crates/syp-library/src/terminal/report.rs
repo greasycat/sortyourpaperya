@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use crate::{
     llm::LlmUsageSummary, papers::taxonomy::CategoryTree, report::RunReport, terminal::Verbosity,
 };
@@ -113,13 +115,12 @@ pub fn render_report_action_lines(report: &RunReport, verbosity: Verbosity) -> V
     }
 
     let mut lines = vec![verbosity.header_stdout("Planned Actions")];
-    for action in &report.actions {
+    for (index, action) in report.actions.iter().enumerate() {
         lines.push(format!(
-            "{} {} {} {}",
-            verbosity.accent("MOVE"),
-            action.source.display(),
-            verbosity.muted("->"),
-            action.destination.display()
+            "{}. {} -> {}",
+            index + 1,
+            planned_action_source_label(&action.source),
+            planned_action_destination_label(&action.destination),
         ));
     }
     lines
@@ -194,10 +195,28 @@ fn render_category_children(children: &[CategoryTree], prefix: String, lines: &m
     }
 }
 
+fn planned_action_source_label(path: &Path) -> String {
+    path.file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+fn planned_action_destination_label(path: &Path) -> String {
+    path.parent()
+        .and_then(|parent| parent.file_name())
+        .map(|value| value.to_string_lossy().into_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::render_report_summary_lines;
-    use crate::{llm::LlmUsageSummary, report::RunReport, terminal::Verbosity};
+    use super::{render_report_action_lines, render_report_summary_lines};
+    use crate::{
+        llm::LlmUsageSummary,
+        report::{FileAction, PlanAction, RunReport},
+        terminal::Verbosity,
+    };
 
     #[test]
     fn report_renders_best_effort_token_coverage() {
@@ -257,5 +276,20 @@ mod tests {
                 .any(|line| line.contains("tokens(best-effort)")),
             "did not expect token line when token usage is unavailable: {lines:?}"
         );
+    }
+
+    #[test]
+    fn report_action_lines_render_compact_source_and_destination_names() {
+        let mut report = RunReport::new(true);
+        report.actions = vec![PlanAction {
+            source: "/tmp/in/deep/paper.pdf".into(),
+            destination: "/tmp/out/topic-a/paper.pdf".into(),
+            action: FileAction::Move,
+        }];
+
+        let lines = render_report_action_lines(&report, Verbosity::new(false, false, false));
+
+        assert!(lines[0].contains("Planned Actions"));
+        assert_eq!(lines[1], "1. paper.pdf -> topic-a");
     }
 }

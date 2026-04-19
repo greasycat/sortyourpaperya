@@ -486,6 +486,38 @@ fn operation_tabs_show_empty_states_for_missing_taxonomy_and_report() {
 }
 
 #[test]
+fn operation_report_tab_renders_compact_planned_action_rows() {
+    let mut app = test_app();
+    let mut report = RunReport::new(true);
+    report.actions = vec![PlanAction {
+        source: "/tmp/in/archive/paper.pdf".into(),
+        destination: "/tmp/out/topic-a/paper.pdf".into(),
+        action: FileAction::Move,
+    }];
+    app.last_report = Some(report);
+    app.operation.active_tab = OperationTab::Report;
+
+    let lines = render_lines(&app, 100, 24);
+
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("1. paper.pdf -> topic-a"))
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("/tmp/in/archive/paper.pdf"))
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("/tmp/out/topic-a/paper.pdf"))
+    );
+    assert!(!lines.iter().any(|line| line.contains("MOVE")));
+}
+
+#[test]
 fn escape_from_operation_returns_to_origin_screen() {
     let mut app = test_app();
     app.operation.state = OperationState::Success;
