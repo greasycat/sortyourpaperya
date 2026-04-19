@@ -15,8 +15,8 @@ const EMBEDDING_FIELDS: [EmbeddingFieldDescriptor; 25] = [
         help: "Curated test-set manifest used as the source corpus for the embedding-assisted genre-tree experiment.",
     },
     EmbeddingFieldDescriptor {
-        label: "Output Directory",
-        help: "Optional artifact directory. Leave blank to use the default shared-cache report location.",
+        label: "Destination Directory",
+        help: "Optional move destination override. Leave blank to use the configured output directory. Artifacts are always saved into the session workspace.",
     },
     EmbeddingFieldDescriptor {
         label: "Extract Workers",

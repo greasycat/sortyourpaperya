@@ -15,6 +15,7 @@ use crate::{
             build_reference_genre_categorization, build_reference_genre_tree,
         },
     },
+    session::RunWorkspace,
     terminal::Verbosity,
 };
 
@@ -84,9 +85,9 @@ pub async fn build_reference_genre_tree_report(
 }
 
 pub async fn build_reference_genre_tree_categorization(
-    config: AppConfig,
+    mut config: AppConfig,
     manifest_path: Option<PathBuf>,
-    output_dir: Option<PathBuf>,
+    destination_dir: Option<PathBuf>,
     cluster_count: usize,
     linkage: ClusterLinkage,
     paper_keyword_batch_size: Option<usize>,
@@ -96,12 +97,24 @@ pub async fn build_reference_genre_tree_categorization(
     max_keywords_per_paper: Option<usize>,
     max_child_keywords_per_merge_node: Option<usize>,
 ) -> Result<ReferenceGenreCategorizationReport> {
+    if let Some(path) = destination_dir {
+        config.output = path;
+    }
     let config = absolutize_config(config)?;
     let cwd = env::current_dir()?;
     let manifest_path = manifest_path.unwrap_or_else(|| config.reference_manifest_path.clone());
     let manifest_path = absolutize_path(&cwd, manifest_path);
-    let output_dir = output_dir.map(|path| absolutize_path(&cwd, path));
     let verbosity = Verbosity::new(config.verbose, config.debug, config.quiet);
+    let mut workspace = RunWorkspace::create(&config)?;
+    let artifact_output_dir = workspace.root_dir().to_path_buf();
+    verbosity.run_line(
+        "RUN",
+        format!(
+            "run_id={} state_dir={}",
+            verbosity.accent(workspace.run_id()),
+            verbosity.muted(workspace.root_dir().display().to_string())
+        ),
+    );
     let result = build_reference_genre_categorization(
         &manifest_path,
         &ReferenceGenreTreeOptions {
@@ -117,7 +130,7 @@ pub async fn build_reference_genre_tree_categorization(
             pdf_extract_workers: config.pdf_extract_workers,
             cluster_count,
             linkage,
-            output_dir,
+            output_dir: Some(artifact_output_dir.clone()),
             umap_n_components: umap_n_components.unwrap_or(DEFAULT_FAST_UMAP_COMPONENTS),
             umap_n_neighbors: umap_n_neighbors.unwrap_or(DEFAULT_FAST_UMAP_NEIGHBORS),
             merge_depth,
@@ -133,6 +146,8 @@ pub async fn build_reference_genre_tree_categorization(
         verbosity,
     )
     .await?;
+    workspace.save_report(&result.run_report)?;
+    workspace.mark_completed()?;
 
     println!(
         "Planned {} move action(s) rooted at {} in {} mode",
@@ -140,6 +155,7 @@ pub async fn build_reference_genre_tree_categorization(
         result.destination_root.display(),
         if config.dry_run { "preview" } else { "apply" }
     );
+    println!("Session artifacts: {}", artifact_output_dir.display());
     println!("Moved files: {}", result.moved_files);
     Ok(result)
 }

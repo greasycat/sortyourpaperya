@@ -144,7 +144,7 @@ impl EmbeddingGenreTreeForm {
                 field: Some(1),
                 severity: ValidationSeverity::Info,
                 message:
-                    "Output Directory is blank, so the default shared-cache report path will be used."
+                    "Destination Directory is blank, so the configured output directory will be used."
                         .to_string(),
             });
         }

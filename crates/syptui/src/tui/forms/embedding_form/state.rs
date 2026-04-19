@@ -75,7 +75,6 @@ pub(crate) struct ValidationIssue {
 #[derive(Debug, Clone)]
 pub(crate) struct EmbeddingGenreTreeLaunch {
     pub(crate) config: AppConfig,
-    pub(crate) output_dir: Option<PathBuf>,
     pub(crate) apply_moves: bool,
     pub(crate) cluster_count: usize,
     pub(crate) linkage: ClusterLinkage,
@@ -557,10 +556,12 @@ impl EmbeddingGenreTreeForm {
         cli.quiet = self.quiet;
         cli.apply = self.apply_moves;
 
-        let config = config::resolve_config(cli)?;
+        let mut config = config::resolve_config(cli)?;
+        if let Some(destination_dir) = trimmed_option(&self.output_dir) {
+            config.output = PathBuf::from(destination_dir);
+        }
         Ok(EmbeddingGenreTreeLaunch {
             config,
-            output_dir: trimmed_option(&self.output_dir).map(PathBuf::from),
             apply_moves: self.apply_moves,
             cluster_count: parse_required_usize("cluster_count", &self.cluster_count)?,
             linkage: self.linkage,
@@ -580,6 +581,82 @@ impl EmbeddingGenreTreeForm {
                 &self.max_child_keywords_per_merge_node,
             )?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::*;
+    use crate::llm::LlmProvider;
+    use crate::papers::{
+        placement::{PlacementAssistance, PlacementMode},
+        taxonomy::{TaxonomyAssistance, TaxonomyMode},
+    };
+
+    #[test]
+    fn build_request_uses_destination_override_for_config_output() {
+        let temp = tempdir().expect("tempdir");
+        let manifest_path = temp.path().join("references.toml");
+        std::fs::write(
+            &manifest_path,
+            "set_id = 'demo'\n[[papers]]\nfile_id = 'p1'\n",
+        )
+        .expect("write manifest");
+
+        let mut form = EmbeddingGenreTreeForm::from_config(&AppConfig {
+            input: temp.path().join("input"),
+            output: temp.path().join("configured-output"),
+            recursive: false,
+            max_file_size_mb: 8,
+            page_cutoff: 5,
+            pdf_extract_workers: 2,
+            category_depth: 2,
+            taxonomy_mode: TaxonomyMode::BatchMerge,
+            taxonomy_assistance: TaxonomyAssistance::LlmOnly,
+            taxonomy_batch_size: 2,
+            reference_manifest_path: manifest_path.clone(),
+            reference_top_k: 5,
+            use_current_folder_tree: false,
+            placement_batch_size: 2,
+            placement_assistance: PlacementAssistance::LlmOnly,
+            placement_mode: PlacementMode::AllowNew,
+            placement_reference_top_k: 5,
+            placement_candidate_top_k: 3,
+            placement_min_similarity: 0.2,
+            placement_min_margin: 0.05,
+            placement_min_reference_support: 2,
+            rebuild: false,
+            dry_run: true,
+            llm_provider: LlmProvider::Openai,
+            llm_model: "gpt-4.1-mini".to_string(),
+            llm_base_url: None,
+            api_key: None,
+            embedding_provider: LlmProvider::Openai,
+            embedding_model: "text-embedding-3-large".to_string(),
+            embedding_base_url: None,
+            embedding_api_key: None,
+            keyword_batch_size: 20,
+            batch_start_delay_ms: 0,
+            subcategories_suggestion_number: 4,
+            verbose: false,
+            debug: false,
+            quiet: false,
+        });
+        form.reference_manifest_path = manifest_path.display().to_string();
+        form.output_dir = temp
+            .path()
+            .join("destination-override")
+            .display()
+            .to_string();
+
+        let request = form.build_request().expect("build request");
+
+        assert_eq!(
+            request.config.output,
+            temp.path().join("destination-override")
+        );
     }
 }
 

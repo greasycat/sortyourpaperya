@@ -480,7 +480,7 @@ impl App {
             let outcome = match crate::app::build_reference_genre_tree_categorization(
                 request.config,
                 None,
-                request.output_dir,
+                None,
                 request.cluster_count,
                 request.linkage,
                 Some(request.paper_keyword_batch_size),
@@ -1070,7 +1070,7 @@ fn render_embedding_genre_tree_result_lines(
     let report = &result.genre_tree;
     let mut lines = vec![
         format!("manifest: {}", report.manifest_path.display()),
-        format!("artifact output: {}", report.output_dir.display()),
+        format!("session artifact output: {}", report.output_dir.display()),
         format!(
             "move destination root: {}",
             result.destination_root.display()
