@@ -232,6 +232,13 @@ pub struct ReferenceIndexSyncResult {
     pub metrics: Option<EmbeddingCallMetrics>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChunkSyncProgressUpdate {
+    Started { total_chunks: usize },
+    Advanced { delta: usize },
+    Finished,
+}
+
 #[derive(Debug, Clone)]
 struct StoredChunkState {
     chunk_index: usize,
@@ -624,6 +631,21 @@ impl PaperDb {
         model_id: &EmbeddingModelId,
         batch_size: usize,
     ) -> Result<EmbeddingSyncResult> {
+        self.sync_prepared_papers_with_progress(papers, client, model_id, batch_size, |_| {})
+            .await
+    }
+
+    pub async fn sync_prepared_papers_with_progress<F>(
+        &self,
+        papers: &[PreparedPaperInput],
+        client: &dyn EmbeddingClient,
+        model_id: &EmbeddingModelId,
+        batch_size: usize,
+        mut progress: F,
+    ) -> Result<EmbeddingSyncResult>
+    where
+        F: FnMut(ChunkSyncProgressUpdate),
+    {
         if papers.is_empty() {
             return Ok(EmbeddingSyncResult::default());
         }
@@ -660,30 +682,50 @@ impl PaperDb {
             .flat_map(PaperSyncPlan::pending_chunk_texts)
             .cloned()
             .collect::<Vec<_>>();
-        let embedded = self
-            .embed_chunk_batches(&pending, batch_size, client, &mut result.metrics)
-            .await?;
-        let mut embedded_iter = embedded.into_iter();
+        let pending_total = pending.len();
+        if pending_total > 0 {
+            progress(ChunkSyncProgressUpdate::Started {
+                total_chunks: pending_total,
+            });
+        }
+        let sync_result = async {
+            let embedded = self
+                .embed_chunk_batches(
+                    &pending,
+                    batch_size,
+                    client,
+                    &mut result.metrics,
+                    &mut progress,
+                )
+                .await?;
+            let mut embedded_iter = embedded.into_iter();
 
-        for plan in plans {
-            if plan.reused {
-                continue;
+            for plan in plans {
+                if plan.reused {
+                    continue;
+                }
+                let vectors = plan.resolve_vectors(&mut embedded_iter)?;
+                result.chunks_upserted += plan.pending_chunk_count();
+                self.upsert_embedding(
+                    &plan.file_id,
+                    model_id,
+                    &plan.source_text_hash,
+                    &EmbeddingVector {
+                        values: mean_pool_vectors(&vectors)?,
+                    },
+                )?;
+                self.replace_paper_chunks(&plan, &vectors, model_id)?;
+                result.embeddings_upserted += 1;
             }
-            let vectors = plan.resolve_vectors(&mut embedded_iter)?;
-            result.chunks_upserted += plan.pending_chunk_count();
-            self.upsert_embedding(
-                &plan.file_id,
-                model_id,
-                &plan.source_text_hash,
-                &EmbeddingVector {
-                    values: mean_pool_vectors(&vectors)?,
-                },
-            )?;
-            self.replace_paper_chunks(&plan, &vectors, model_id)?;
-            result.embeddings_upserted += 1;
+
+            Ok(result)
+        }
+        .await;
+        if pending_total > 0 {
+            progress(ChunkSyncProgressUpdate::Finished);
         }
 
-        Ok(result)
+        sync_result
     }
 
     pub async fn sync_prepared_reference_set(
@@ -694,6 +736,29 @@ impl PaperDb {
         force: bool,
         batch_size: usize,
     ) -> Result<ReferenceIndexSyncResult> {
+        self.sync_prepared_reference_set_with_progress(
+            set,
+            client,
+            model_id,
+            force,
+            batch_size,
+            |_| {},
+        )
+        .await
+    }
+
+    pub async fn sync_prepared_reference_set_with_progress<F>(
+        &self,
+        set: &PreparedReferenceSetInput,
+        client: &dyn EmbeddingClient,
+        model_id: &EmbeddingModelId,
+        force: bool,
+        batch_size: usize,
+        mut progress: F,
+    ) -> Result<ReferenceIndexSyncResult>
+    where
+        F: FnMut(ChunkSyncProgressUpdate),
+    {
         if set.papers.is_empty() {
             return Err(PaperDbError::Validation(
                 "reference set must include at least one paper".to_string(),
@@ -769,31 +834,51 @@ impl PaperDb {
             .flat_map(ReferenceSyncPlan::pending_chunk_texts)
             .cloned()
             .collect::<Vec<_>>();
-        let embedded = self
-            .embed_chunk_batches(&pending, batch_size, client, &mut result.metrics)
-            .await?;
-        let mut embedded_iter = embedded.into_iter();
+        let pending_total = pending.len();
+        if pending_total > 0 {
+            progress(ChunkSyncProgressUpdate::Started {
+                total_chunks: pending_total,
+            });
+        }
+        let sync_result = async {
+            let embedded = self
+                .embed_chunk_batches(
+                    &pending,
+                    batch_size,
+                    client,
+                    &mut result.metrics,
+                    &mut progress,
+                )
+                .await?;
+            let mut embedded_iter = embedded.into_iter();
 
-        for plan in plans {
-            if plan.reused {
-                continue;
+            for plan in plans {
+                if plan.reused {
+                    continue;
+                }
+                let vectors = plan.resolve_vectors(&mut embedded_iter)?;
+                result.chunks_upserted += plan.pending_chunk_count();
+                self.upsert_reference_embedding(
+                    &plan.set_id,
+                    &plan.paper_id,
+                    model_id,
+                    &plan.source_text_hash,
+                    &EmbeddingVector {
+                        values: mean_pool_vectors(&vectors)?,
+                    },
+                )?;
+                self.replace_reference_chunks(&plan, &vectors, model_id)?;
+                result.embeddings_upserted += 1;
             }
-            let vectors = plan.resolve_vectors(&mut embedded_iter)?;
-            result.chunks_upserted += plan.pending_chunk_count();
-            self.upsert_reference_embedding(
-                &plan.set_id,
-                &plan.paper_id,
-                model_id,
-                &plan.source_text_hash,
-                &EmbeddingVector {
-                    values: mean_pool_vectors(&vectors)?,
-                },
-            )?;
-            self.replace_reference_chunks(&plan, &vectors, model_id)?;
-            result.embeddings_upserted += 1;
+
+            Ok(result)
+        }
+        .await;
+        if pending_total > 0 {
+            progress(ChunkSyncProgressUpdate::Finished);
         }
 
-        Ok(result)
+        sync_result
     }
 
     pub fn nearest_reference_matches(
@@ -1037,13 +1122,17 @@ impl PaperDb {
             .collect())
     }
 
-    async fn embed_chunk_batches(
+    async fn embed_chunk_batches<F>(
         &self,
         chunk_texts: &[String],
         batch_size: usize,
         client: &dyn EmbeddingClient,
         metrics: &mut Option<EmbeddingCallMetrics>,
-    ) -> Result<Vec<Vec<f32>>> {
+        progress: &mut F,
+    ) -> Result<Vec<Vec<f32>>>
+    where
+        F: FnMut(ChunkSyncProgressUpdate),
+    {
         let mut embedded = Vec::with_capacity(chunk_texts.len());
         for batch in chunk_texts.chunks(batch_size) {
             let response = client
@@ -1058,6 +1147,7 @@ impl PaperDb {
             }
             merge_embedding_metrics(metrics, &response.metrics);
             embedded.extend(response.embeddings.into_iter().map(|vector| vector.values));
+            progress(ChunkSyncProgressUpdate::Advanced { delta: batch.len() });
         }
         Ok(embedded)
     }
@@ -1916,6 +2006,35 @@ mod tests {
                 "graph intro".to_string(),
                 "vision section".to_string()
             ]]
+        );
+    }
+
+    #[tokio::test]
+    async fn sync_prepared_papers_reports_chunk_progress_for_pending_batches() {
+        let dir = tempdir().expect("tempdir");
+        let db = PaperDb::open(dir.path().join("paper-db.duckdb")).expect("open db");
+        let client = StubEmbeddingClient::default();
+        let model_id = sample_model_id();
+        let paper = sample_prepared_paper(
+            "graph intro\n\nvision section",
+            &["graph intro", "vision section"],
+        );
+        let mut updates = Vec::new();
+
+        db.sync_prepared_papers_with_progress(&[paper], &client, &model_id, 1, |update| {
+            updates.push(update);
+        })
+        .await
+        .expect("prepared sync with progress");
+
+        assert_eq!(
+            updates,
+            vec![
+                ChunkSyncProgressUpdate::Started { total_chunks: 2 },
+                ChunkSyncProgressUpdate::Advanced { delta: 1 },
+                ChunkSyncProgressUpdate::Advanced { delta: 1 },
+                ChunkSyncProgressUpdate::Finished,
+            ]
         );
     }
 

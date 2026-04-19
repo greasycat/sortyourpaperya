@@ -25,8 +25,9 @@ use crate::{
         PaperText, PreliminaryCategoryPair,
         embedding_support::{
             EMBEDDING_BATCH_SIZE, PaperDbEmbeddingAdapter, build_embedding_config,
-            embedding_model_id, map_paperdb_error, prepared_paper_input_from,
-            prepared_reference_paper_input_from, usage_from_db_metrics,
+            chunk_sync_progress_handler, embedding_model_id, map_paperdb_error,
+            prepared_paper_input_from, prepared_reference_paper_input_from,
+            usage_from_db_metrics,
         },
         taxonomy::CategoryTree,
     },

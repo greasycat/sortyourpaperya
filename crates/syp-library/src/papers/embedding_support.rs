@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use paper_db::{
-    EmbeddingCallMetrics as DbEmbeddingCallMetrics, EmbeddingClient as DbEmbeddingClient,
-    EmbeddingModelId, EmbeddingRequest as DbEmbeddingRequest,
+    ChunkSyncProgressUpdate, EmbeddingCallMetrics as DbEmbeddingCallMetrics,
+    EmbeddingClient as DbEmbeddingClient, EmbeddingModelId, EmbeddingRequest as DbEmbeddingRequest,
     EmbeddingResponse as DbEmbeddingResponse, EmbeddingVector as DbEmbeddingVector, PaperDbError,
     PaperInput, PreparedPaperInput, PreparedReferencePaperInput, ReferencePaperInput,
 };
@@ -16,6 +16,7 @@ use crate::{
             split_prose_into_segments,
         },
     },
+    terminal::{ProgressTracker, Verbosity},
     testsets::CuratedPaper,
 };
 
@@ -185,6 +186,29 @@ pub(crate) fn usage_from_db_metrics(metrics: Option<&DbEmbeddingCallMetrics>) ->
         total_tokens: metrics.total_tokens,
     });
     usage
+}
+
+pub(crate) fn chunk_sync_progress_handler<'a>(
+    verbosity: Verbosity,
+    label: &'a str,
+) -> impl FnMut(ChunkSyncProgressUpdate) + 'a {
+    let mut tracker: Option<ProgressTracker> = None;
+    move |update| match update {
+        ChunkSyncProgressUpdate::Started { total_chunks } => {
+            tracker = Some(ProgressTracker::new(verbosity, total_chunks, label, true));
+        }
+        ChunkSyncProgressUpdate::Advanced { delta } => {
+            if let Some(tracker) = tracker.as_mut() {
+                tracker.inc(delta);
+            }
+        }
+        ChunkSyncProgressUpdate::Finished => {
+            if let Some(tracker) = tracker.as_mut() {
+                tracker.finish();
+            }
+            tracker = None;
+        }
+    }
 }
 
 pub(crate) fn map_paperdb_error(err: PaperDbError) -> AppError {

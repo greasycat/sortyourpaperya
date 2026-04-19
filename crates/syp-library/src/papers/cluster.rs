@@ -25,8 +25,9 @@ use crate::{
         PaperText, PdfCandidate,
         embedding_support::{
             EMBEDDING_BATCH_SIZE, EMBEDDING_STRATEGY, MAX_EMBEDDING_CHUNK_CHARS,
-            PaperDbEmbeddingAdapter, build_embedding_config, embedding_model_id, map_paperdb_error,
-            prepared_paper_input_from_parts, usage_from_db_metrics,
+            PaperDbEmbeddingAdapter, build_embedding_config, chunk_sync_progress_handler,
+            embedding_model_id, map_paperdb_error, prepared_paper_input_from_parts,
+            usage_from_db_metrics,
         },
         extract::{ExtractorMode, extract_text_batch},
     },
@@ -523,7 +524,13 @@ async fn embed_reference_documents(
     );
     check_for_abort()?;
     let sync = db
-        .sync_prepared_papers(&prepared_inputs, &adapter, &model_id, EMBEDDING_BATCH_SIZE)
+        .sync_prepared_papers_with_progress(
+            &prepared_inputs,
+            &adapter,
+            &model_id,
+            EMBEDDING_BATCH_SIZE,
+            chunk_sync_progress_handler(verbosity, "embedding chunks"),
+        )
         .await
         .map_err(map_paperdb_error)?;
     let usage = usage_from_db_metrics(sync.metrics.as_ref());

@@ -64,3 +64,4 @@
 - Rename the DuckDB storage crate from `paperdb` to `paper-db`, update workspace/dependency references, and switch the default database filename to `paper-db.duckdb`.
 - Add `Tomorrow.md` with a maintainers' refactor plan for decoupling `syp-core`, shrinking oversized modules, and evolving the app toward a scalable library-centered LLM and embedding platform.
 - TUI embedding-assisted run summaries now show the total embedding chunks processed so DuckDB-backed reuse runs still expose the chunk workload at a glance.
+- Emit live DuckDB chunk-embedding progress into the TUI so embedding-assisted runs show `x/y` chunk processing instead of a static “syncing … chunks” status line.

@@ -31,12 +31,13 @@ pub(super) async fn prepare_embedding_runtime(
 
     let mut usage = LlmUsageSummary::default();
     let reference_sync = db
-        .sync_prepared_reference_set(
+        .sync_prepared_reference_set_with_progress(
             &reference_set,
             &adapter,
             &model_id,
             false,
             EMBEDDING_BATCH_SIZE,
+            chunk_sync_progress_handler(verbosity, "reference chunks"),
         )
         .await
         .map_err(map_paperdb_error)?;
@@ -60,7 +61,13 @@ pub(super) async fn prepare_embedding_runtime(
         .map(prepared_paper_input_from)
         .collect::<Vec<_>>();
     let paper_sync = db
-        .sync_prepared_papers(&paper_inputs, &adapter, &model_id, EMBEDDING_BATCH_SIZE)
+        .sync_prepared_papers_with_progress(
+            &paper_inputs,
+            &adapter,
+            &model_id,
+            EMBEDDING_BATCH_SIZE,
+            chunk_sync_progress_handler(verbosity, "paper chunks"),
+        )
         .await
         .map_err(map_paperdb_error)?;
     usage.merge(&usage_from_db_metrics(paper_sync.metrics.as_ref()));

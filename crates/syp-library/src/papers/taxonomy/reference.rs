@@ -15,8 +15,8 @@ use crate::{
         PaperText,
         embedding_support::{
             EMBEDDING_BATCH_SIZE, PaperDbEmbeddingAdapter, build_embedding_config,
-            embedding_model_id, map_paperdb_error, prepared_paper_input_from,
-            prepared_reference_paper_input_from, usage_from_db_metrics,
+            chunk_sync_progress_handler, embedding_model_id, map_paperdb_error,
+            prepared_paper_input_from, prepared_reference_paper_input_from, usage_from_db_metrics,
         },
     },
     terminal::Verbosity,
@@ -79,12 +79,13 @@ pub async fn collect_reference_evidence(
     };
     let reference_set = build_reference_set_input(&manifest, &options.reference_manifest_path)?;
     let index_result = db
-        .sync_prepared_reference_set(
+        .sync_prepared_reference_set_with_progress(
             &reference_set,
             &adapter,
             &model_id,
             false,
             EMBEDDING_BATCH_SIZE,
+            chunk_sync_progress_handler(verbosity, "reference chunks"),
         )
         .await
         .map_err(map_paperdb_error)?;
@@ -112,7 +113,13 @@ pub async fn collect_reference_evidence(
         .map(prepared_paper_input_from)
         .collect::<Vec<_>>();
     let paper_sync = db
-        .sync_prepared_papers(&paper_inputs, &adapter, &model_id, EMBEDDING_BATCH_SIZE)
+        .sync_prepared_papers_with_progress(
+            &paper_inputs,
+            &adapter,
+            &model_id,
+            EMBEDDING_BATCH_SIZE,
+            chunk_sync_progress_handler(verbosity, "paper chunks"),
+        )
         .await
         .map_err(map_paperdb_error)?;
     usage.merge(&usage_from_db_metrics(paper_sync.metrics.as_ref()));
