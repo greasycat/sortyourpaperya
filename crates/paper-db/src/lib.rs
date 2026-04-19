@@ -1883,7 +1883,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sync_prepared_papers_reuses_unchanged_chunks() {
+    async fn sync_prepared_papers_makes_no_requests_on_second_unchanged_run() {
+        let dir = tempdir().expect("tempdir");
+        let db = PaperDb::open(dir.path().join("paper-db.duckdb")).expect("open db");
+        let client = StubEmbeddingClient::default();
+        let model_id = sample_model_id();
+        let paper = sample_prepared_paper(
+            "graph intro\n\nvision section",
+            &["graph intro", "vision section"],
+        );
+
+        let first = db
+            .sync_prepared_papers(&[paper.clone()], &client, &model_id, 16)
+            .await
+            .expect("first prepared sync");
+        let second = db
+            .sync_prepared_papers(&[paper], &client, &model_id, 16)
+            .await
+            .expect("second prepared sync");
+
+        assert_eq!(first.embeddings_upserted, 1);
+        assert_eq!(first.chunks_upserted, 2);
+        assert_eq!(second.embeddings_upserted, 0);
+        assert_eq!(second.embeddings_skipped, 1);
+        assert_eq!(second.chunks_upserted, 0);
+        assert_eq!(second.chunks_reused, 2);
+        assert!(second.metrics.is_none());
+        assert_eq!(*client.calls.lock().expect("calls lock"), 1);
+        assert_eq!(
+            client.requests.lock().expect("requests lock").as_slice(),
+            &[vec![
+                "graph intro".to_string(),
+                "vision section".to_string()
+            ]]
+        );
+    }
+
+    #[tokio::test]
+    async fn sync_prepared_papers_detects_small_source_pdf_change() {
         let dir = tempdir().expect("tempdir");
         let db = PaperDb::open(dir.path().join("paper-db.duckdb")).expect("open db");
         let client = StubEmbeddingClient::default();
@@ -1896,20 +1933,29 @@ mod tests {
             "graph intro\n\nvision revised",
             &["graph intro", "vision revised"],
         );
+        let original_content_hash = db
+            .upsert_paper(&original.paper)
+            .expect("store original paper row")
+            .content_hash;
 
         let first = db
-            .sync_prepared_papers(&[original], &client, &model_id, 16)
+            .sync_prepared_papers(&[original.clone()], &client, &model_id, 16)
             .await
             .expect("first prepared sync");
         let second = db
             .sync_prepared_papers(&[updated.clone()], &client, &model_id, 16)
             .await
             .expect("second prepared sync");
+        let updated_paper = db
+            .get_paper(&updated.paper.file_id)
+            .expect("get updated paper")
+            .expect("updated paper row");
 
         assert_eq!(first.chunks_upserted, 2);
         assert_eq!(second.chunks_reused, 1);
         assert_eq!(second.chunks_upserted, 1);
         assert_eq!(second.embeddings_upserted, 1);
+        assert_ne!(updated_paper.content_hash, original_content_hash);
         assert_eq!(*client.calls.lock().expect("calls lock"), 2);
         assert_eq!(
             client.requests.lock().expect("requests lock").as_slice(),
