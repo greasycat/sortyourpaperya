@@ -3752,7 +3752,6 @@ version = "1.10500.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6df9db064ff17120305ec6b7aee048f766cdf2a3ce9ffbb6953aaa3634605030"
 dependencies = [
- "cc",
  "flate2",
  "pkg-config",
  "reqwest 0.12.28",

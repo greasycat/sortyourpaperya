@@ -1,3 +1,4 @@
+- Link DuckDB against the system library by default instead of compiling the bundled C++ source, cutting normal dev build output and rebuild time.
 - Save an explicit session-preview tree for embedding-assisted runs so the Sessions popup can render the saved genre hierarchy under a dynamic `Genre Tree` tab even when no taxonomy-review stage exists, while keeping `v` reserved for true taxonomy sessions.
 - Render the embedding-assisted genre-tree result in `syptui` as a real interactive tree with the shared collapse/expand navigation, custom `Genre Tree` tab labeling, and representative-paper leaves instead of flattening the hierarchy into plain text.
 - Save embedding-assisted genre-tree artifacts into each run session workspace instead of mixing them with the move destination, and reinterpret the TUI destination field as an output-root override while the report tab now labels the artifact path as session-owned.
