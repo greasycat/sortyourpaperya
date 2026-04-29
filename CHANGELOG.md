@@ -1,3 +1,4 @@
+- Render `syptui` Planned Actions with a bounded Ratatui list so jumping or scrolling past the end lands on the final action rows instead of breaking the preview.
 - Move local Codex agent role profiles into `.codex/agents`, remove the vendored `rust-skills` bundle and stale `Tomorrow.md` plan, and point the dev test-set cache at the user home cache.
 - Generate a graphify knowledge graph for the Rust `crates/` workspace, including the interactive HTML graph, raw graph JSON, report, manifest, and cost tracker for architecture inspection.
 - Link DuckDB against the system library by default instead of compiling the bundled C++ source, cutting normal dev build output and rebuild time.

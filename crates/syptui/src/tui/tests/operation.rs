@@ -119,16 +119,12 @@ fn operation_screen_renders_progress_gauges_with_labels_and_counts() {
 
     let lines = render_lines(&app, 100, 24);
 
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("preprocessing 3/10 (30%)"))
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("keyword batches 4/4 (100%)"))
-    );
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("preprocessing 3/10 (30%)")));
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("keyword batches 4/4 (100%)")));
 }
 
 #[test]
@@ -156,11 +152,9 @@ fn operation_screen_renders_tabs_and_success_actions() {
     assert!(lines.iter().any(|line| line.contains("2 Logs")));
     assert!(lines.iter().any(|line| line.contains("3 Taxonomy")));
     assert!(lines.iter().any(|line| line.contains("4 Planned Actions")));
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("Next actions: 3 Taxonomy, 4 Planned Actions, s Sessions."))
-    );
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("Next actions: 3 Taxonomy, 4 Planned Actions, s Sessions.")));
 }
 
 #[test]
@@ -190,11 +184,9 @@ fn stage_status_and_alert_events_feed_summary_panels() {
     let lines = render_lines(&app, 100, 24);
 
     assert!(lines.iter().any(|line| line.contains("extract-keywords")));
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("running keyword extraction"))
-    );
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("running keyword extraction")));
 }
 
 #[test]
@@ -288,18 +280,15 @@ fn operation_summary_panel_includes_report_summary_information() {
     app.operation.summary = "run completed".to_string();
 
     let lines = render_lines(&app, 120, 28);
-    assert!(
-        !lines
-            .iter()
-            .any(|line| line.contains("SortYourPapers Summary"))
-    );
+    assert!(!lines
+        .iter()
+        .any(|line| line.contains("SortYourPapers Summary")));
     assert!(lines.iter().any(|line| line.contains("scanned 12")));
     assert!(lines.iter().any(|line| line.contains("processed 9")));
-    assert!(
-        app.operation_report_summary_lines()
-            .iter()
-            .any(|line| line.contains("embedding_chunks 27"))
-    );
+    assert!(app
+        .operation_report_summary_lines()
+        .iter()
+        .any(|line| line.contains("embedding_chunks 27")));
 }
 
 #[test]
@@ -314,11 +303,9 @@ fn operation_elapsed_time_panel_no_longer_repeats_summary_text() {
     let lines = render_lines(&app, 100, 24);
 
     assert!(lines.iter().any(|line| line.contains("Elasped Time")));
-    assert!(
-        !lines
-            .iter()
-            .any(|line| line.contains("summary: run completed"))
-    );
+    assert!(!lines
+        .iter()
+        .any(|line| line.contains("summary: run completed")));
     assert!(row_contains_symbol_with_style(
         &app,
         100,
@@ -470,19 +457,15 @@ fn operation_tabs_show_empty_states_for_missing_taxonomy_and_report() {
 
     app.operation.active_tab = OperationTab::Taxonomy;
     let taxonomy_lines = render_lines(&app, 100, 24);
-    assert!(
-        taxonomy_lines
-            .iter()
-            .any(|line| line.contains("Taxonomy not available yet."))
-    );
+    assert!(taxonomy_lines
+        .iter()
+        .any(|line| line.contains("Taxonomy not available yet.")));
 
     app.operation.active_tab = OperationTab::Report;
     let report_lines = render_lines(&app, 100, 24);
-    assert!(
-        report_lines
-            .iter()
-            .any(|line| line.contains("Planned actions are not available yet."))
-    );
+    assert!(report_lines
+        .iter()
+        .any(|line| line.contains("Planned actions are not available yet.")));
 }
 
 #[test]
@@ -499,22 +482,39 @@ fn operation_report_tab_renders_compact_planned_action_rows() {
 
     let lines = render_lines(&app, 100, 24);
 
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("1. paper.pdf -> topic-a"))
-    );
-    assert!(
-        !lines
-            .iter()
-            .any(|line| line.contains("/tmp/in/archive/paper.pdf"))
-    );
-    assert!(
-        !lines
-            .iter()
-            .any(|line| line.contains("/tmp/out/topic-a/paper.pdf"))
-    );
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("1. paper.pdf -> topic-a")));
+    assert!(!lines
+        .iter()
+        .any(|line| line.contains("/tmp/in/archive/paper.pdf")));
+    assert!(!lines
+        .iter()
+        .any(|line| line.contains("/tmp/out/topic-a/paper.pdf")));
     assert!(!lines.iter().any(|line| line.contains("MOVE")));
+}
+
+#[test]
+fn operation_report_tab_clamps_list_scroll_to_last_page() {
+    let mut app = test_app();
+    let mut report = RunReport::new(true);
+    report.actions = (0..80)
+        .map(|index| PlanAction {
+            source: format!("/tmp/in/archive/paper-{index:02}.pdf").into(),
+            destination: format!("/tmp/out/topic-{index:02}/paper-{index:02}.pdf").into(),
+            action: FileAction::Move,
+        })
+        .collect();
+    app.last_report = Some(report);
+    app.operation.active_tab = OperationTab::Report;
+    app.operation.report_scroll = u16::MAX;
+
+    let lines = render_lines(&app, 100, 20);
+
+    assert!(!lines.iter().any(|line| line.contains("1. paper-00.pdf")));
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("80. paper-79.pdf -> topic-79")));
 }
 
 #[test]

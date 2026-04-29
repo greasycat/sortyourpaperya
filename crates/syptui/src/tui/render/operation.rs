@@ -14,7 +14,9 @@ use crate::{
         model::{OperationDetail, OperationState, OperationTab},
         taxonomy_tree::render_category_tree,
         theme::ThemePalette,
-        ui_widgets::{muted_style, render_tabs, stylized_body_line},
+        ui_widgets::{
+            muted_style, render_scrolled_list, render_tabs, stylized_body_line, stylized_body_lines,
+        },
     },
 };
 
@@ -411,15 +413,27 @@ impl App {
     }
 
     fn draw_operation_report_tab(&self, frame: &mut Frame, area: Rect) {
-        draw_scrolled_panel(
-            frame,
-            area,
-            "Planned Actions",
-            self.operation_report_lines(),
-            self.operation.report_scroll,
-            "Planned actions are not available yet. They appear after plan generation.",
-            self.theme,
-        );
+        let lines = self.operation_report_lines();
+        if lines.is_empty() {
+            draw_scrolled_panel(
+                frame,
+                area,
+                "Planned Actions",
+                lines,
+                0,
+                "Planned actions are not available yet. They appear after plan generation.",
+                self.theme,
+            );
+        } else {
+            render_scrolled_list(
+                frame,
+                area,
+                self.theme.block("Planned Actions"),
+                stylized_body_lines(lines, self.theme),
+                self.operation.report_scroll,
+                self.theme,
+            );
+        }
     }
 }
 
