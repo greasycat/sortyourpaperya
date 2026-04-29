@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::HashMap,
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
@@ -16,15 +17,15 @@ use crate::{
         RunStage, RunSummary, RunWorkspace, SessionDetails, SessionStatusSummary,
         SessionTreePreview,
     },
-    terminal::{Verbosity, report::render_report_lines},
+    terminal::{report::render_report_lines, Verbosity},
 };
 
 use super::forms::bool_label;
-use super::taxonomy_tree::{TaxonomyTreeState, render_category_tree, reset_state_for_categories};
+use super::taxonomy_tree::{render_category_tree, reset_state_for_categories, TaxonomyTreeState};
 use super::theme::ThemePalette;
 use super::ui_widgets::{
-    muted_style, render_scrolled_paragraph, render_selectable_list, render_tabs,
-    stylized_body_lines,
+    muted_style, render_scrolled_list, render_scrolled_paragraph, render_selectable_list,
+    render_tabs, stylized_body_lines,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -151,6 +152,7 @@ pub(super) struct SessionView {
     preview_popup_open: bool,
     preview_tab: SessionPreviewTab,
     preview_scroll: u16,
+    preview_visible_rows: Cell<u16>,
     selected_details: Option<SessionDetails>,
     selected_error: Option<String>,
 }
@@ -212,8 +214,12 @@ impl SessionView {
     }
 
     pub(super) fn scroll_preview(&mut self, delta: isize) {
+        let max_scroll = match self.preview_tab {
+            SessionPreviewTab::Report => self.preview_report_scroll_max(),
+            SessionPreviewTab::Overview | SessionPreviewTab::Taxonomy => u16::MAX,
+        };
         self.preview_scroll =
-            (self.preview_scroll as isize + delta).clamp(0, u16::MAX as isize) as u16;
+            (self.preview_scroll as isize + delta).clamp(0, max_scroll as isize) as u16;
     }
 
     pub(super) fn open_preview_popup(&mut self) {
@@ -518,7 +524,30 @@ impl SessionView {
                     );
                 }
             }
-            _ => {
+            SessionPreviewTab::Report => {
+                let report_inner = theme.block(preview_title.clone()).inner(chunks[1]);
+                self.preview_visible_rows.set(report_inner.height);
+                let preview_lines = self.preview_lines();
+                let preview_content = if preview_lines.is_empty() {
+                    vec![Line::from(
+                        "No preview is available for the selected session.",
+                    )]
+                } else {
+                    preview_lines
+                        .into_iter()
+                        .map(Line::from)
+                        .collect::<Vec<_>>()
+                };
+                render_scrolled_list(
+                    frame,
+                    chunks[1],
+                    theme.block(preview_title),
+                    preview_content,
+                    self.preview_scroll,
+                    theme,
+                );
+            }
+            SessionPreviewTab::Overview => {
                 let preview_lines = self.preview_lines();
                 let preview_content = if preview_lines.is_empty() {
                     vec![Line::from(
@@ -654,6 +683,21 @@ impl SessionView {
                 .unwrap_or_else(|| vec!["No saved report exists for this session.".to_string()]),
             SessionPreviewTab::Taxonomy => Vec::new(),
         }
+    }
+
+    fn preview_report_scroll_max(&self) -> u16 {
+        let line_count = self.preview_lines().len();
+        if line_count == 0 {
+            return 0;
+        }
+
+        let visible_rows = usize::from(self.preview_visible_rows.get());
+        let max_scroll = if visible_rows == 0 {
+            line_count.saturating_sub(1)
+        } else {
+            line_count.saturating_sub(visible_rows)
+        };
+        max_scroll.min(usize::from(u16::MAX)) as u16
     }
 
     fn preview_tree(&self) -> Option<&SessionTreePreview> {
@@ -862,8 +906,8 @@ mod tests {
     };
 
     use super::{
-        SessionPreviewTab, format_exact_time, format_relative_age, format_run_summary,
-        run_status_label,
+        format_exact_time, format_relative_age, format_run_summary, run_status_label,
+        SessionPreviewTab,
     };
     use crate::report::RunReport;
     use crate::session::RunStage;

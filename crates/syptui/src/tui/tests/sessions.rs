@@ -18,11 +18,9 @@ fn sessions_screen_renders_filters_and_preview_hint() {
     assert!(lines.iter().any(|line| line.contains("1 All")));
     assert!(lines.iter().any(|line| line.contains("Selected Session")));
     assert!(lines.iter().any(|line| line.contains("Enter: preview")));
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("provider: gemini / gemini-3-flash-preview"))
-    );
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("provider: gemini / gemini-3-flash-preview")));
 }
 
 #[test]
@@ -45,27 +43,21 @@ fn sessions_filter_hotkeys_change_visible_runs() {
         .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE)))
         .expect("completed filter should be handled");
     let completed_lines = render_lines(&app, 120, 32);
-    assert!(
-        completed_lines
-            .iter()
-            .any(|line| line.contains("run-complete"))
-    );
+    assert!(completed_lines
+        .iter()
+        .any(|line| line.contains("run-complete")));
     assert!(!completed_lines.iter().any(|line| line.contains("run-open")));
 
     runtime
         .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE)))
         .expect("incomplete filter should be handled");
     let incomplete_lines = render_lines(&app, 120, 32);
-    assert!(
-        incomplete_lines
-            .iter()
-            .any(|line| line.contains("run-open"))
-    );
-    assert!(
-        !incomplete_lines
-            .iter()
-            .any(|line| line.contains("run-complete"))
-    );
+    assert!(incomplete_lines
+        .iter()
+        .any(|line| line.contains("run-open")));
+    assert!(!incomplete_lines
+        .iter()
+        .any(|line| line.contains("run-complete")));
 }
 
 #[test]
@@ -99,6 +91,61 @@ fn sessions_preview_popup_opens_switches_tabs_and_scrolls() {
 }
 
 #[test]
+fn sessions_report_preview_scroll_stops_at_last_page() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-complete", Some(RunStage::Completed));
+    let mut details = sample_session_details(run.clone());
+    let mut report = RunReport::new(true);
+    report.actions = (0..80)
+        .map(|index| PlanAction {
+            source: format!("/tmp/in/archive/paper-{index:02}.pdf").into(),
+            destination: format!("/tmp/out/topic-{index:02}/paper-{index:02}.pdf").into(),
+            action: FileAction::Move,
+        })
+        .collect();
+    details.report = Some(report);
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view.set_selected_details_for_tests(details);
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open the preview popup");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE)))
+        .expect("2 should switch to report preview");
+    let _ = render_lines(&app, 140, 32);
+
+    for _ in 0..20 {
+        runtime
+            .block_on(app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)))
+            .expect("page down should scroll report preview");
+    }
+    let max_scroll = app.session_view.preview_scroll_for_tests();
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)))
+        .expect("page down at final report page should stay clamped");
+
+    let lines = render_lines(&app, 140, 32);
+    assert_eq!(app.session_view.preview_scroll_for_tests(), max_scroll);
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("80. paper-79.pdf -> topic-79")));
+    assert!(row_contains_symbol_with_style(
+        &app,
+        140,
+        32,
+        "80. paper-79.pdf -> topic-79",
+        "█",
+        app.theme.scrollbar_thumb,
+        app.theme.panel_bg,
+    ));
+}
+
+#[test]
 fn sessions_preview_popup_hides_action_key_help() {
     let mut app = test_app();
     app.screen = Screen::Sessions;
@@ -115,11 +162,9 @@ fn sessions_preview_popup_hides_action_key_help() {
         .expect("enter should open the preview popup");
 
     let lines = render_lines(&app, 140, 32);
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("Available stage artifacts:"))
-    );
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("Available stage artifacts:")));
     assert!(!lines.iter().any(|line| line.contains("Actions:")));
     assert!(!lines.iter().any(|line| line.contains("resume preview")));
     assert!(!lines.iter().any(|line| line.contains("clear incomplete")));
@@ -250,16 +295,12 @@ fn sessions_preview_popup_shows_saved_genre_tree_for_embedding_runs() {
     let lines = render_lines(&app, 140, 32);
 
     assert_eq!(app.session_view.preview_tab_label_for_tests(), "Genre Tree");
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("Preview: Genre Tree"))
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("Cluster 1: graph learning [1 paper]"))
-    );
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("Preview: Genre Tree")));
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("Cluster 1: graph learning [1 paper]")));
     assert!(!lines.iter().any(|line| line.contains("review taxonomy")));
 }
 
@@ -414,21 +455,15 @@ fn sessions_run_action_hotkeys_open_dedicated_popup() {
 
     let lines = render_lines(&app, 120, 32);
     assert!(lines.iter().any(|line| line.contains("Resume Or Rerun")));
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("Resume (Preview Mode)"))
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("Resume (Apply mode)"))
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("Rerun (Preview Mode)"))
-    );
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("Resume (Preview Mode)")));
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("Resume (Apply mode)")));
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("Rerun (Preview Mode)")));
     assert!(lines.iter().any(|line| line.contains("Rerun (Apply mode)")));
     assert!(lines.iter().any(|line| line.contains("Preview keeps")));
 }
@@ -530,16 +565,14 @@ fn session_refresh_lists_runs_from_multiple_workspaces() {
             app.session_view.selected_run_id().as_deref(),
             Some(second.run_id())
         );
-        assert!(
-            app.session_view
-                .visible_run_ids_for_tests()
-                .contains(&first.run_id())
-        );
-        assert!(
-            app.session_view
-                .visible_run_ids_for_tests()
-                .contains(&second.run_id())
-        );
+        assert!(app
+            .session_view
+            .visible_run_ids_for_tests()
+            .contains(&first.run_id()));
+        assert!(app
+            .session_view
+            .visible_run_ids_for_tests()
+            .contains(&second.run_id()));
     });
 }
 

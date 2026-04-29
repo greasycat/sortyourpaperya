@@ -1,3 +1,4 @@
+- Render saved session Report previews with the bounded list scroller so the popup scrollbar reaches the final planned action and further page-down input stays clamped.
 - Clamp `syptui` Planned Actions scroll input to the rendered final page and align the scrollbar thumb with the last visible action row.
 - Render `syptui` Planned Actions with a bounded Ratatui list so jumping or scrolling past the end lands on the final action rows instead of breaking the preview.
 - Move local Codex agent role profiles into `.codex/agents`, remove the vendored `rust-skills` bundle and stale `Tomorrow.md` plan, and point the dev test-set cache at the user home cache.
