@@ -1,2 +1,2 @@
 [testsets]
-cache_dir = ".cache/sortyourpapers/testsets"
+cache_dir = "~/.cache/sortyourpapers/testsets"

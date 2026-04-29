@@ -1,3 +1,4 @@
+- Move local Codex agent role profiles into `.codex/agents`, remove the vendored `rust-skills` bundle and stale `Tomorrow.md` plan, and point the dev test-set cache at the user home cache.
 - Generate a graphify knowledge graph for the Rust `crates/` workspace, including the interactive HTML graph, raw graph JSON, report, manifest, and cost tracker for architecture inspection.
 - Link DuckDB against the system library by default instead of compiling the bundled C++ source, cutting normal dev build output and rebuild time.
 - Save an explicit session-preview tree for embedding-assisted runs so the Sessions popup can render the saved genre hierarchy under a dynamic `Genre Tree` tab even when no taxonomy-review stage exists, while keeping `v` reserved for true taxonomy sessions.
