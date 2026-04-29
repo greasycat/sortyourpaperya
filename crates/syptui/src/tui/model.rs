@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     time::{Duration, Instant},
 };
@@ -155,6 +155,7 @@ pub(super) struct OperationView {
     pub(super) taxonomy_scroll: u16,
     pub(super) taxonomy_tree_state: RefCell<TaxonomyTreeState>,
     pub(super) report_scroll: u16,
+    pub(super) report_visible_rows: Cell<u16>,
     pub(super) alerts: VecDeque<OperationAlert>,
     pub(super) stage_label: String,
     pub(super) stage_message: String,
@@ -175,6 +176,7 @@ impl Default for OperationView {
             taxonomy_scroll: 0,
             taxonomy_tree_state: RefCell::new(TaxonomyTreeState::default()),
             report_scroll: 0,
+            report_visible_rows: Cell::new(0),
             alerts: VecDeque::new(),
             stage_label: String::new(),
             stage_message: String::new(),

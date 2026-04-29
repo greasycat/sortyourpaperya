@@ -515,6 +515,43 @@ fn operation_report_tab_clamps_list_scroll_to_last_page() {
     assert!(lines
         .iter()
         .any(|line| line.contains("80. paper-79.pdf -> topic-79")));
+    assert!(row_contains_symbol_with_style(
+        &app,
+        100,
+        20,
+        "80. paper-79.pdf -> topic-79",
+        "█",
+        app.theme.scrollbar_thumb,
+        app.theme.panel_bg,
+    ));
+}
+
+#[test]
+fn operation_report_scroll_input_stops_at_last_page() {
+    let mut app = test_app();
+    let mut report = RunReport::new(true);
+    report.actions = (0..80)
+        .map(|index| PlanAction {
+            source: format!("/tmp/in/archive/paper-{index:02}.pdf").into(),
+            destination: format!("/tmp/out/topic-{index:02}/paper-{index:02}.pdf").into(),
+            action: FileAction::Move,
+        })
+        .collect();
+    app.last_report = Some(report);
+    app.operation.active_tab = OperationTab::Report;
+    let runtime = test_runtime();
+
+    let _ = render_lines(&app, 100, 20);
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT)))
+        .expect("G should jump to final planned action page");
+    let max_scroll = app.operation.report_scroll;
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)))
+        .expect("j at final planned action page should stay clamped");
+
+    assert_eq!(app.operation.report_scroll, max_scroll);
 }
 
 #[test]

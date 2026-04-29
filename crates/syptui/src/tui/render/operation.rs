@@ -413,6 +413,8 @@ impl App {
     }
 
     fn draw_operation_report_tab(&self, frame: &mut Frame, area: Rect) {
+        let report_inner = self.theme.block("Planned Actions").inner(area);
+        self.operation.report_visible_rows.set(report_inner.height);
         let lines = self.operation_report_lines();
         if lines.is_empty() {
             draw_scrolled_panel(

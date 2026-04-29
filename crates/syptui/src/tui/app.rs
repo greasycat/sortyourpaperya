@@ -10,10 +10,9 @@ use std::{
 use syp_core::testsets;
 
 use crate::{
-    CliArgs,
     config::{self, AppConfig},
     error::Result,
-    prefs,
+    prefs, CliArgs,
 };
 
 use super::{
@@ -299,8 +298,13 @@ impl App {
             OperationTab::Logs => self.operation.log_scroll as isize + delta,
             OperationTab::Taxonomy => self.operation.taxonomy_scroll as isize + delta,
             OperationTab::Report => self.operation.report_scroll as isize + delta,
-        }
-        .clamp(0, u16::MAX as isize) as u16;
+        };
+        let max_scroll = match active_tab {
+            OperationTab::Summary => return,
+            OperationTab::Logs | OperationTab::Taxonomy => u16::MAX,
+            OperationTab::Report => self.operation_report_scroll_max(),
+        };
+        let next = next.clamp(0, max_scroll as isize) as u16;
 
         match active_tab {
             OperationTab::Summary => {}
@@ -337,13 +341,21 @@ impl App {
                 .scroll_selected_into_view();
             return;
         }
-        let target = if to_end { u16::MAX as usize } else { 0 }.min(u16::MAX as usize) as u16;
-
         match active_tab {
             OperationTab::Summary => {}
-            OperationTab::Logs => self.operation.log_scroll = target,
-            OperationTab::Taxonomy => self.operation.taxonomy_scroll = target,
-            OperationTab::Report => self.operation.report_scroll = target,
+            OperationTab::Logs => {
+                self.operation.log_scroll = if to_end { u16::MAX } else { 0 };
+            }
+            OperationTab::Taxonomy => {
+                self.operation.taxonomy_scroll = if to_end { u16::MAX } else { 0 };
+            }
+            OperationTab::Report => {
+                self.operation.report_scroll = if to_end {
+                    self.operation_report_scroll_max()
+                } else {
+                    0
+                };
+            }
         }
     }
 
@@ -405,6 +417,21 @@ impl App {
                 lines
             })
             .unwrap_or_default()
+    }
+
+    pub(super) fn operation_report_scroll_max(&self) -> u16 {
+        let action_count = self.operation_report_lines().len();
+        if action_count == 0 {
+            return 0;
+        }
+
+        let visible_rows = usize::from(self.operation.report_visible_rows.get());
+        let max_scroll = if visible_rows == 0 {
+            action_count.saturating_sub(1)
+        } else {
+            action_count.saturating_sub(visible_rows)
+        };
+        max_scroll.min(usize::from(u16::MAX)) as u16
     }
 
     pub(super) fn operation_taxonomy_lines(&self) -> Vec<String> {
@@ -471,6 +498,7 @@ impl App {
                 super::taxonomy_tree::TaxonomyTreeState::default(),
             ),
             report_scroll: 0,
+            report_visible_rows: std::cell::Cell::new(0),
             alerts: VecDeque::new(),
             stage_label: String::new(),
             stage_message: String::new(),

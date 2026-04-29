@@ -150,7 +150,7 @@ pub(super) fn render_scrolled_list<'a>(
         return;
     }
 
-    let mut scrollbar_state = ScrollbarState::new(item_count.max(1))
+    let mut scrollbar_state = ScrollbarState::new(max_scroll + 1)
         .position(scroll)
         .viewport_content_length(usize::from(inner.height));
     let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
