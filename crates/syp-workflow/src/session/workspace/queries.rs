@@ -8,7 +8,7 @@ use crate::{
 };
 
 use super::{
-    SESSION_TAXONOMY_PREVIEW_FILE,
+    LEGACY_SESSION_TREE_PREVIEW_FILE, SESSION_TAXONOMY_PREVIEW_FILE,
     paths::{LATEST_RUN_FILE, MANIFEST_FILE, resume_workspaces_root},
     store::read_json,
     types::{
@@ -53,7 +53,7 @@ impl RunWorkspace {
         let taxonomy_preview = if let Some(categories) = taxonomy.clone() {
             Some(SessionTaxonomyPreview { categories })
         } else {
-            self.load_artifact::<SessionTaxonomyPreview>(SESSION_TAXONOMY_PREVIEW_FILE)?
+            self.load_taxonomy_preview()?
         };
         let status = status_from_report(&run, report.as_ref());
 
@@ -75,6 +75,14 @@ impl RunWorkspace {
     fn inspect_status(&self, run: &RunSummary) -> SessionStatusSummary {
         let report = self.load_report().ok().flatten();
         status_from_report(run, report.as_ref())
+    }
+
+    fn load_taxonomy_preview(&self) -> Result<Option<SessionTaxonomyPreview>> {
+        self.load_artifact::<SessionTaxonomyPreview>(SESSION_TAXONOMY_PREVIEW_FILE)?
+            .map_or_else(
+                || self.load_artifact::<SessionTaxonomyPreview>(LEGACY_SESSION_TREE_PREVIEW_FILE),
+                |preview| Ok(Some(preview)),
+            )
     }
 
     fn summary(&self, is_latest: bool) -> RunSummary {

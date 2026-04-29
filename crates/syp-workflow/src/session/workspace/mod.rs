@@ -4,11 +4,11 @@ mod queries;
 mod store;
 mod types;
 
-pub(crate) use types::SESSION_TAXONOMY_PREVIEW_FILE;
 pub use types::{
     ExtractTextState, FilterSizeState, RunStage, RunSummary, RunWorkspace, SessionConfigSummary,
     SessionDetails, SessionStatusSummary, SessionTaxonomyPreview, StageFailure,
 };
+pub(crate) use types::{LEGACY_SESSION_TREE_PREVIEW_FILE, SESSION_TAXONOMY_PREVIEW_FILE};
 
 #[cfg(test)]
 mod tests {
@@ -18,8 +18,9 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        ExtractTextState, FilterSizeState, RunStage, RunWorkspace, SESSION_TAXONOMY_PREVIEW_FILE,
-        SessionConfigSummary, SessionStatusSummary, SessionTaxonomyPreview, StageFailure,
+        ExtractTextState, FilterSizeState, LEGACY_SESSION_TREE_PREVIEW_FILE, RunStage,
+        RunWorkspace, SESSION_TAXONOMY_PREVIEW_FILE, SessionConfigSummary, SessionStatusSummary,
+        SessionTaxonomyPreview, StageFailure,
     };
     use crate::config::{ApiKeySource, AppConfig};
     use crate::llm::LlmProvider;
@@ -476,6 +477,44 @@ mod tests {
                 },
             )
             .expect("save preview tree");
+
+        let details = workspace.inspect().expect("inspect run");
+
+        assert!(details.taxonomy.is_none());
+        assert_eq!(
+            details.taxonomy_preview.expect("preview tree").categories[0].name,
+            "Root: machine learning [2 papers]"
+        );
+    }
+
+    #[test]
+    fn inspect_run_loads_legacy_saved_tree_preview_when_taxonomy_stage_is_missing() {
+        let dir = tempdir().expect("tempdir");
+        let cache_root = dir.path().join("cache");
+        let cfg = sample_config();
+        let mut workspace = RunWorkspace::create_with_cache_root(dir.path(), &cache_root, &cfg)
+            .expect("create workspace");
+
+        workspace.mark_completed().expect("mark completed");
+        fs::write(
+            workspace.root_dir.join(LEGACY_SESSION_TREE_PREVIEW_FILE),
+            serde_json::json!({
+                "label": "Genre Tree",
+                "categories": [
+                    {
+                        "name": "Root: machine learning [2 papers]",
+                        "children": [
+                            {
+                                "name": "Cluster 1: graph learning [1 paper]",
+                                "children": []
+                            }
+                        ]
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("save legacy preview tree");
 
         let details = workspace.inspect().expect("inspect run");
 

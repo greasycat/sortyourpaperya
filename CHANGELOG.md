@@ -1,3 +1,4 @@
+- Load legacy embedding-assisted `session-tree-preview.json` artifacts as taxonomy previews so completed sessions created before the taxonomy rename still show their saved hierarchy.
 - Unify the Rust embedding-assisted hierarchy and pure-LLM output under the Taxonomy name, sharing the saved-session preview path and reusable TUI form helpers.
 - Render saved session Report previews with the bounded list scroller so the popup scrollbar reaches the final planned action and further page-down input stays clamped.
 - Clamp `syptui` Planned Actions scroll input to the rendered final page and align the scrollbar thumb with the last visible action row.

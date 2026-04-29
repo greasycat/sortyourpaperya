@@ -10,6 +10,7 @@ use crate::{
 };
 
 pub(crate) const SESSION_TAXONOMY_PREVIEW_FILE: &str = "session-taxonomy-preview.json";
+pub(crate) const LEGACY_SESSION_TREE_PREVIEW_FILE: &str = "session-tree-preview.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
