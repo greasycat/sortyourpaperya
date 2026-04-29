@@ -215,13 +215,6 @@ impl OperationDetail {
         }
     }
 
-    pub(super) fn tree(title: impl Into<String>, categories: Vec<CategoryTree>) -> Self {
-        Self::Tree {
-            title: title.into(),
-            categories,
-        }
-    }
-
     pub(super) fn tab_label(&self) -> &str {
         match self {
             Self::None => "Taxonomy",

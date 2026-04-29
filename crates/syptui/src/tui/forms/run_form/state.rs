@@ -14,57 +14,9 @@ use crate::{
 };
 
 use crate::tui::forms::{
-    ApiKeySourceMode, UiVerbosity, bool_label, cycle_placement_mode, cycle_provider,
-    cycle_taxonomy_mode, placement_mode_label, provider_label, taxonomy_mode_label,
+    ApiKeySourceMode, UiVerbosity, ValidationIssue, bool_label, cycle_placement_mode,
+    cycle_provider, cycle_taxonomy_mode, placement_mode_label, provider_label, taxonomy_mode_label,
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ValidationSeverity {
-    Info,
-    Warning,
-    Error,
-}
-
-impl ValidationSeverity {
-    pub(crate) fn rank(self) -> u8 {
-        match self {
-            Self::Info => 0,
-            Self::Warning => 1,
-            Self::Error => 2,
-        }
-    }
-
-    pub(crate) fn marker(self) -> char {
-        match self {
-            Self::Info => 'i',
-            Self::Warning => '~',
-            Self::Error => '!',
-        }
-    }
-
-    pub(crate) fn title(self) -> &'static str {
-        match self {
-            Self::Info => "Info",
-            Self::Warning => "Warning",
-            Self::Error => "Error",
-        }
-    }
-
-    pub(crate) fn color(self) -> ratatui::prelude::Color {
-        match self {
-            Self::Info => ratatui::prelude::Color::Cyan,
-            Self::Warning => ratatui::prelude::Color::Yellow,
-            Self::Error => ratatui::prelude::Color::Red,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ValidationIssue {
-    pub(crate) field: Option<usize>,
-    pub(crate) severity: ValidationSeverity,
-    pub(crate) message: String,
-}
 
 pub(crate) struct RunFormAnalysis {
     pub(crate) config: Option<AppConfig>,

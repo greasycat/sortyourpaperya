@@ -1,4 +1,4 @@
-//! Keyword-based genre tree generation over the reference clustering pipeline.
+//! Keyword-based taxonomy generation over the reference clustering pipeline.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -33,28 +33,28 @@ use crate::{
     testsets::{load_manifest_from_path, shared_cache_root},
 };
 
-pub const DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE: usize = 20;
-pub const DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER: usize = 12;
-pub const DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE: usize = 40;
-const DEFAULT_OUTPUT_SUBDIR: &str = "rust-genre-tree";
+pub const DEFAULT_REFERENCE_TAXONOMY_KEYWORD_BATCH_SIZE: usize = 20;
+pub const DEFAULT_REFERENCE_TAXONOMY_MAX_KEYWORDS_PER_PAPER: usize = 12;
+pub const DEFAULT_REFERENCE_TAXONOMY_MAX_CHILD_KEYWORDS_PER_MERGE_NODE: usize = 40;
+const DEFAULT_OUTPUT_SUBDIR: &str = "rust-taxonomy";
 const PAPER_KEYWORDS_FILE: &str = "paper_keywords.json";
-const GENRE_TREE_JSON_FILE: &str = "genre_tree.json";
-const GENRE_TREE_MD_FILE: &str = "genre_tree.md";
+const REFERENCE_TAXONOMY_JSON_FILE: &str = "taxonomy.json";
+const REFERENCE_TAXONOMY_MD_FILE: &str = "taxonomy.md";
 const MAX_JSON_ATTEMPTS: usize = 3;
 const MAX_SEMANTIC_ATTEMPTS: usize = 3;
 const MAX_SAMPLE_TITLES: usize = 5;
 const MAX_MARKDOWN_KEYWORD_COUNTS: usize = 10;
 
 #[derive(Debug, Clone)]
-pub struct ReferenceGenreTreeOptions {
+pub struct ReferenceTaxonomyOptions {
     pub embedding_provider: LlmProvider,
     pub embedding_model: String,
     pub embedding_base_url: Option<String>,
     pub embedding_api_key: Option<String>,
-    pub genre_provider: LlmProvider,
-    pub genre_model: String,
-    pub genre_base_url: Option<String>,
-    pub genre_api_key: Option<String>,
+    pub taxonomy_provider: LlmProvider,
+    pub taxonomy_model: String,
+    pub taxonomy_base_url: Option<String>,
+    pub taxonomy_api_key: Option<String>,
     pub extractor: ExtractorMode,
     pub pdf_extract_workers: usize,
     pub cluster_count: usize,
@@ -83,7 +83,7 @@ pub struct KeywordCount {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct GenreTreeNode {
+pub struct ReferenceTaxonomyNode {
     pub node_id: String,
     pub node_type: String,
     pub merge_height: f64,
@@ -94,15 +94,15 @@ pub struct GenreTreeNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flat_cluster_label: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub genre_keywords: Vec<String>,
+    pub taxonomy_keywords: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keyword_source_counts: Vec<KeywordCount>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub children: Vec<GenreTreeNode>,
+    pub children: Vec<ReferenceTaxonomyNode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReferenceGenreTreeReport {
+pub struct ReferenceTaxonomyReport {
     pub manifest_path: PathBuf,
     pub output_dir: PathBuf,
     pub paper_keywords_path: PathBuf,
@@ -111,8 +111,8 @@ pub struct ReferenceGenreTreeReport {
     pub set_id: String,
     pub embedding_provider: String,
     pub embedding_model: String,
-    pub genre_provider: String,
-    pub genre_model: String,
+    pub taxonomy_provider: String,
+    pub taxonomy_model: String,
     pub transform: String,
     pub umap_n_components: usize,
     pub umap_n_neighbors: usize,
@@ -134,22 +134,22 @@ pub struct ReferenceGenreTreeReport {
     #[serde(default)]
     pub embedding_computation: EmbeddingComputationSummary,
     pub embedding_usage: LlmUsageSummary,
-    pub paper_keyword_usage: LlmUsageSummary,
-    pub node_keyword_usage: LlmUsageSummary,
+    pub taxonomy_paper_keyword_usage: LlmUsageSummary,
+    pub taxonomy_node_keyword_usage: LlmUsageSummary,
     pub paper_keywords: Vec<PaperKeywordRecord>,
-    pub tree: GenreTreeNode,
+    pub tree: ReferenceTaxonomyNode,
 }
 
 #[derive(Debug, Clone)]
-struct ReferenceGenreTreeBuildArtifacts {
-    report: ReferenceGenreTreeReport,
+struct ReferenceTaxonomyBuildArtifacts {
+    report: ReferenceTaxonomyReport,
     prepared_papers: Vec<PreparedPaper>,
     extracted_papers: Vec<PaperText>,
 }
 
 #[derive(Debug, Clone)]
-pub struct ReferenceGenreCategorizationReport {
-    pub genre_tree: ReferenceGenreTreeReport,
+pub struct ReferenceTaxonomyCategorizationReport {
+    pub reference_taxonomy: ReferenceTaxonomyReport,
     pub destination_root: PathBuf,
     pub run_report: RunReport,
     pub moved_files: usize,
@@ -174,7 +174,7 @@ struct NodeKeywordResponse {
 #[derive(Debug, Deserialize)]
 struct NodeKeywordResponseEntry {
     node_id: String,
-    genre_keywords: Vec<String>,
+    taxonomy_keywords: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -195,48 +195,48 @@ struct NodeKeywordRequest {
     ranked_keywords: Vec<KeywordCount>,
 }
 
-/// Builds the Rust keyword-based genre tree over the reference clustering
+/// Builds the Rust keyword-based taxonomy over the reference clustering
 /// pipeline and writes JSON/Markdown inspection artifacts.
 ///
 /// # Errors
 /// Returns an error when reference clustering analysis fails, an LLM keyword
 /// request fails or validates incorrectly, or output artifacts cannot be
 /// written.
-pub async fn build_reference_genre_tree(
+pub async fn build_reference_taxonomy(
     manifest_path: &Path,
-    options: &ReferenceGenreTreeOptions,
+    options: &ReferenceTaxonomyOptions,
     verbosity: Verbosity,
-) -> Result<ReferenceGenreTreeReport> {
+) -> Result<ReferenceTaxonomyReport> {
     Ok(
-        build_reference_genre_tree_artifacts(manifest_path, options, verbosity)
+        build_reference_taxonomy_artifacts(manifest_path, options, verbosity)
             .await?
             .report,
     )
 }
 
-/// Builds the Rust keyword-based genre tree and converts the visible hierarchy
+/// Builds the Rust keyword-based taxonomy and converts the visible hierarchy
 /// into move actions rooted at `destination_root`.
 ///
 /// # Errors
-/// Returns an error when genre-tree construction fails, the visible tree cannot
+/// Returns an error when taxonomy construction fails, the visible tree cannot
 /// be converted into deterministic destinations, or apply mode fails while
 /// executing the generated plan.
-pub async fn build_reference_genre_categorization(
+pub async fn build_reference_taxonomy_categorization(
     manifest_path: &Path,
-    options: &ReferenceGenreTreeOptions,
+    options: &ReferenceTaxonomyOptions,
     destination_root: &Path,
     dry_run: bool,
     verbosity: Verbosity,
-) -> Result<ReferenceGenreCategorizationReport> {
-    let artifacts = build_reference_genre_tree_artifacts(manifest_path, options, verbosity).await?;
-    let actions = build_move_actions_from_genre_tree(
+) -> Result<ReferenceTaxonomyCategorizationReport> {
+    let artifacts = build_reference_taxonomy_artifacts(manifest_path, options, verbosity).await?;
+    let actions = build_move_actions_from_reference_taxonomy(
         destination_root,
         &artifacts.prepared_papers,
         &artifacts.extracted_papers,
         &artifacts.report.tree,
     )?;
     let moved_files = execute_plan(&actions, dry_run, verbosity)?;
-    let run_report = build_genre_move_report(
+    let run_report = build_taxonomy_move_report(
         artifacts.report.paper_count,
         actions,
         dry_run,
@@ -244,19 +244,19 @@ pub async fn build_reference_genre_categorization(
         artifacts.report.embedding_computation.chunk_count,
     );
 
-    Ok(ReferenceGenreCategorizationReport {
-        genre_tree: artifacts.report,
+    Ok(ReferenceTaxonomyCategorizationReport {
+        reference_taxonomy: artifacts.report,
         destination_root: destination_root.to_path_buf(),
         run_report,
         moved_files,
     })
 }
 
-async fn build_reference_genre_tree_artifacts(
+async fn build_reference_taxonomy_artifacts(
     manifest_path: &Path,
-    options: &ReferenceGenreTreeOptions,
+    options: &ReferenceTaxonomyOptions,
     verbosity: Verbosity,
-) -> Result<ReferenceGenreTreeBuildArtifacts> {
+) -> Result<ReferenceTaxonomyBuildArtifacts> {
     if options.pdf_extract_workers == 0 {
         return Err(AppError::Validation(
             "pdf_extract_workers must be greater than 0".to_string(),
@@ -306,21 +306,21 @@ async fn build_reference_genre_tree_artifacts(
     .await?;
 
     let client = build_client(&ChatConfig {
-        provider: options.genre_provider,
-        model: options.genre_model.clone(),
-        base_url: options.genre_base_url.clone(),
-        api_key: options.genre_api_key.clone(),
+        provider: options.taxonomy_provider,
+        model: options.taxonomy_model.clone(),
+        base_url: options.taxonomy_base_url.clone(),
+        api_key: options.taxonomy_api_key.clone(),
     })?;
 
     verbosity.stage_line(
-        "reference-genre",
+        "reference-taxonomy",
         format!(
             "extracting paper keywords for {} paper(s) in batch(es) of {}",
             cluster_artifacts.prepared_papers.len(),
             options.paper_keyword_batch_size
         ),
     );
-    let (paper_keywords, paper_keyword_usage) = extract_paper_keywords(
+    let (paper_keywords, taxonomy_paper_keyword_usage) = extract_paper_keywords(
         client.as_ref(),
         &cluster_artifacts.prepared_papers,
         &cluster_artifacts.extracted_papers,
@@ -335,13 +335,13 @@ async fn build_reference_genre_tree_artifacts(
         .collect::<HashMap<_, _>>();
 
     verbosity.stage_line(
-        "reference-genre",
+        "reference-taxonomy",
         format!(
             "building keyword hierarchy from {} flat cluster(s)",
             cluster_artifacts.report.cluster_count
         ),
     );
-    let mut tree = build_keyword_genre_tree(
+    let mut tree = build_keyword_reference_taxonomy(
         &cluster_artifacts.prepared_papers,
         &cluster_artifacts.reduced_embeddings,
         &cluster_artifacts.nodes,
@@ -349,13 +349,13 @@ async fn build_reference_genre_tree_artifacts(
         cluster_artifacts.root_label,
     )?;
     verbosity.stage_line(
-        "reference-genre",
+        "reference-taxonomy",
         format!(
             "summarizing keyword hierarchy across {} tree level(s)",
             tree.tree_level
         ),
     );
-    let node_keyword_usage = annotate_keyword_genre_tree(
+    let taxonomy_node_keyword_usage = annotate_keyword_reference_taxonomy(
         client.as_ref(),
         &mut tree,
         &paper_keywords_by_id,
@@ -367,17 +367,17 @@ async fn build_reference_genre_tree_artifacts(
     let mut rendered_tree = truncate_tree_for_depth(&tree, options.merge_depth);
     assign_tree_levels(&mut rendered_tree);
 
-    let report = ReferenceGenreTreeReport {
+    let report = ReferenceTaxonomyReport {
         manifest_path: manifest_path.to_path_buf(),
         output_dir: output_dir.clone(),
         paper_keywords_path: output_dir.join(PAPER_KEYWORDS_FILE),
-        json_path: output_dir.join(GENRE_TREE_JSON_FILE),
-        markdown_path: output_dir.join(GENRE_TREE_MD_FILE),
+        json_path: output_dir.join(REFERENCE_TAXONOMY_JSON_FILE),
+        markdown_path: output_dir.join(REFERENCE_TAXONOMY_MD_FILE),
         set_id: cluster_artifacts.report.set_id.clone(),
         embedding_provider: cluster_artifacts.report.provider.clone(),
         embedding_model: cluster_artifacts.report.model.clone(),
-        genre_provider: provider_name(options.genre_provider).to_string(),
-        genre_model: options.genre_model.clone(),
+        taxonomy_provider: provider_name(options.taxonomy_provider).to_string(),
+        taxonomy_model: options.taxonomy_model.clone(),
         transform: cluster_artifacts.report.transform.clone(),
         umap_n_components: options.umap_n_components,
         umap_n_neighbors: options.umap_n_neighbors,
@@ -397,21 +397,21 @@ async fn build_reference_genre_tree_artifacts(
         max_child_keywords_per_merge_node: options.max_child_keywords_per_merge_node,
         embedding_computation: cluster_artifacts.report.embedding_computation.clone(),
         embedding_usage: cluster_artifacts.report.embedding_usage.clone(),
-        paper_keyword_usage,
-        node_keyword_usage,
+        taxonomy_paper_keyword_usage,
+        taxonomy_node_keyword_usage,
         paper_keywords,
         tree: rendered_tree,
     };
 
     verbosity.stage_line(
-        "reference-genre",
+        "reference-taxonomy",
         format!(
-            "writing keyword genre artifacts to {}",
+            "writing keyword taxonomy artifacts to {}",
             report.output_dir.display()
         ),
     );
     write_report_artifacts(&report, verbosity)?;
-    Ok(ReferenceGenreTreeBuildArtifacts {
+    Ok(ReferenceTaxonomyBuildArtifacts {
         report,
         prepared_papers: cluster_artifacts.prepared_papers,
         extracted_papers: cluster_artifacts.extracted_papers,
@@ -436,7 +436,7 @@ async fn extract_paper_keywords(
     for (batch_index, batch) in requests.chunks(batch_size).enumerate() {
         check_for_abort()?;
         verbosity.stage_line(
-            "reference-genre",
+            "reference-taxonomy",
             format!(
                 "paper keyword batch {}/{} ({} paper(s))",
                 batch_index + 1,
@@ -522,7 +522,7 @@ async fn request_paper_keywords(
                 }
                 usage.record_call(&response.metrics);
                 verbosity.warn_line(
-                    "reference-genre",
+                    "reference-taxonomy",
                     format!(
                         "paper keyword retry {}/{}: {}",
                         attempt + 1,
@@ -632,13 +632,13 @@ fn validate_paper_keyword_response(
         .collect()
 }
 
-fn build_keyword_genre_tree(
+fn build_keyword_reference_taxonomy(
     papers: &[PreparedPaper],
     reduced_embeddings: &[Vec<f64>],
     nodes: &HashMap<usize, crate::papers::cluster::WorkingNode>,
     frontier_labels: &[usize],
     root_label: usize,
-) -> Result<GenreTreeNode> {
+) -> Result<ReferenceTaxonomyNode> {
     let cluster_label_map = frontier_labels
         .iter()
         .enumerate()
@@ -663,14 +663,14 @@ fn build_keyword_tree_node(
     papers: &[PreparedPaper],
     reduced_embeddings: &[Vec<f64>],
     is_root: bool,
-) -> Result<GenreTreeNode> {
+) -> Result<ReferenceTaxonomyNode> {
     let node = nodes.get(&label).ok_or_else(|| {
         AppError::Execution(format!(
-            "missing dendrogram node {label} while building genre tree"
+            "missing dendrogram node {label} while building taxonomy"
         ))
     })?;
     if let Some(cluster_id) = cluster_label_map.get(&label).copied() {
-        return Ok(GenreTreeNode {
+        return Ok(ReferenceTaxonomyNode {
             node_id: format!("cluster-{cluster_id}"),
             node_type: "cluster".to_string(),
             merge_height: node.height,
@@ -679,7 +679,7 @@ fn build_keyword_tree_node(
             paper_ids: paper_ids_for_indices(&node.leaf_indices, papers),
             representative_titles: representative_titles(node, papers, reduced_embeddings),
             flat_cluster_label: Some(cluster_id),
-            genre_keywords: Vec::new(),
+            taxonomy_keywords: Vec::new(),
             keyword_source_counts: Vec::new(),
             children: Vec::new(),
         });
@@ -713,7 +713,7 @@ fn build_keyword_tree_node(
             .then_with(|| left.node_id.cmp(&right.node_id))
     });
 
-    Ok(GenreTreeNode {
+    Ok(ReferenceTaxonomyNode {
         node_id: if is_root {
             "root".to_string()
         } else {
@@ -730,13 +730,13 @@ fn build_keyword_tree_node(
         paper_ids: paper_ids_for_indices(&node.leaf_indices, papers),
         representative_titles: representative_titles(node, papers, reduced_embeddings),
         flat_cluster_label: None,
-        genre_keywords: Vec::new(),
+        taxonomy_keywords: Vec::new(),
         keyword_source_counts: Vec::new(),
         children,
     })
 }
 
-fn assign_tree_levels(node: &mut GenreTreeNode) -> usize {
+fn assign_tree_levels(node: &mut ReferenceTaxonomyNode) -> usize {
     if node.children.is_empty() {
         node.tree_level = 1;
         return 1;
@@ -752,9 +752,9 @@ fn assign_tree_levels(node: &mut GenreTreeNode) -> usize {
     node.tree_level
 }
 
-async fn annotate_keyword_genre_tree(
+async fn annotate_keyword_reference_taxonomy(
     client: &dyn LlmClient,
-    root: &mut GenreTreeNode,
+    root: &mut ReferenceTaxonomyNode,
     paper_keywords_by_id: &HashMap<String, Vec<String>>,
     max_child_keywords_per_merge_node: usize,
     verbosity: Verbosity,
@@ -778,7 +778,7 @@ async fn annotate_keyword_genre_tree(
             continue;
         }
         verbosity.stage_line(
-            "reference-genre",
+            "reference-taxonomy",
             format!(
                 "merge keyword level {}/{} ({} node(s))",
                 tree_level,
@@ -803,7 +803,7 @@ async fn annotate_keyword_genre_tree(
 }
 
 fn collect_node_requests_for_level(
-    node: &GenreTreeNode,
+    node: &ReferenceTaxonomyNode,
     target_level: usize,
     paper_keywords_by_id: &HashMap<String, Vec<String>>,
     max_child_keywords_per_merge_node: usize,
@@ -842,7 +842,7 @@ fn collect_node_requests_for_level(
 }
 
 fn node_input_keyword_counts(
-    node: &GenreTreeNode,
+    node: &ReferenceTaxonomyNode,
     paper_keywords_by_id: &HashMap<String, Vec<String>>,
 ) -> Result<Vec<KeywordCount>> {
     let mut counts = BTreeMap::<String, usize>::new();
@@ -860,7 +860,7 @@ fn node_input_keyword_counts(
         }
     } else {
         for child in &node.children {
-            for keyword in &child.genre_keywords {
+            for keyword in &child.taxonomy_keywords {
                 *counts.entry(keyword.clone()).or_default() += 1;
             }
         }
@@ -911,7 +911,7 @@ async fn request_node_keywords(
                 }
                 usage.record_call(&response.metrics);
                 verbosity.warn_line(
-                    "reference-genre",
+                    "reference-taxonomy",
                     format!(
                         "node keyword retry {}/{} on tree level {}: {}",
                         attempt + 1,
@@ -951,7 +951,7 @@ fn build_node_keyword_prompt(tree_level: usize, batch: &[NodeKeywordRequest]) ->
         })
         .collect::<Vec<_>>();
     Ok(format!(
-        "Return JSON with this exact schema:\n{{\"nodes\":[{{\"node_id\":\"...\",\"genre_keywords\":[\"...\"]}}]}}\nRules:\n- Return exactly {} node entries\n- Include every node_id exactly once\n- Produce the shortest keyword list that still captures the node\n- Keywords must be concise technical noun phrases, not sentences\n- Never return an empty keyword list\n- Use only the ranked keyword evidence provided for each node\n- No markdown\n\nSummarize tree level {}.\n\nnodes:\n{}",
+        "Return JSON with this exact schema:\n{{\"nodes\":[{{\"node_id\":\"...\",\"taxonomy_keywords\":[\"...\"]}}]}}\nRules:\n- Return exactly {} node entries\n- Include every node_id exactly once\n- Produce the shortest keyword list that still captures the node\n- Keywords must be concise technical noun phrases, not sentences\n- Never return an empty keyword list\n- Use only the ranked keyword evidence provided for each node\n- No markdown\n\nSummarize tree level {}.\n\nnodes:\n{}",
         batch.len(),
         tree_level,
         serde_json::to_string_pretty(&nodes).map_err(AppError::from)?
@@ -990,7 +990,7 @@ fn validate_node_keyword_response(
                 node.node_id
             )));
         }
-        let keywords = normalize_keywords(&node.genre_keywords)?;
+        let keywords = normalize_keywords(&node.taxonomy_keywords)?;
         if keywords.is_empty() {
             return Err(AppError::Validation(format!(
                 "node keyword response for '{}' was empty after normalization",
@@ -1012,12 +1012,12 @@ fn validate_node_keyword_response(
 }
 
 fn apply_node_keywords(
-    node: &mut GenreTreeNode,
+    node: &mut ReferenceTaxonomyNode,
     keywords_by_node_id: &HashMap<String, Vec<String>>,
     source_counts_by_node_id: &HashMap<String, Vec<KeywordCount>>,
 ) {
     if let Some(keywords) = keywords_by_node_id.get(&node.node_id) {
-        node.genre_keywords.clone_from(keywords);
+        node.taxonomy_keywords.clone_from(keywords);
     }
     if let Some(source_counts) = source_counts_by_node_id.get(&node.node_id) {
         node.keyword_source_counts = source_counts.clone();
@@ -1027,17 +1027,17 @@ fn apply_node_keywords(
     }
 }
 
-fn write_report_artifacts(report: &ReferenceGenreTreeReport, verbosity: Verbosity) -> Result<()> {
+fn write_report_artifacts(report: &ReferenceTaxonomyReport, verbosity: Verbosity) -> Result<()> {
     verbosity.stage_line(
-        "reference-genre",
+        "reference-taxonomy",
         format!(
-            "writing genre tree artifacts to {}",
+            "writing taxonomy artifacts to {}",
             report.output_dir.display()
         ),
     );
     let paper_keywords_payload = json!({
-        "provider": report.genre_provider,
-        "model": report.genre_model,
+        "provider": report.taxonomy_provider,
+        "model": report.taxonomy_model,
         "papers": report.paper_keywords,
     });
     fs::write(
@@ -1052,16 +1052,16 @@ fn write_report_artifacts(report: &ReferenceGenreTreeReport, verbosity: Verbosit
     Ok(())
 }
 
-fn render_report_markdown(report: &ReferenceGenreTreeReport) -> String {
+fn render_report_markdown(report: &ReferenceTaxonomyReport) -> String {
     let mut lines = vec![
-        "# Rust Keyword Genre Tree".to_string(),
+        "# Rust Keyword Taxonomy".to_string(),
         String::new(),
         format!("- Manifest: `{}`", report.manifest_path.display()),
         format!("- Test set: `{}`", report.set_id),
         format!("- Embedding provider: `{}`", report.embedding_provider),
         format!("- Embedding model: `{}`", report.embedding_model),
-        format!("- Genre provider: `{}`", report.genre_provider),
-        format!("- Genre model: `{}`", report.genre_model),
+        format!("- Taxonomy provider: `{}`", report.taxonomy_provider),
+        format!("- Taxonomy model: `{}`", report.taxonomy_model),
         format!("- Transform: `{}`", report.transform),
         format!(
             "- UMAP: {} component(s), {} neighbor(s)",
@@ -1096,7 +1096,7 @@ fn render_report_markdown(report: &ReferenceGenreTreeReport) -> String {
         format!("- Full tree levels: {}", report.full_tree_level_count),
         format!("- Tree levels: {}", report.tree_level_count),
         String::new(),
-        "## Genre Tree".to_string(),
+        "## Taxonomy".to_string(),
         String::new(),
     ];
     append_tree_lines(&mut lines, &report.tree, 0);
@@ -1104,16 +1104,16 @@ fn render_report_markdown(report: &ReferenceGenreTreeReport) -> String {
     lines.join("\n")
 }
 
-fn append_tree_lines(lines: &mut Vec<String>, node: &GenreTreeNode, depth: usize) {
+fn append_tree_lines(lines: &mut Vec<String>, node: &ReferenceTaxonomyNode, depth: usize) {
     let indent = "  ".repeat(depth);
     let label = match node.node_type.as_str() {
-        "root" => format!("Root: {}", render_genre_keywords(node)),
+        "root" => format!("Root: {}", render_taxonomy_keywords(node)),
         "cluster" => format!(
             "Cluster {}: {}",
             node.flat_cluster_label.unwrap_or_default(),
-            render_genre_keywords(node)
+            render_taxonomy_keywords(node)
         ),
-        _ => format!("Merge {}: {}", node.node_id, render_genre_keywords(node)),
+        _ => format!("Merge {}: {}", node.node_id, render_taxonomy_keywords(node)),
     };
     lines.push(format!(
         "{indent}- {label} [{} paper(s), level {}, height {:.4}]",
@@ -1140,15 +1140,18 @@ fn append_tree_lines(lines: &mut Vec<String>, node: &GenreTreeNode, depth: usize
     }
 }
 
-fn truncate_tree_for_depth(node: &GenreTreeNode, merge_depth: Option<usize>) -> GenreTreeNode {
+fn truncate_tree_for_depth(
+    node: &ReferenceTaxonomyNode,
+    merge_depth: Option<usize>,
+) -> ReferenceTaxonomyNode {
     truncate_tree_for_depth_from(node, 0, merge_depth)
 }
 
 fn truncate_tree_for_depth_from(
-    node: &GenreTreeNode,
+    node: &ReferenceTaxonomyNode,
     current_depth: usize,
     merge_depth: Option<usize>,
-) -> GenreTreeNode {
+) -> ReferenceTaxonomyNode {
     let mut truncated = node.clone();
     if merge_depth.is_some_and(|limit| current_depth >= limit) {
         truncated.children.clear();
@@ -1163,7 +1166,7 @@ fn truncate_tree_for_depth_from(
     truncated
 }
 
-fn build_genre_move_report(
+fn build_taxonomy_move_report(
     paper_count: usize,
     actions: Vec<crate::report::PlanAction>,
     dry_run: bool,
@@ -1185,11 +1188,11 @@ fn build_genre_move_report(
     report
 }
 
-fn build_move_actions_from_genre_tree(
+fn build_move_actions_from_reference_taxonomy(
     output_root: &Path,
     prepared_papers: &[PreparedPaper],
     papers: &[PaperText],
-    tree: &GenreTreeNode,
+    tree: &ReferenceTaxonomyNode,
 ) -> Result<Vec<crate::report::PlanAction>> {
     let mut relative_targets_by_paper_id = HashMap::<String, String>::new();
     collect_visible_targets(tree, &[], &mut relative_targets_by_paper_id)?;
@@ -1200,7 +1203,7 @@ fn build_move_actions_from_genre_tree(
             .remove(&paper.paper_id)
             .ok_or_else(|| {
                 AppError::Validation(format!(
-                    "genre tree is missing a visible destination for paper '{}'",
+                    "taxonomy is missing a visible destination for paper '{}'",
                     paper.paper_id
                 ))
             })?;
@@ -1209,7 +1212,7 @@ fn build_move_actions_from_genre_tree(
 
     if let Some((paper_id, _)) = relative_targets_by_paper_id.into_iter().next() {
         return Err(AppError::Validation(format!(
-            "genre tree produced a destination for unknown paper '{}'",
+            "taxonomy produced a destination for unknown paper '{}'",
             paper_id
         )));
     }
@@ -1222,7 +1225,7 @@ fn build_move_actions_from_genre_tree(
 }
 
 fn collect_visible_targets(
-    node: &GenreTreeNode,
+    node: &ReferenceTaxonomyNode,
     parent_segments: &[String],
     assignments: &mut HashMap<String, String>,
 ) -> Result<HashSet<String>> {
@@ -1266,7 +1269,7 @@ fn assign_visible_target(
     if let Some(existing) = assignments.get(paper_id) {
         if existing != relative_path {
             return Err(AppError::Validation(format!(
-                "paper '{}' was assigned to multiple visible genre paths ('{}' and '{}')",
+                "paper '{}' was assigned to multiple visible taxonomy paths ('{}' and '{}')",
                 paper_id, existing, relative_path
             )));
         }
@@ -1279,7 +1282,7 @@ fn assign_visible_target(
 
 fn disambiguated_child_paths(
     parent_segments: &[String],
-    children: &[GenreTreeNode],
+    children: &[ReferenceTaxonomyNode],
 ) -> Vec<Vec<String>> {
     let mut paths = children
         .iter()
@@ -1324,9 +1327,9 @@ fn joined_relative_path(segments: &[String]) -> String {
     }
 }
 
-fn node_folder_segment(node: &GenreTreeNode) -> String {
+fn node_folder_segment(node: &ReferenceTaxonomyNode) -> String {
     let mut parts = node
-        .genre_keywords
+        .taxonomy_keywords
         .iter()
         .map(|keyword| slugify_path_segment(keyword))
         .filter(|part| !part.is_empty())
@@ -1345,16 +1348,16 @@ fn node_folder_segment(node: &GenreTreeNode) -> String {
     }
 }
 
-fn render_genre_keywords(node: &GenreTreeNode) -> String {
-    if node.genre_keywords.is_empty() {
+fn render_taxonomy_keywords(node: &ReferenceTaxonomyNode) -> String {
+    if node.taxonomy_keywords.is_empty() {
         "(unlabeled)".to_string()
     } else {
-        node.genre_keywords.join(", ")
+        node.taxonomy_keywords.join(", ")
     }
 }
 
 #[must_use]
-pub fn preview_category_tree(node: &GenreTreeNode) -> CategoryTree {
+pub fn preview_category_tree(node: &ReferenceTaxonomyNode) -> CategoryTree {
     let mut children = node
         .children
         .iter()
@@ -1373,18 +1376,18 @@ pub fn preview_category_tree(node: &GenreTreeNode) -> CategoryTree {
     }
 
     CategoryTree {
-        name: preview_tree_label(node),
+        name: taxonomy_preview_label(node),
         children,
     }
 }
 
-fn preview_tree_label(node: &GenreTreeNode) -> String {
+fn taxonomy_preview_label(node: &ReferenceTaxonomyNode) -> String {
     let paper_label = if node.paper_count == 1 {
         "1 paper".to_string()
     } else {
         format!("{} papers", node.paper_count)
     };
-    let keyword_label = if node.genre_keywords.is_empty() {
+    let keyword_label = if node.taxonomy_keywords.is_empty() {
         match node.node_type.as_str() {
             "root" => "Root".to_string(),
             "flat-cluster" => format!("Cluster {}", node.flat_cluster_label.unwrap_or_default()),
@@ -1394,12 +1397,12 @@ fn preview_tree_label(node: &GenreTreeNode) -> String {
         format!(
             "Cluster {}: {}",
             node.flat_cluster_label.unwrap_or_default(),
-            node.genre_keywords.join(", ")
+            node.taxonomy_keywords.join(", ")
         )
     } else if node.node_type == "root" {
-        format!("Root: {}", node.genre_keywords.join(", "))
+        format!("Root: {}", node.taxonomy_keywords.join(", "))
     } else {
-        node.genre_keywords.join(", ")
+        node.taxonomy_keywords.join(", ")
     };
     format!("{keyword_label} [{paper_label}]")
 }
@@ -1540,12 +1543,12 @@ fn node_keyword_response_schema() -> JsonResponseSchema {
                         "type": "object",
                         "properties": {
                             "node_id": {"type": "string"},
-                            "genre_keywords": {
+                            "taxonomy_keywords": {
                                 "type": "array",
                                 "items": {"type": "string"}
                             }
                         },
-                        "required": ["node_id", "genre_keywords"],
+                        "required": ["node_id", "taxonomy_keywords"],
                         "additionalProperties": false
                     }
                 }
@@ -1634,7 +1637,7 @@ fn section_heading_regex() -> &'static Regex {
     })
 }
 
-fn default_output_dir(set_id: &str, options: &ReferenceGenreTreeOptions) -> Result<PathBuf> {
+fn default_output_dir(set_id: &str, options: &ReferenceTaxonomyOptions) -> Result<PathBuf> {
     Ok(shared_cache_root()?
         .join(set_id)
         .join(DEFAULT_OUTPUT_SUBDIR)
@@ -1670,9 +1673,9 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        EmbeddingComputationSummary, GenreTreeNode, KeywordCount, NodeKeywordRequest,
-        NodeKeywordResponseEntry, PaperKeywordRequest, PaperKeywordResponseEntry, PreparedPaper,
-        assign_tree_levels, build_move_actions_from_genre_tree, extract_abstract_text,
+        EmbeddingComputationSummary, KeywordCount, NodeKeywordRequest, NodeKeywordResponseEntry,
+        PaperKeywordRequest, PaperKeywordResponseEntry, PreparedPaper, ReferenceTaxonomyNode,
+        assign_tree_levels, build_move_actions_from_reference_taxonomy, extract_abstract_text,
         normalize_keywords, render_report_markdown, validate_node_keyword_response,
         validate_paper_keyword_response,
     };
@@ -1699,7 +1702,7 @@ mod tests {
 
     #[test]
     fn assigns_tree_levels_bottom_up() {
-        let mut node = GenreTreeNode {
+        let mut node = ReferenceTaxonomyNode {
             node_id: "root".to_string(),
             node_type: "root".to_string(),
             merge_height: 1.0,
@@ -1708,10 +1711,10 @@ mod tests {
             paper_ids: Vec::new(),
             representative_titles: Vec::new(),
             flat_cluster_label: None,
-            genre_keywords: Vec::new(),
+            taxonomy_keywords: Vec::new(),
             keyword_source_counts: Vec::new(),
             children: vec![
-                GenreTreeNode {
+                ReferenceTaxonomyNode {
                     node_id: "cluster-1".to_string(),
                     node_type: "cluster".to_string(),
                     merge_height: 0.0,
@@ -1720,11 +1723,11 @@ mod tests {
                     paper_ids: Vec::new(),
                     representative_titles: Vec::new(),
                     flat_cluster_label: Some(1),
-                    genre_keywords: Vec::new(),
+                    taxonomy_keywords: Vec::new(),
                     keyword_source_counts: Vec::new(),
                     children: Vec::new(),
                 },
-                GenreTreeNode {
+                ReferenceTaxonomyNode {
                     node_id: "merge-9".to_string(),
                     node_type: "merge".to_string(),
                     merge_height: 0.5,
@@ -1733,9 +1736,9 @@ mod tests {
                     paper_ids: Vec::new(),
                     representative_titles: Vec::new(),
                     flat_cluster_label: None,
-                    genre_keywords: Vec::new(),
+                    taxonomy_keywords: Vec::new(),
                     keyword_source_counts: Vec::new(),
-                    children: vec![GenreTreeNode {
+                    children: vec![ReferenceTaxonomyNode {
                         node_id: "cluster-2".to_string(),
                         node_type: "cluster".to_string(),
                         merge_height: 0.0,
@@ -1744,7 +1747,7 @@ mod tests {
                         paper_ids: Vec::new(),
                         representative_titles: Vec::new(),
                         flat_cluster_label: Some(2),
-                        genre_keywords: Vec::new(),
+                        taxonomy_keywords: Vec::new(),
                         keyword_source_counts: Vec::new(),
                         children: Vec::new(),
                     }],
@@ -1806,7 +1809,7 @@ mod tests {
         }];
         let response = vec![NodeKeywordResponseEntry {
             node_id: "cluster-99".to_string(),
-            genre_keywords: vec!["graph learning".to_string()],
+            taxonomy_keywords: vec!["graph learning".to_string()],
         }];
         let err = validate_node_keyword_response(&response, &batch).expect_err("unknown ids fail");
         assert!(err.to_string().contains("unknown node_id"));
@@ -1824,18 +1827,18 @@ mod tests {
     }
 
     #[test]
-    fn markdown_render_includes_genre_keywords() {
-        let report = super::ReferenceGenreTreeReport {
+    fn markdown_render_includes_taxonomy_keywords() {
+        let report = super::ReferenceTaxonomyReport {
             manifest_path: PathBuf::from("assets/testsets/demo.toml"),
             output_dir: PathBuf::from("/tmp/out"),
             paper_keywords_path: PathBuf::from("/tmp/out/paper_keywords.json"),
-            json_path: PathBuf::from("/tmp/out/genre_tree.json"),
-            markdown_path: PathBuf::from("/tmp/out/genre_tree.md"),
+            json_path: PathBuf::from("/tmp/out/taxonomy.json"),
+            markdown_path: PathBuf::from("/tmp/out/taxonomy.md"),
             set_id: "demo".to_string(),
             embedding_provider: "openai".to_string(),
             embedding_model: "text-embedding-3-large".to_string(),
-            genre_provider: "openai".to_string(),
-            genre_model: "gpt-4o-mini".to_string(),
+            taxonomy_provider: "openai".to_string(),
+            taxonomy_model: "gpt-4o-mini".to_string(),
             transform: "fast-umap-10".to_string(),
             umap_n_components: 10,
             umap_n_neighbors: 10,
@@ -1859,10 +1862,10 @@ mod tests {
                 chunk_count: 7,
             },
             embedding_usage: LlmUsageSummary::default(),
-            paper_keyword_usage: LlmUsageSummary::default(),
-            node_keyword_usage: LlmUsageSummary::default(),
+            taxonomy_paper_keyword_usage: LlmUsageSummary::default(),
+            taxonomy_node_keyword_usage: LlmUsageSummary::default(),
             paper_keywords: Vec::new(),
-            tree: GenreTreeNode {
+            tree: ReferenceTaxonomyNode {
                 node_id: "root".to_string(),
                 node_type: "root".to_string(),
                 merge_height: 1.0,
@@ -1871,7 +1874,7 @@ mod tests {
                 paper_ids: Vec::new(),
                 representative_titles: vec!["Paper A".to_string()],
                 flat_cluster_label: None,
-                genre_keywords: vec!["machine learning".to_string()],
+                taxonomy_keywords: vec!["machine learning".to_string()],
                 keyword_source_counts: vec![KeywordCount {
                     keyword: "graph learning".to_string(),
                     count: 2,
@@ -1886,7 +1889,7 @@ mod tests {
     }
 
     #[test]
-    fn move_actions_follow_deepest_visible_genre_path() {
+    fn move_actions_follow_deepest_visible_taxonomy_path() {
         let dir = tempdir().expect("tempdir");
         let output_root = dir.path().join("sorted");
         let prepared = vec![
@@ -1899,7 +1902,7 @@ mod tests {
             paper_text("file-2", dir.path().join("p2.pdf")),
             paper_text("file-3", dir.path().join("p3.pdf")),
         ];
-        let tree = GenreTreeNode {
+        let tree = ReferenceTaxonomyNode {
             node_id: "root".to_string(),
             node_type: "root".to_string(),
             merge_height: 1.0,
@@ -1912,10 +1915,10 @@ mod tests {
             ],
             representative_titles: Vec::new(),
             flat_cluster_label: None,
-            genre_keywords: vec!["all papers".to_string()],
+            taxonomy_keywords: vec!["all papers".to_string()],
             keyword_source_counts: Vec::new(),
             children: vec![
-                GenreTreeNode {
+                ReferenceTaxonomyNode {
                     node_id: "merge-10".to_string(),
                     node_type: "merge".to_string(),
                     merge_height: 0.7,
@@ -1924,10 +1927,10 @@ mod tests {
                     paper_ids: vec!["paper-1".to_string(), "paper-2".to_string()],
                     representative_titles: Vec::new(),
                     flat_cluster_label: None,
-                    genre_keywords: vec!["machine learning".to_string()],
+                    taxonomy_keywords: vec!["machine learning".to_string()],
                     keyword_source_counts: Vec::new(),
                     children: vec![
-                        GenreTreeNode {
+                        ReferenceTaxonomyNode {
                             node_id: "cluster-1".to_string(),
                             node_type: "cluster".to_string(),
                             merge_height: 0.0,
@@ -1936,11 +1939,11 @@ mod tests {
                             paper_ids: vec!["paper-1".to_string()],
                             representative_titles: Vec::new(),
                             flat_cluster_label: Some(1),
-                            genre_keywords: vec!["graph learning".to_string()],
+                            taxonomy_keywords: vec!["graph learning".to_string()],
                             keyword_source_counts: Vec::new(),
                             children: Vec::new(),
                         },
-                        GenreTreeNode {
+                        ReferenceTaxonomyNode {
                             node_id: "cluster-2".to_string(),
                             node_type: "cluster".to_string(),
                             merge_height: 0.0,
@@ -1949,13 +1952,13 @@ mod tests {
                             paper_ids: vec!["paper-2".to_string()],
                             representative_titles: Vec::new(),
                             flat_cluster_label: Some(2),
-                            genre_keywords: vec!["computer vision".to_string()],
+                            taxonomy_keywords: vec!["computer vision".to_string()],
                             keyword_source_counts: Vec::new(),
                             children: Vec::new(),
                         },
                     ],
                 },
-                GenreTreeNode {
+                ReferenceTaxonomyNode {
                     node_id: "cluster-3".to_string(),
                     node_type: "cluster".to_string(),
                     merge_height: 0.0,
@@ -1964,15 +1967,16 @@ mod tests {
                     paper_ids: vec!["paper-3".to_string()],
                     representative_titles: Vec::new(),
                     flat_cluster_label: Some(3),
-                    genre_keywords: vec!["physics".to_string()],
+                    taxonomy_keywords: vec!["physics".to_string()],
                     keyword_source_counts: Vec::new(),
                     children: Vec::new(),
                 },
             ],
         };
 
-        let actions = build_move_actions_from_genre_tree(&output_root, &prepared, &papers, &tree)
-            .expect("genre move plan");
+        let actions =
+            build_move_actions_from_reference_taxonomy(&output_root, &prepared, &papers, &tree)
+                .expect("taxonomy move plan");
 
         let destinations = actions
             .iter()
@@ -2008,7 +2012,7 @@ mod tests {
             paper_text("file-1", dir.path().join("a.pdf")),
             paper_text("file-2", dir.path().join("b.pdf")),
         ];
-        let tree = GenreTreeNode {
+        let tree = ReferenceTaxonomyNode {
             node_id: "root".to_string(),
             node_type: "root".to_string(),
             merge_height: 1.0,
@@ -2017,10 +2021,10 @@ mod tests {
             paper_ids: vec!["paper-1".to_string(), "paper-2".to_string()],
             representative_titles: Vec::new(),
             flat_cluster_label: None,
-            genre_keywords: Vec::new(),
+            taxonomy_keywords: Vec::new(),
             keyword_source_counts: Vec::new(),
             children: vec![
-                GenreTreeNode {
+                ReferenceTaxonomyNode {
                     node_id: "cluster-1".to_string(),
                     node_type: "cluster".to_string(),
                     merge_height: 0.0,
@@ -2029,11 +2033,11 @@ mod tests {
                     paper_ids: vec!["paper-1".to_string()],
                     representative_titles: Vec::new(),
                     flat_cluster_label: Some(1),
-                    genre_keywords: vec!["physics".to_string()],
+                    taxonomy_keywords: vec!["physics".to_string()],
                     keyword_source_counts: Vec::new(),
                     children: Vec::new(),
                 },
-                GenreTreeNode {
+                ReferenceTaxonomyNode {
                     node_id: "cluster-2".to_string(),
                     node_type: "cluster".to_string(),
                     merge_height: 0.0,
@@ -2042,15 +2046,16 @@ mod tests {
                     paper_ids: vec!["paper-2".to_string()],
                     representative_titles: Vec::new(),
                     flat_cluster_label: Some(2),
-                    genre_keywords: vec!["physics".to_string()],
+                    taxonomy_keywords: vec!["physics".to_string()],
                     keyword_source_counts: Vec::new(),
                     children: Vec::new(),
                 },
             ],
         };
 
-        let actions = build_move_actions_from_genre_tree(&output_root, &prepared, &papers, &tree)
-            .expect("genre move plan");
+        let actions =
+            build_move_actions_from_reference_taxonomy(&output_root, &prepared, &papers, &tree)
+                .expect("taxonomy move plan");
         let parents = actions
             .iter()
             .map(|action| {

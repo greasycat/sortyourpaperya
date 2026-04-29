@@ -8,12 +8,12 @@ use crate::{
 };
 
 use super::{
-    SESSION_TREE_PREVIEW_FILE,
+    SESSION_TAXONOMY_PREVIEW_FILE,
     paths::{LATEST_RUN_FILE, MANIFEST_FILE, resume_workspaces_root},
     store::read_json,
     types::{
         RunManifest, RunStage, RunSummary, RunWorkspace, SessionConfigSummary, SessionDetails,
-        SessionStatusSummary, SessionTreePreview,
+        SessionStatusSummary, SessionTaxonomyPreview,
     },
 };
 
@@ -50,13 +50,10 @@ impl RunWorkspace {
         let taxonomy = self
             .load_stage::<SynthesizeCategoriesState>(RunStage::SynthesizeCategories)?
             .map(|state| state.categories);
-        let preview_tree = if let Some(categories) = taxonomy.clone() {
-            Some(SessionTreePreview {
-                label: "Taxonomy".to_string(),
-                categories,
-            })
+        let taxonomy_preview = if let Some(categories) = taxonomy.clone() {
+            Some(SessionTaxonomyPreview { categories })
         } else {
-            self.load_artifact::<SessionTreePreview>(SESSION_TREE_PREVIEW_FILE)?
+            self.load_artifact::<SessionTaxonomyPreview>(SESSION_TAXONOMY_PREVIEW_FILE)?
         };
         let status = status_from_report(&run, report.as_ref());
 
@@ -70,7 +67,7 @@ impl RunWorkspace {
             status,
             report,
             taxonomy,
-            preview_tree,
+            taxonomy_preview,
             available_stage_artifacts: available_stage_artifacts(&self.root_dir),
         })
     }

@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::{
     error::{AppError, Result},
-    papers::genre_tree::preview_category_tree,
+    papers::reference_taxonomy::preview_category_tree,
     session::workspace::RunStage as WorkspaceRunStage,
     session::{RunWorkspace, stage_sequence},
     terminal::InspectReviewPrompt,
@@ -216,15 +216,14 @@ impl App {
                                 format!("loaded taxonomy for {}", run.run_id),
                                 OperationDetail::taxonomy(categories),
                             )
-                        } else if let Some(tree) = details.preview_tree {
-                            let label = tree.label;
+                        } else if let Some(tree) = details.taxonomy_preview {
                             (
-                                format!("loaded {} for {}", label.to_ascii_lowercase(), run.run_id),
-                                OperationDetail::tree(label, tree.categories),
+                                format!("loaded taxonomy for {}", run.run_id),
+                                OperationDetail::taxonomy(tree.categories),
                             )
                         } else {
                             return Err(AppError::Execution(format!(
-                                "run '{}' has no saved taxonomy or genre tree",
+                                "run '{}' has no saved taxonomy",
                                 run.run_id
                             )));
                         };
@@ -365,12 +364,12 @@ impl App {
             KeyCode::Right | KeyCode::Char('l') => self.embedding_form.move_column_right(),
             KeyCode::Char(' ') => {
                 if self.embedding_form.run_button_selected() {
-                    self.launch_embedding_genre_tree_from_form();
+                    self.launch_embedding_reference_taxonomy_from_form();
                 } else {
                     self.embedding_form.toggle_selected();
                 }
             }
-            KeyCode::Char('r') => self.launch_embedding_genre_tree_from_form(),
+            KeyCode::Char('r') => self.launch_embedding_reference_taxonomy_from_form(),
             KeyCode::Char('s') => {
                 let analysis = self.embedding_form.analysis();
                 if analysis.has_errors() {
@@ -391,7 +390,7 @@ impl App {
             }
             KeyCode::Enter => {
                 if self.embedding_form.run_button_selected() {
-                    self.launch_embedding_genre_tree_from_form();
+                    self.launch_embedding_reference_taxonomy_from_form();
                 } else if self.embedding_form.editable(self.embedding_form.selected) {
                     let selected = self.embedding_form.selected;
                     if selected == 0 {
@@ -458,7 +457,7 @@ impl App {
         });
     }
 
-    fn launch_embedding_genre_tree_from_form(&mut self) {
+    fn launch_embedding_reference_taxonomy_from_form(&mut self) {
         let panel_title = self.embedding_form.panel_label().to_string();
         let analysis = self.embedding_form.analysis();
         if analysis.has_errors() {
@@ -481,7 +480,7 @@ impl App {
         let operation_title = panel_title.clone();
         self.start_async_operation(&operation_title, move |tx| async move {
             let apply_moves = request.apply_moves;
-            let outcome = match crate::app::build_reference_genre_tree_categorization(
+            let outcome = match crate::app::build_reference_taxonomy_categorization(
                 request.config,
                 None,
                 None,
@@ -507,13 +506,12 @@ impl App {
                             "{} {} planned action(s) for {} paper(s) rooted at {}",
                             if apply_moves { "applied" } else { "prepared" },
                             result.run_report.actions.len(),
-                            result.genre_tree.paper_count,
+                            result.reference_taxonomy.paper_count,
                             result.destination_root.display()
                         ),
-                        OperationDetail::tree(
-                            "Genre Tree",
-                            vec![preview_category_tree(&result.genre_tree.tree)],
-                        ),
+                        OperationDetail::taxonomy(vec![preview_category_tree(
+                            &result.reference_taxonomy.tree,
+                        )]),
                     )
                     .with_preferred_tab(OperationTab::Taxonomy)
                 }
@@ -1070,11 +1068,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::preview_category_tree;
-    use crate::papers::genre_tree::GenreTreeNode;
+    use crate::papers::reference_taxonomy::ReferenceTaxonomyNode;
 
     #[test]
     fn preview_category_tree_formats_clusters_and_paper_counts() {
-        let node = GenreTreeNode {
+        let node = ReferenceTaxonomyNode {
             node_id: "flat-1".to_string(),
             node_type: "flat-cluster".to_string(),
             merge_height: 0.0,
@@ -1083,7 +1081,7 @@ mod tests {
             paper_ids: Vec::new(),
             representative_titles: Vec::new(),
             flat_cluster_label: Some(3),
-            genre_keywords: vec![
+            taxonomy_keywords: vec![
                 "graph learning".to_string(),
                 "representation learning".to_string(),
             ],
@@ -1099,7 +1097,7 @@ mod tests {
 
     #[test]
     fn preview_category_tree_uses_representative_titles_for_leaf_nodes() {
-        let node = GenreTreeNode {
+        let node = ReferenceTaxonomyNode {
             node_id: "leaf".to_string(),
             node_type: "flat-cluster".to_string(),
             merge_height: 0.0,
@@ -1108,7 +1106,7 @@ mod tests {
             paper_ids: vec!["p1".to_string()],
             representative_titles: vec!["Paper A".to_string(), "Paper B".to_string()],
             flat_cluster_label: Some(1),
-            genre_keywords: vec!["computer vision".to_string()],
+            taxonomy_keywords: vec!["computer vision".to_string()],
             keyword_source_counts: Vec::new(),
             children: Vec::new(),
         };
@@ -1123,7 +1121,7 @@ mod tests {
 
     #[test]
     fn preview_category_tree_preserves_hierarchy_for_merge_nodes() {
-        let category = preview_category_tree(&GenreTreeNode {
+        let category = preview_category_tree(&ReferenceTaxonomyNode {
             node_id: "root".to_string(),
             node_type: "root".to_string(),
             merge_height: 0.0,
@@ -1132,9 +1130,9 @@ mod tests {
             paper_ids: vec!["p1".to_string(), "p2".to_string(), "p3".to_string()],
             representative_titles: Vec::new(),
             flat_cluster_label: None,
-            genre_keywords: vec!["machine learning".to_string()],
+            taxonomy_keywords: vec!["machine learning".to_string()],
             keyword_source_counts: Vec::new(),
-            children: vec![GenreTreeNode {
+            children: vec![ReferenceTaxonomyNode {
                 node_id: "flat-1".to_string(),
                 node_type: "flat-cluster".to_string(),
                 merge_height: 0.0,
@@ -1143,7 +1141,7 @@ mod tests {
                 paper_ids: vec!["p1".to_string()],
                 representative_titles: vec!["Paper A".to_string()],
                 flat_cluster_label: Some(1),
-                genre_keywords: vec!["graph learning".to_string()],
+                taxonomy_keywords: vec!["graph learning".to_string()],
                 keyword_source_counts: Vec::new(),
                 children: Vec::new(),
             }],

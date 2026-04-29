@@ -12,68 +12,20 @@ use crate::{
             ClusterLinkage, DEFAULT_FAST_UMAP_COMPONENTS, DEFAULT_FAST_UMAP_NEIGHBORS,
             DEFAULT_REFERENCE_CLUSTER_COUNT,
         },
-        genre_tree::{
-            DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE,
-            DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE,
-            DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER,
+        reference_taxonomy::{
+            DEFAULT_REFERENCE_TAXONOMY_KEYWORD_BATCH_SIZE,
+            DEFAULT_REFERENCE_TAXONOMY_MAX_CHILD_KEYWORDS_PER_MERGE_NODE,
+            DEFAULT_REFERENCE_TAXONOMY_MAX_KEYWORDS_PER_PAPER,
         },
     },
     tui::forms::{
-        ApiKeySourceMode, UiVerbosity, bool_label, cycle_linkage, cycle_provider, linkage_label,
-        provider_label,
+        ApiKeySourceMode, UiVerbosity, ValidationIssue, bool_label, cycle_linkage, cycle_provider,
+        linkage_label, provider_label,
     },
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ValidationSeverity {
-    Info,
-    Warning,
-    Error,
-}
-
-impl ValidationSeverity {
-    pub(crate) fn rank(self) -> u8 {
-        match self {
-            Self::Info => 0,
-            Self::Warning => 1,
-            Self::Error => 2,
-        }
-    }
-
-    pub(crate) fn marker(self) -> char {
-        match self {
-            Self::Info => 'i',
-            Self::Warning => '~',
-            Self::Error => '!',
-        }
-    }
-
-    pub(crate) fn title(self) -> &'static str {
-        match self {
-            Self::Info => "Info",
-            Self::Warning => "Warning",
-            Self::Error => "Error",
-        }
-    }
-
-    pub(crate) fn color(self) -> ratatui::prelude::Color {
-        match self {
-            Self::Info => ratatui::prelude::Color::Cyan,
-            Self::Warning => ratatui::prelude::Color::Yellow,
-            Self::Error => ratatui::prelude::Color::Red,
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
-pub(crate) struct ValidationIssue {
-    pub(crate) field: Option<usize>,
-    pub(crate) severity: ValidationSeverity,
-    pub(crate) message: String,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct EmbeddingGenreTreeLaunch {
+pub(crate) struct EmbeddingTaxonomyLaunch {
     pub(crate) config: AppConfig,
     pub(crate) apply_moves: bool,
     pub(crate) cluster_count: usize,
@@ -87,14 +39,14 @@ pub(crate) struct EmbeddingGenreTreeLaunch {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct EmbeddingGenreTreeFormAnalysis {
-    pub(crate) request: Option<EmbeddingGenreTreeLaunch>,
+pub(crate) struct EmbeddingTaxonomyFormAnalysis {
+    pub(crate) request: Option<EmbeddingTaxonomyLaunch>,
     pub(crate) issues: Vec<ValidationIssue>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(default)]
-pub(crate) struct EmbeddingGenreTreeFormPrefs {
+pub(crate) struct EmbeddingTaxonomyFormPrefs {
     pub(crate) reference_manifest_path: Option<String>,
     pub(crate) output_dir: Option<String>,
     pub(crate) pdf_extract_workers: Option<String>,
@@ -103,11 +55,11 @@ pub(crate) struct EmbeddingGenreTreeFormPrefs {
     pub(crate) embedding_base_url: Option<String>,
     pub(crate) embedding_api_key_source: Option<ApiKeySourceMode>,
     pub(crate) embedding_api_key_value: Option<String>,
-    pub(crate) genre_provider: Option<LlmProvider>,
-    pub(crate) genre_model: Option<String>,
-    pub(crate) genre_base_url: Option<String>,
-    pub(crate) genre_api_key_source: Option<ApiKeySourceMode>,
-    pub(crate) genre_api_key_value: Option<String>,
+    pub(crate) taxonomy_provider: Option<LlmProvider>,
+    pub(crate) taxonomy_model: Option<String>,
+    pub(crate) taxonomy_base_url: Option<String>,
+    pub(crate) taxonomy_api_key_source: Option<ApiKeySourceMode>,
+    pub(crate) taxonomy_api_key_value: Option<String>,
     pub(crate) umap_n_components: Option<String>,
     pub(crate) umap_n_neighbors: Option<String>,
     pub(crate) cluster_count: Option<String>,
@@ -122,7 +74,7 @@ pub(crate) struct EmbeddingGenreTreeFormPrefs {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct EmbeddingGenreTreeForm {
+pub(crate) struct EmbeddingTaxonomyForm {
     pub(crate) selected: usize,
     pub(crate) reference_manifest_path: String,
     pub(crate) configured_output_dir: String,
@@ -133,11 +85,11 @@ pub(crate) struct EmbeddingGenreTreeForm {
     pub(crate) embedding_base_url: String,
     pub(crate) embedding_api_key_source: ApiKeySourceMode,
     pub(crate) embedding_api_key_value: String,
-    pub(crate) genre_provider: LlmProvider,
-    pub(crate) genre_model: String,
-    pub(crate) genre_base_url: String,
-    pub(crate) genre_api_key_source: ApiKeySourceMode,
-    pub(crate) genre_api_key_value: String,
+    pub(crate) taxonomy_provider: LlmProvider,
+    pub(crate) taxonomy_model: String,
+    pub(crate) taxonomy_base_url: String,
+    pub(crate) taxonomy_api_key_source: ApiKeySourceMode,
+    pub(crate) taxonomy_api_key_value: String,
     pub(crate) umap_n_components: String,
     pub(crate) umap_n_neighbors: String,
     pub(crate) cluster_count: String,
@@ -151,7 +103,7 @@ pub(crate) struct EmbeddingGenreTreeForm {
     pub(crate) quiet: bool,
 }
 
-impl EmbeddingGenreTreeForm {
+impl EmbeddingTaxonomyForm {
     pub(crate) const RUN_BUTTON_INDEX: usize = 24;
 
     pub(crate) const COLUMN_FIELDS: [&'static [usize]; 3] = [
@@ -216,20 +168,20 @@ impl EmbeddingGenreTreeForm {
             embedding_base_url: config.embedding_base_url.clone().unwrap_or_default(),
             embedding_api_key_source: api_key_source_mode(config.embedding_api_key.as_ref()),
             embedding_api_key_value: api_key_value(config.embedding_api_key.as_ref()),
-            genre_provider: config.llm_provider,
-            genre_model: config.llm_model.clone(),
-            genre_base_url: config.llm_base_url.clone().unwrap_or_default(),
-            genre_api_key_source: api_key_source_mode(config.api_key.as_ref()),
-            genre_api_key_value: api_key_value(config.api_key.as_ref()),
+            taxonomy_provider: config.llm_provider,
+            taxonomy_model: config.llm_model.clone(),
+            taxonomy_base_url: config.llm_base_url.clone().unwrap_or_default(),
+            taxonomy_api_key_source: api_key_source_mode(config.api_key.as_ref()),
+            taxonomy_api_key_value: api_key_value(config.api_key.as_ref()),
             umap_n_components: DEFAULT_FAST_UMAP_COMPONENTS.to_string(),
             umap_n_neighbors: DEFAULT_FAST_UMAP_NEIGHBORS.to_string(),
             cluster_count: DEFAULT_REFERENCE_CLUSTER_COUNT.to_string(),
             linkage: ClusterLinkage::Ward,
             merge_depth: String::new(),
-            paper_keyword_batch_size: DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE.to_string(),
-            max_keywords_per_paper: DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER.to_string(),
+            paper_keyword_batch_size: DEFAULT_REFERENCE_TAXONOMY_KEYWORD_BATCH_SIZE.to_string(),
+            max_keywords_per_paper: DEFAULT_REFERENCE_TAXONOMY_MAX_KEYWORDS_PER_PAPER.to_string(),
             max_child_keywords_per_merge_node:
-                DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE.to_string(),
+                DEFAULT_REFERENCE_TAXONOMY_MAX_CHILD_KEYWORDS_PER_MERGE_NODE.to_string(),
             apply_moves: !config.dry_run,
             verbosity: if config.debug {
                 UiVerbosity::Debug
@@ -242,7 +194,7 @@ impl EmbeddingGenreTreeForm {
         }
     }
 
-    pub(crate) fn apply_prefs(&mut self, prefs: &EmbeddingGenreTreeFormPrefs) {
+    pub(crate) fn apply_prefs(&mut self, prefs: &EmbeddingTaxonomyFormPrefs) {
         if let Some(value) = &prefs.reference_manifest_path {
             self.reference_manifest_path = value.clone();
         }
@@ -267,20 +219,20 @@ impl EmbeddingGenreTreeForm {
         if let Some(value) = &prefs.embedding_api_key_value {
             self.embedding_api_key_value = value.clone();
         }
-        if let Some(value) = prefs.genre_provider {
-            self.genre_provider = value;
+        if let Some(value) = prefs.taxonomy_provider {
+            self.taxonomy_provider = value;
         }
-        if let Some(value) = &prefs.genre_model {
-            self.genre_model = value.clone();
+        if let Some(value) = &prefs.taxonomy_model {
+            self.taxonomy_model = value.clone();
         }
-        if let Some(value) = &prefs.genre_base_url {
-            self.genre_base_url = value.clone();
+        if let Some(value) = &prefs.taxonomy_base_url {
+            self.taxonomy_base_url = value.clone();
         }
-        if let Some(value) = prefs.genre_api_key_source {
-            self.genre_api_key_source = value;
+        if let Some(value) = prefs.taxonomy_api_key_source {
+            self.taxonomy_api_key_source = value;
         }
-        if let Some(value) = &prefs.genre_api_key_value {
-            self.genre_api_key_value = value.clone();
+        if let Some(value) = &prefs.taxonomy_api_key_value {
+            self.taxonomy_api_key_value = value.clone();
         }
         if let Some(value) = &prefs.umap_n_components {
             self.umap_n_components = value.clone();
@@ -317,8 +269,8 @@ impl EmbeddingGenreTreeForm {
         }
     }
 
-    pub(crate) fn to_prefs(&self) -> EmbeddingGenreTreeFormPrefs {
-        EmbeddingGenreTreeFormPrefs {
+    pub(crate) fn to_prefs(&self) -> EmbeddingTaxonomyFormPrefs {
+        EmbeddingTaxonomyFormPrefs {
             reference_manifest_path: Some(self.reference_manifest_path.clone()),
             output_dir: Some(self.output_dir.clone()),
             pdf_extract_workers: Some(self.pdf_extract_workers.clone()),
@@ -327,11 +279,11 @@ impl EmbeddingGenreTreeForm {
             embedding_base_url: Some(self.embedding_base_url.clone()),
             embedding_api_key_source: Some(self.embedding_api_key_source),
             embedding_api_key_value: Some(self.embedding_api_key_value.clone()),
-            genre_provider: Some(self.genre_provider),
-            genre_model: Some(self.genre_model.clone()),
-            genre_base_url: Some(self.genre_base_url.clone()),
-            genre_api_key_source: Some(self.genre_api_key_source),
-            genre_api_key_value: Some(self.genre_api_key_value.clone()),
+            taxonomy_provider: Some(self.taxonomy_provider),
+            taxonomy_model: Some(self.taxonomy_model.clone()),
+            taxonomy_base_url: Some(self.taxonomy_base_url.clone()),
+            taxonomy_api_key_source: Some(self.taxonomy_api_key_source),
+            taxonomy_api_key_value: Some(self.taxonomy_api_key_value.clone()),
             umap_n_components: Some(self.umap_n_components.clone()),
             umap_n_neighbors: Some(self.umap_n_neighbors.clone()),
             cluster_count: Some(self.cluster_count.clone()),
@@ -363,9 +315,9 @@ impl EmbeddingGenreTreeForm {
             6 => {
                 self.embedding_api_key_source = self.embedding_api_key_source.next();
             }
-            8 => self.genre_provider = cycle_provider(self.genre_provider, 1),
+            8 => self.taxonomy_provider = cycle_provider(self.taxonomy_provider, 1),
             11 => {
-                self.genre_api_key_source = self.genre_api_key_source.next();
+                self.taxonomy_api_key_source = self.taxonomy_api_key_source.next();
             }
             16 => self.linkage = cycle_linkage(self.linkage, 1),
             21 => self.apply_moves = !self.apply_moves,
@@ -385,12 +337,12 @@ impl EmbeddingGenreTreeForm {
                     self.embedding_api_key_source.previous()
                 };
             }
-            8 => self.genre_provider = cycle_provider(self.genre_provider, direction),
+            8 => self.taxonomy_provider = cycle_provider(self.taxonomy_provider, direction),
             11 => {
-                self.genre_api_key_source = if direction >= 0 {
-                    self.genre_api_key_source.next()
+                self.taxonomy_api_key_source = if direction >= 0 {
+                    self.taxonomy_api_key_source.next()
                 } else {
-                    self.genre_api_key_source.previous()
+                    self.taxonomy_api_key_source.previous()
                 };
             }
             16 => self.linkage = cycle_linkage(self.linkage, direction),
@@ -413,9 +365,9 @@ impl EmbeddingGenreTreeForm {
             4 => self.embedding_model = value,
             5 => self.embedding_base_url = value,
             7 => self.embedding_api_key_value = value,
-            9 => self.genre_model = value,
-            10 => self.genre_base_url = value,
-            12 => self.genre_api_key_value = value,
+            9 => self.taxonomy_model = value,
+            10 => self.taxonomy_base_url = value,
+            12 => self.taxonomy_api_key_value = value,
             13 => self.umap_n_components = value,
             14 => self.umap_n_neighbors = value,
             15 => self.cluster_count = value,
@@ -440,11 +392,11 @@ impl EmbeddingGenreTreeForm {
             7 => {
                 api_key_value_display(self.embedding_api_key_source, &self.embedding_api_key_value)
             }
-            8 => provider_label(self.genre_provider).to_string(),
-            9 => self.genre_model.clone(),
-            10 => self.genre_base_url.clone(),
-            11 => self.genre_api_key_source.label().to_string(),
-            12 => api_key_value_display(self.genre_api_key_source, &self.genre_api_key_value),
+            8 => provider_label(self.taxonomy_provider).to_string(),
+            9 => self.taxonomy_model.clone(),
+            10 => self.taxonomy_base_url.clone(),
+            11 => self.taxonomy_api_key_source.label().to_string(),
+            12 => api_key_value_display(self.taxonomy_api_key_source, &self.taxonomy_api_key_value),
             13 => self.umap_n_components.clone(),
             14 => self.umap_n_neighbors.clone(),
             15 => self.cluster_count.clone(),
@@ -541,22 +493,22 @@ impl EmbeddingGenreTreeForm {
             })
     }
 
-    pub(crate) fn build_request(&self) -> Result<EmbeddingGenreTreeLaunch> {
+    pub(crate) fn build_request(&self) -> Result<EmbeddingTaxonomyLaunch> {
         let mut cli = CliArgs::default();
         cli.reference_manifest_path = Some(PathBuf::from(self.reference_manifest_path.trim()));
         cli.pdf_extract_workers = Some(parse_required_usize(
             "pdf_extract_workers",
             &self.pdf_extract_workers,
         )?);
-        cli.llm_provider = Some(self.genre_provider);
-        cli.llm_model = Some(self.genre_model.trim().to_string());
-        cli.llm_base_url = trimmed_option(&self.genre_base_url);
+        cli.llm_provider = Some(self.taxonomy_provider);
+        cli.llm_model = Some(self.taxonomy_model.trim().to_string());
+        cli.llm_base_url = trimmed_option(&self.taxonomy_base_url);
         apply_api_key_fields(
             &mut cli.api_key,
             &mut cli.api_key_command,
             &mut cli.api_key_env,
-            self.genre_api_key_source,
-            &self.genre_api_key_value,
+            self.taxonomy_api_key_source,
+            &self.taxonomy_api_key_value,
         );
         cli.embedding_provider = Some(self.embedding_provider);
         cli.embedding_model = Some(self.embedding_model.trim().to_string());
@@ -576,7 +528,7 @@ impl EmbeddingGenreTreeForm {
         if let Some(destination_dir) = trimmed_option(&self.output_dir) {
             config.output = PathBuf::from(destination_dir);
         }
-        Ok(EmbeddingGenreTreeLaunch {
+        Ok(EmbeddingTaxonomyLaunch {
             config,
             apply_moves: self.apply_moves,
             cluster_count: parse_required_usize("cluster_count", &self.cluster_count)?,
@@ -621,7 +573,7 @@ mod tests {
         )
         .expect("write manifest");
 
-        let mut form = EmbeddingGenreTreeForm::from_config(&AppConfig {
+        let mut form = EmbeddingTaxonomyForm::from_config(&AppConfig {
             input: temp.path().join("input"),
             output: temp.path().join("configured-output"),
             recursive: false,
@@ -678,7 +630,7 @@ mod tests {
     #[test]
     fn value_shows_configured_output_when_destination_override_is_blank() {
         let temp = tempdir().expect("tempdir");
-        let form = EmbeddingGenreTreeForm::from_config(&AppConfig {
+        let form = EmbeddingTaxonomyForm::from_config(&AppConfig {
             output: temp.path().join("configured-output"),
             ..AppConfig::default()
         });

@@ -34,9 +34,9 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
                     )
                     .await?;
                 }
-                ReferenceCommands::GenreTree(args) => {
+                ReferenceCommands::Taxonomy(args) => {
                     let config = config::resolve_config(Default::default())?;
-                    app::build_reference_genre_tree_report(
+                    app::build_reference_taxonomy_report(
                         config,
                         args.manifest,
                         args.output_dir,

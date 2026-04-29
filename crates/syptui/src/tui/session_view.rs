@@ -15,13 +15,13 @@ use ratatui::{
 use crate::{
     session::{
         RunStage, RunSummary, RunWorkspace, SessionDetails, SessionStatusSummary,
-        SessionTreePreview,
+        SessionTaxonomyPreview,
     },
-    terminal::{report::render_report_lines, Verbosity},
+    terminal::{Verbosity, report::render_report_lines},
 };
 
 use super::forms::bool_label;
-use super::taxonomy_tree::{render_category_tree, reset_state_for_categories, TaxonomyTreeState};
+use super::taxonomy_tree::{TaxonomyTreeState, render_category_tree, reset_state_for_categories};
 use super::theme::ThemePalette;
 use super::ui_widgets::{
     muted_style, render_scrolled_list, render_scrolled_paragraph, render_selectable_list,
@@ -110,13 +110,11 @@ enum SessionPreviewTab {
 impl SessionPreviewTab {
     const ALL: [Self; 3] = [Self::Overview, Self::Report, Self::Taxonomy];
 
-    fn label(self, details: Option<&SessionDetails>) -> String {
+    fn label(self, _details: Option<&SessionDetails>) -> String {
         match self {
             Self::Overview => "Overview".to_string(),
             Self::Report => "Report".to_string(),
-            Self::Taxonomy => details
-                .and_then(|details| details.preview_tree.as_ref())
-                .map_or_else(|| "Taxonomy".to_string(), |tree| tree.label.clone()),
+            Self::Taxonomy => "Taxonomy".to_string(),
         }
     }
 
@@ -499,7 +497,7 @@ impl SessionView {
         );
         match self.preview_tab {
             SessionPreviewTab::Taxonomy => {
-                if let Some(tree) = self.preview_tree() {
+                if let Some(tree) = self.taxonomy_preview() {
                     let mut tree_state = TaxonomyTreeState::default();
                     reset_state_for_categories(&mut tree_state, &tree.categories);
                     render_category_tree(
@@ -515,9 +513,7 @@ impl SessionView {
                         frame,
                         chunks[1],
                         theme.block(preview_title),
-                        vec![Line::from(
-                            "No saved taxonomy or genre tree exists for this session.",
-                        )],
+                        vec![Line::from("No saved taxonomy exists for this session.")],
                         0,
                         true,
                         theme,
@@ -614,9 +610,9 @@ impl SessionView {
                 details.config.llm_provider, details.config.llm_model
             )));
             lines.push(Line::from(format!(
-                "report: {}  preview tree: {}  taxonomy review: {}",
+                "report: {}  taxonomy preview: {}  taxonomy review: {}",
                 bool_label(details.report.is_some()),
-                bool_label(details.preview_tree.is_some()),
+                bool_label(details.taxonomy_preview.is_some()),
                 bool_label(details.taxonomy.is_some())
             )));
         } else if let Some(error) = &self.selected_error {
@@ -700,10 +696,10 @@ impl SessionView {
         max_scroll.min(usize::from(u16::MAX)) as u16
     }
 
-    fn preview_tree(&self) -> Option<&SessionTreePreview> {
+    fn taxonomy_preview(&self) -> Option<&SessionTaxonomyPreview> {
         self.selected_details
             .as_ref()
-            .and_then(|details| details.preview_tree.as_ref())
+            .and_then(|details| details.taxonomy_preview.as_ref())
     }
 
     fn overview_preview_lines(&self, details: &SessionDetails) -> Vec<String> {
@@ -744,11 +740,8 @@ impl SessionView {
 fn session_action_lines(details: &SessionDetails, artifact_summary: String) -> [String; 8] {
     let review_line = if details.taxonomy.is_some() {
         "`v` review taxonomy  `d` delete session".to_string()
-    } else if let Some(tree) = details.preview_tree.as_ref() {
-        format!(
-            "`v` view {}  `d` delete session",
-            tree.label.to_ascii_lowercase()
-        )
+    } else if details.taxonomy_preview.is_some() {
+        "`v` view taxonomy  `d` delete session".to_string()
     } else {
         "`d` delete session".to_string()
     };
@@ -902,12 +895,13 @@ mod tests {
     use std::path::PathBuf;
 
     use crate::session::{
-        RunSummary, SessionConfigSummary, SessionDetails, SessionStatusSummary, SessionTreePreview,
+        RunSummary, SessionConfigSummary, SessionDetails, SessionStatusSummary,
+        SessionTaxonomyPreview,
     };
 
     use super::{
-        format_exact_time, format_relative_age, format_run_summary, run_status_label,
-        SessionPreviewTab,
+        SessionPreviewTab, format_exact_time, format_relative_age, format_run_summary,
+        run_status_label,
     };
     use crate::report::RunReport;
     use crate::session::RunStage;
@@ -1015,10 +1009,7 @@ mod tests {
             status: sample_status(true, false, false),
             report: Some(RunReport::new(true)),
             taxonomy: None,
-            preview_tree: Some(SessionTreePreview {
-                label: "Genre Tree".to_string(),
-                categories: vec![],
-            }),
+            taxonomy_preview: Some(SessionTaxonomyPreview { categories: vec![] }),
             available_stage_artifacts: vec![RunStage::ExtractText],
         };
 

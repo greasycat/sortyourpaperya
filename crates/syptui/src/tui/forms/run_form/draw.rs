@@ -1,17 +1,17 @@
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
-    prelude::{Color, Frame, Line, Modifier, Span, Style},
-    widgets::{ListItem, Paragraph, Wrap},
+    prelude::{Frame, Line, Modifier, Span, Style},
+    widgets::{Paragraph, Wrap},
 };
 
 use crate::cli::{DEFAULT_INPUT, DEFAULT_OUTPUT};
 use crate::tui::{
     forms::{
-        bool_label, placement_mode_label, provider_label, run_field_help, run_field_label,
-        taxonomy_mode_label,
+        FormFieldColumn, badge_span, bool_label, labeled_value_line, placement_mode_label,
+        provider_label, render_form_field_column, render_selected_field_panel, run_field_help,
+        run_field_label, section_header_line, taxonomy_mode_label,
     },
     theme::ThemePalette,
-    ui_widgets::{render_selectable_list, stylized_body_line},
 };
 
 use super::{
@@ -299,41 +299,15 @@ impl RunForm {
         analysis: &RunFormAnalysis,
         theme: ThemePalette,
     ) {
-        let selected_label = run_field_label(self.selected);
         let selected_value = self.value(self.selected);
-        let mut lines = vec![
-            Line::from(Span::styled(
-                selected_label,
-                Style::default()
-                    .fg(theme.info)
-                    .bg(theme.panel_bg)
-                    .add_modifier(Modifier::BOLD),
-            )),
-            Line::from(""),
-            section_header_line("Description", theme.info),
-            stylized_body_line(run_field_help(self.selected), theme),
-            Line::from(""),
-            section_header_line("Current", theme.success),
-            stylized_body_line(&selected_value, theme),
-        ];
-
-        if let Some(issue) = analysis.field_issue(self.selected) {
-            lines.push(Line::from(""));
-            lines.push(section_header_line("Issue", issue.severity.color()));
-            lines.push(Line::from(Span::styled(
-                format!("{}: {}", issue.severity.title(), issue.message),
-                Style::default()
-                    .fg(issue.severity.color())
-                    .add_modifier(Modifier::BOLD),
-            )));
-        }
-
-        frame.render_widget(
-            Paragraph::new(lines)
-                .style(theme.panel_style())
-                .wrap(Wrap { trim: false })
-                .block(theme.block("Selected Field")),
+        render_selected_field_panel(
+            frame,
             area,
+            run_field_label(self.selected),
+            run_field_help(self.selected),
+            &selected_value,
+            analysis.field_issue(self.selected),
+            theme,
         );
     }
 
@@ -345,91 +319,19 @@ impl RunForm {
         analysis: &RunFormAnalysis,
         theme: ThemePalette,
     ) {
-        let mut items = Vec::new();
-        let mut selected_item = None;
-        for (section_index, (title, fields)) in sections.iter().enumerate() {
-            if section_index > 0 {
-                items.push(ListItem::new(""));
-            }
-            items.push(ListItem::new(Line::from(Span::styled(
-                (*title).to_string(),
-                Style::default()
-                    .fg(theme.info)
-                    .bg(theme.panel_bg)
-                    .add_modifier(Modifier::BOLD),
-            ))));
-
-            for field_index in *fields {
-                if *field_index == Self::RUN_BUTTON_INDEX {
-                    if *field_index == self.selected {
-                        selected_item = Some(items.len());
-                    }
-                    items.push(ListItem::new(Line::styled(
-                        "  [ Run ]  ",
-                        Style::default()
-                            .fg(theme.selection_fg)
-                            .bg(theme.selection_bg)
-                            .add_modifier(Modifier::BOLD),
-                    )));
-                    continue;
-                }
-
-                let marker = analysis
-                    .field_issue(*field_index)
-                    .map_or(' ', |issue| issue.severity.marker());
-                let content = format!(
-                    "{} {}: {}",
-                    marker,
-                    run_field_label(*field_index),
-                    self.value(*field_index)
-                );
-
-                if *field_index == self.selected {
-                    selected_item = Some(items.len());
-                }
-
-                if let Some(issue) = analysis.field_issue(*field_index) {
-                    items.push(ListItem::new(Line::styled(
-                        content,
-                        Style::default().fg(issue.severity.color()),
-                    )));
-                } else {
-                    items.push(ListItem::new(content));
-                }
-            }
-        }
-
-        render_selectable_list(frame, area, theme.block(""), items, selected_item, theme);
+        render_form_field_column(
+            frame,
+            area,
+            FormFieldColumn {
+                sections,
+                selected: self.selected,
+                run_button_index: Self::RUN_BUTTON_INDEX,
+                run_button_label: "  [ Run ]  ",
+                issue_for: |field| analysis.field_issue(field),
+                label_for: run_field_label,
+                value_for: |field| self.value(field),
+            },
+            theme,
+        );
     }
-}
-
-fn badge_span(label: &str, color: Color) -> Span<'static> {
-    Span::styled(
-        format!("[{label}]"),
-        Style::default().fg(color).add_modifier(Modifier::BOLD),
-    )
-}
-
-fn section_header_line(title: &str, color: Color) -> Line<'static> {
-    Line::from(Span::styled(
-        title.to_string(),
-        Style::default().fg(color).add_modifier(Modifier::BOLD),
-    ))
-}
-
-fn labeled_value_line(
-    label: &str,
-    value: &str,
-    label_color: Color,
-    value_color: Color,
-) -> Line<'static> {
-    Line::from(vec![
-        Span::styled(
-            format!("{label:<8}"),
-            Style::default()
-                .fg(label_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(value.to_string(), Style::default().fg(value_color)),
-    ])
 }

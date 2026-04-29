@@ -4,9 +4,9 @@ pub mod discovery;
 pub(crate) mod embedding_support;
 pub mod extract;
 pub mod fs_ops;
-pub mod genre_tree;
 pub mod placement;
 pub mod preprocess;
+pub mod reference_taxonomy;
 pub mod taxonomy;
 
 use std::path::PathBuf;

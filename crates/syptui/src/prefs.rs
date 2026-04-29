@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::Result,
-    tui::{forms::EmbeddingGenreTreeFormPrefs, theme::UiThemeName},
+    tui::{forms::EmbeddingTaxonomyFormPrefs, theme::UiThemeName},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -16,14 +16,14 @@ pub(crate) struct TuiPreferences {
     #[serde(default)]
     pub(crate) theme: UiThemeName,
     #[serde(default)]
-    pub(crate) embedding_assisted_form: EmbeddingGenreTreeFormPrefs,
+    pub(crate) embedding_assisted_form: EmbeddingTaxonomyFormPrefs,
 }
 
 impl Default for TuiPreferences {
     fn default() -> Self {
         Self {
             theme: UiThemeName::default(),
-            embedding_assisted_form: EmbeddingGenreTreeFormPrefs::default(),
+            embedding_assisted_form: EmbeddingTaxonomyFormPrefs::default(),
         }
     }
 }
@@ -82,7 +82,7 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{TuiPreferences, load_tui_preferences_from_path, write_tui_preferences_at};
-    use crate::tui::{forms::EmbeddingGenreTreeFormPrefs, theme::UiThemeName};
+    use crate::tui::{forms::EmbeddingTaxonomyFormPrefs, theme::UiThemeName};
 
     #[test]
     fn missing_preferences_default_to_dark_theme() {
@@ -100,9 +100,9 @@ mod tests {
         let path = dir.path().join("tui.toml");
         let prefs = TuiPreferences {
             theme: UiThemeName::Light,
-            embedding_assisted_form: EmbeddingGenreTreeFormPrefs {
+            embedding_assisted_form: EmbeddingTaxonomyFormPrefs {
                 merge_depth: Some("3".to_string()),
-                ..EmbeddingGenreTreeFormPrefs::default()
+                ..EmbeddingTaxonomyFormPrefs::default()
             },
         };
 

@@ -43,7 +43,7 @@ impl App {
                 "`syp` is the interactive terminal frontend.",
                 "",
                 "Categorize (pure llm-based): run the categorization workflow with LLM-only taxonomy and placement assistance.",
-                "Categorize (embedding assisted): build the Rust reference genre tree with embeddings, UMAP, agglomerative clustering, and keyword-based tag generalization.",
+                "Categorize (embedding assisted): build the Rust reference taxonomy with embeddings, UMAP, agglomerative clustering, and keyword-based tag generalization.",
                 "Extract Text: preview raw and LLM-ready text without running the full pipeline.",
                 "Sessions: resume, rerun, review, remove, or clear saved runs.",
                 "Quit: exit after confirmation.",

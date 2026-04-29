@@ -1,15 +1,12 @@
 use std::{env, fs, path::Path};
 
 use crate::tui::forms::{
-    ApiKeySourceMode, UiVerbosity, masked_value, parse_u8, parse_u64, parse_usize, provider_label,
-    run_field_key, run_field_label,
+    ApiKeySourceMode, UiVerbosity, ValidationIssue, ValidationSeverity, masked_value, parse_u8,
+    parse_u64, parse_usize, provider_label, run_field_key, run_field_label,
 };
 use crate::{error::Result, llm::LlmProvider};
 
-use super::{
-    RunForm,
-    state::{RunFormAnalysis, ValidationIssue, ValidationSeverity},
-};
+use super::{RunForm, state::RunFormAnalysis};
 
 impl RunFormAnalysis {
     pub(crate) fn has_errors(&self) -> bool {

@@ -10,16 +10,72 @@ use crate::{
     papers::placement::PlacementMode,
     papers::taxonomy::TaxonomyMode,
 };
+use ratatui::{
+    layout::Rect,
+    prelude::{Color, Frame, Line, Modifier, Span, Style},
+    widgets::{ListItem, Paragraph, Wrap},
+};
 use serde::{Deserialize, Serialize};
 
-pub(crate) use self::embedding_form::EmbeddingGenreTreeFormPrefs;
+use super::{
+    theme::ThemePalette,
+    ui_widgets::{render_selectable_list, stylized_body_line},
+};
+
+pub(crate) use self::embedding_form::EmbeddingTaxonomyFormPrefs;
 pub(super) use self::embedding_form::{
-    EmbeddingGenreTreeForm, embedding_field_help, embedding_field_label,
+    EmbeddingTaxonomyForm, embedding_field_help, embedding_field_label,
 };
 pub(super) use self::extract_form::ExtractForm;
-#[cfg(test)]
-pub(super) use self::run_form::ValidationSeverity;
 pub(super) use self::run_form::{RunForm, list_relative_directories};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ValidationSeverity {
+    Info,
+    Warning,
+    Error,
+}
+
+impl ValidationSeverity {
+    pub(crate) fn rank(self) -> u8 {
+        match self {
+            Self::Info => 0,
+            Self::Warning => 1,
+            Self::Error => 2,
+        }
+    }
+
+    pub(crate) fn marker(self) -> char {
+        match self {
+            Self::Info => 'i',
+            Self::Warning => '~',
+            Self::Error => '!',
+        }
+    }
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Info => "Info",
+            Self::Warning => "Warning",
+            Self::Error => "Error",
+        }
+    }
+
+    pub(crate) fn color(self) -> Color {
+        match self {
+            Self::Info => Color::Cyan,
+            Self::Warning => Color::Yellow,
+            Self::Error => Color::Red,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ValidationIssue {
+    pub(crate) field: Option<usize>,
+    pub(crate) severity: ValidationSeverity,
+    pub(crate) message: String,
+}
 
 struct RunFieldDescriptor {
     key: &'static str,
@@ -172,6 +228,159 @@ pub(super) fn run_field_help(index: usize) -> &'static str {
 
 pub(super) fn extract_field_label(index: usize) -> &'static str {
     EXTRACT_FIELD_LABELS[index]
+}
+
+pub(super) fn badge_span(label: &str, color: Color) -> Span<'static> {
+    Span::styled(
+        format!("[{label}]"),
+        Style::default().fg(color).add_modifier(Modifier::BOLD),
+    )
+}
+
+pub(super) fn section_header_line(title: &str, color: Color) -> Line<'static> {
+    Line::from(Span::styled(
+        title.to_string(),
+        Style::default().fg(color).add_modifier(Modifier::BOLD),
+    ))
+}
+
+pub(super) fn labeled_value_line(
+    label: &str,
+    value: &str,
+    label_color: Color,
+    value_color: Color,
+) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(
+            format!("{label:<8}"),
+            Style::default()
+                .fg(label_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(value.to_string(), Style::default().fg(value_color)),
+    ])
+}
+
+pub(super) fn render_selected_field_panel(
+    frame: &mut Frame,
+    area: Rect,
+    label: &str,
+    help: &str,
+    value: &str,
+    issue: Option<&ValidationIssue>,
+    theme: ThemePalette,
+) {
+    let mut lines = vec![
+        Line::from(Span::styled(
+            label.to_string(),
+            Style::default()
+                .fg(theme.info)
+                .bg(theme.panel_bg)
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+        section_header_line("Description", theme.info),
+        stylized_body_line(help, theme),
+        Line::from(""),
+        section_header_line("Current", theme.success),
+        stylized_body_line(value, theme),
+    ];
+
+    if let Some(issue) = issue {
+        lines.push(Line::from(""));
+        lines.push(section_header_line("Issue", issue.severity.color()));
+        lines.push(Line::from(Span::styled(
+            format!("{}: {}", issue.severity.title(), issue.message),
+            Style::default()
+                .fg(issue.severity.color())
+                .add_modifier(Modifier::BOLD),
+        )));
+    }
+
+    frame.render_widget(
+        Paragraph::new(lines)
+            .style(theme.panel_style())
+            .wrap(Wrap { trim: false })
+            .block(theme.block("Selected Field")),
+        area,
+    );
+}
+
+pub(super) struct FormFieldColumn<'a, Issue, Label, Value> {
+    pub(super) sections: &'a [(&'a str, &'a [usize])],
+    pub(super) selected: usize,
+    pub(super) run_button_index: usize,
+    pub(super) run_button_label: &'a str,
+    pub(super) issue_for: Issue,
+    pub(super) label_for: Label,
+    pub(super) value_for: Value,
+}
+
+pub(super) fn render_form_field_column<'a, Issue, Label, Value>(
+    frame: &mut Frame,
+    area: Rect,
+    spec: FormFieldColumn<'a, Issue, Label, Value>,
+    theme: ThemePalette,
+) where
+    Issue: Fn(usize) -> Option<&'a ValidationIssue>,
+    Label: Fn(usize) -> &'static str,
+    Value: Fn(usize) -> String,
+{
+    let mut items = Vec::new();
+    let mut selected_item = None;
+    for (section_index, (title, fields)) in spec.sections.iter().enumerate() {
+        if fields.is_empty() {
+            continue;
+        }
+        if section_index > 0 {
+            items.push(ListItem::new(""));
+        }
+        items.push(ListItem::new(Line::from(Span::styled(
+            (*title).to_string(),
+            Style::default()
+                .fg(theme.info)
+                .bg(theme.panel_bg)
+                .add_modifier(Modifier::BOLD),
+        ))));
+
+        for field_index in *fields {
+            if *field_index == spec.run_button_index {
+                if *field_index == spec.selected {
+                    selected_item = Some(items.len());
+                }
+                items.push(ListItem::new(Line::styled(
+                    spec.run_button_label.to_string(),
+                    Style::default()
+                        .fg(theme.selection_fg)
+                        .bg(theme.selection_bg)
+                        .add_modifier(Modifier::BOLD),
+                )));
+                continue;
+            }
+
+            let marker =
+                (spec.issue_for)(*field_index).map_or(' ', |issue| issue.severity.marker());
+            let content = format!(
+                "{} {}: {}",
+                marker,
+                (spec.label_for)(*field_index),
+                (spec.value_for)(*field_index)
+            );
+            if *field_index == spec.selected {
+                selected_item = Some(items.len());
+            }
+            if let Some(issue) = (spec.issue_for)(*field_index) {
+                items.push(ListItem::new(Line::styled(
+                    content,
+                    Style::default().fg(issue.severity.color()),
+                )));
+            } else {
+                items.push(ListItem::new(content));
+            }
+        }
+    }
+
+    render_selectable_list(frame, area, theme.block(""), items, selected_item, theme);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -7,23 +7,24 @@ use crate::{
         cluster::ClusterLinkage,
         cluster::{DEFAULT_FAST_UMAP_COMPONENTS, DEFAULT_FAST_UMAP_NEIGHBORS},
         extract::ExtractorMode,
-        genre_tree::{
-            DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE,
-            DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE,
-            DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER, ReferenceGenreCategorizationReport,
-            ReferenceGenreTreeOptions, ReferenceGenreTreeReport,
-            build_reference_genre_categorization, build_reference_genre_tree,
+        reference_taxonomy::{
+            DEFAULT_REFERENCE_TAXONOMY_KEYWORD_BATCH_SIZE,
+            DEFAULT_REFERENCE_TAXONOMY_MAX_CHILD_KEYWORDS_PER_MERGE_NODE,
+            DEFAULT_REFERENCE_TAXONOMY_MAX_KEYWORDS_PER_PAPER,
+            ReferenceTaxonomyCategorizationReport, ReferenceTaxonomyOptions,
+            ReferenceTaxonomyReport, build_reference_taxonomy,
+            build_reference_taxonomy_categorization as build_reference_taxonomy_categorization_report,
             preview_category_tree,
         },
     },
-    session::workspace::SESSION_TREE_PREVIEW_FILE,
-    session::{RunWorkspace, SessionTreePreview},
+    session::workspace::SESSION_TAXONOMY_PREVIEW_FILE,
+    session::{RunWorkspace, SessionTaxonomyPreview},
     terminal::Verbosity,
 };
 
 use super::path_resolution::absolutize_config;
 
-pub async fn build_reference_genre_tree_report(
+pub async fn build_reference_taxonomy_report(
     config: AppConfig,
     manifest_path: Option<PathBuf>,
     output_dir: Option<PathBuf>,
@@ -35,24 +36,24 @@ pub async fn build_reference_genre_tree_report(
     merge_depth: Option<usize>,
     max_keywords_per_paper: Option<usize>,
     max_child_keywords_per_merge_node: Option<usize>,
-) -> Result<ReferenceGenreTreeReport> {
+) -> Result<ReferenceTaxonomyReport> {
     let config = absolutize_config(config)?;
     let cwd = env::current_dir()?;
     let manifest_path = manifest_path.unwrap_or_else(|| config.reference_manifest_path.clone());
     let manifest_path = absolutize_path(&cwd, manifest_path);
     let output_dir = output_dir.map(|path| absolutize_path(&cwd, path));
     let verbosity = Verbosity::new(config.verbose, config.debug, config.quiet);
-    let report = build_reference_genre_tree(
+    let report = build_reference_taxonomy(
         &manifest_path,
-        &ReferenceGenreTreeOptions {
+        &ReferenceTaxonomyOptions {
             embedding_provider: config.embedding_provider,
             embedding_model: config.embedding_model.clone(),
             embedding_base_url: config.embedding_base_url.clone(),
             embedding_api_key: config.resolved_embedding_api_key()?,
-            genre_provider: config.llm_provider,
-            genre_model: config.llm_model.clone(),
-            genre_base_url: config.llm_base_url.clone(),
-            genre_api_key: config.resolved_api_key()?,
+            taxonomy_provider: config.llm_provider,
+            taxonomy_model: config.llm_model.clone(),
+            taxonomy_base_url: config.llm_base_url.clone(),
+            taxonomy_api_key: config.resolved_api_key()?,
             extractor: ExtractorMode::Auto,
             pdf_extract_workers: config.pdf_extract_workers,
             cluster_count,
@@ -62,18 +63,18 @@ pub async fn build_reference_genre_tree_report(
             umap_n_neighbors: umap_n_neighbors.unwrap_or(DEFAULT_FAST_UMAP_NEIGHBORS),
             merge_depth,
             paper_keyword_batch_size: paper_keyword_batch_size
-                .unwrap_or(DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE),
+                .unwrap_or(DEFAULT_REFERENCE_TAXONOMY_KEYWORD_BATCH_SIZE),
             max_keywords_per_paper: max_keywords_per_paper
-                .unwrap_or(DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER),
+                .unwrap_or(DEFAULT_REFERENCE_TAXONOMY_MAX_KEYWORDS_PER_PAPER),
             max_child_keywords_per_merge_node: max_child_keywords_per_merge_node
-                .unwrap_or(DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE),
+                .unwrap_or(DEFAULT_REFERENCE_TAXONOMY_MAX_CHILD_KEYWORDS_PER_MERGE_NODE),
         },
         verbosity,
     )
     .await?;
 
     println!(
-        "Built keyword genre tree for {} paper(s) from {} using {} linkage on {} after {} reduction",
+        "Built keyword taxonomy for {} paper(s) from {} using {} linkage on {} after {} reduction",
         report.paper_count, report.set_id, report.linkage, report.distance_metric, report.transform
     );
     println!(
@@ -81,12 +82,12 @@ pub async fn build_reference_genre_tree_report(
         report.flat_cluster_count, report.ari, report.nmi
     );
     println!("Paper keywords: {}", report.paper_keywords_path.display());
-    println!("Genre tree JSON: {}", report.json_path.display());
-    println!("Genre tree Markdown: {}", report.markdown_path.display());
+    println!("Taxonomy JSON: {}", report.json_path.display());
+    println!("Taxonomy Markdown: {}", report.markdown_path.display());
     Ok(report)
 }
 
-pub async fn build_reference_genre_tree_categorization(
+pub async fn build_reference_taxonomy_categorization(
     mut config: AppConfig,
     manifest_path: Option<PathBuf>,
     destination_dir: Option<PathBuf>,
@@ -98,7 +99,7 @@ pub async fn build_reference_genre_tree_categorization(
     merge_depth: Option<usize>,
     max_keywords_per_paper: Option<usize>,
     max_child_keywords_per_merge_node: Option<usize>,
-) -> Result<ReferenceGenreCategorizationReport> {
+) -> Result<ReferenceTaxonomyCategorizationReport> {
     if let Some(path) = destination_dir {
         config.output = path;
     }
@@ -117,17 +118,17 @@ pub async fn build_reference_genre_tree_categorization(
             verbosity.muted(workspace.root_dir().display().to_string())
         ),
     );
-    let result = build_reference_genre_categorization(
+    let result = build_reference_taxonomy_categorization_report(
         &manifest_path,
-        &ReferenceGenreTreeOptions {
+        &ReferenceTaxonomyOptions {
             embedding_provider: config.embedding_provider,
             embedding_model: config.embedding_model.clone(),
             embedding_base_url: config.embedding_base_url.clone(),
             embedding_api_key: config.resolved_embedding_api_key()?,
-            genre_provider: config.llm_provider,
-            genre_model: config.llm_model.clone(),
-            genre_base_url: config.llm_base_url.clone(),
-            genre_api_key: config.resolved_api_key()?,
+            taxonomy_provider: config.llm_provider,
+            taxonomy_model: config.llm_model.clone(),
+            taxonomy_base_url: config.llm_base_url.clone(),
+            taxonomy_api_key: config.resolved_api_key()?,
             extractor: ExtractorMode::Auto,
             pdf_extract_workers: config.pdf_extract_workers,
             cluster_count,
@@ -137,11 +138,11 @@ pub async fn build_reference_genre_tree_categorization(
             umap_n_neighbors: umap_n_neighbors.unwrap_or(DEFAULT_FAST_UMAP_NEIGHBORS),
             merge_depth,
             paper_keyword_batch_size: paper_keyword_batch_size
-                .unwrap_or(DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE),
+                .unwrap_or(DEFAULT_REFERENCE_TAXONOMY_KEYWORD_BATCH_SIZE),
             max_keywords_per_paper: max_keywords_per_paper
-                .unwrap_or(DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER),
+                .unwrap_or(DEFAULT_REFERENCE_TAXONOMY_MAX_KEYWORDS_PER_PAPER),
             max_child_keywords_per_merge_node: max_child_keywords_per_merge_node
-                .unwrap_or(DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE),
+                .unwrap_or(DEFAULT_REFERENCE_TAXONOMY_MAX_CHILD_KEYWORDS_PER_MERGE_NODE),
         },
         &config.output,
         config.dry_run,
@@ -150,10 +151,9 @@ pub async fn build_reference_genre_tree_categorization(
     .await?;
     workspace.save_report(&result.run_report)?;
     workspace.save_artifact(
-        SESSION_TREE_PREVIEW_FILE,
-        &SessionTreePreview {
-            label: "Genre Tree".to_string(),
-            categories: vec![preview_category_tree(&result.genre_tree.tree)],
+        SESSION_TAXONOMY_PREVIEW_FILE,
+        &SessionTaxonomyPreview {
+            categories: vec![preview_category_tree(&result.reference_taxonomy.tree)],
         },
     )?;
     workspace.mark_completed()?;

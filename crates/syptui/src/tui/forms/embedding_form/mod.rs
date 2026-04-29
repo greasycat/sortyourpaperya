@@ -2,7 +2,7 @@ mod draw;
 mod state;
 mod validation;
 
-pub(crate) use self::state::{EmbeddingGenreTreeForm, EmbeddingGenreTreeFormPrefs};
+pub(crate) use self::state::{EmbeddingTaxonomyForm, EmbeddingTaxonomyFormPrefs};
 
 struct EmbeddingFieldDescriptor {
     label: &'static str,
@@ -12,7 +12,7 @@ struct EmbeddingFieldDescriptor {
 const EMBEDDING_FIELDS: [EmbeddingFieldDescriptor; 25] = [
     EmbeddingFieldDescriptor {
         label: "Reference Manifest",
-        help: "Curated test-set manifest used as the source corpus for the embedding-assisted genre-tree experiment.",
+        help: "Curated test-set manifest used as the source corpus for the embedding-assisted taxonomy experiment.",
     },
     EmbeddingFieldDescriptor {
         label: "Destination Directory",
@@ -43,24 +43,24 @@ const EMBEDDING_FIELDS: [EmbeddingFieldDescriptor; 25] = [
         help: "Literal key, shell command, or environment variable name for embedding authentication, depending on the selected source.",
     },
     EmbeddingFieldDescriptor {
-        label: "Genre Provider",
+        label: "Taxonomy Provider",
         help: "Provider used for paper-keyword extraction and bottom-up merge keyword generalization.",
     },
     EmbeddingFieldDescriptor {
-        label: "Genre Model",
-        help: "Model used for the keyword-based genre labeling passes.",
+        label: "Taxonomy Model",
+        help: "Model used for the keyword-based taxonomy labeling passes.",
     },
     EmbeddingFieldDescriptor {
-        label: "Genre Base URL",
-        help: "Optional custom endpoint for the genre-model provider.",
+        label: "Taxonomy Base URL",
+        help: "Optional custom endpoint for the taxonomy-model provider.",
     },
     EmbeddingFieldDescriptor {
-        label: "Genre API Key Source",
-        help: "How the genre-model API key is loaded: literal text, shell command output, or an environment variable name.",
+        label: "Taxonomy API Key Source",
+        help: "How the taxonomy-model API key is loaded: literal text, shell command output, or an environment variable name.",
     },
     EmbeddingFieldDescriptor {
-        label: "Genre API Key Value",
-        help: "Literal key, shell command, or environment variable name for genre-model authentication, depending on the selected source.",
+        label: "Taxonomy API Key Value",
+        help: "Literal key, shell command, or environment variable name for taxonomy-model authentication, depending on the selected source.",
     },
     EmbeddingFieldDescriptor {
         label: "UMAP Components",
@@ -80,7 +80,7 @@ const EMBEDDING_FIELDS: [EmbeddingFieldDescriptor; 25] = [
     },
     EmbeddingFieldDescriptor {
         label: "Merge Depth",
-        help: "Optional output-depth limit for the exported genre tree. Leave blank to render the full hierarchy.",
+        help: "Optional output-depth limit for the exported taxonomy. Leave blank to render the full hierarchy.",
     },
     EmbeddingFieldDescriptor {
         label: "Paper Keyword Batch Size",
@@ -108,7 +108,7 @@ const EMBEDDING_FIELDS: [EmbeddingFieldDescriptor; 25] = [
     },
     EmbeddingFieldDescriptor {
         label: "Run Categorization",
-        help: "Build the embedding-assisted Rust reference genre tree, generate move actions, and then preview or apply them.",
+        help: "Build the embedding-assisted Rust reference taxonomy, generate move actions, and then preview or apply them.",
     },
 ];
 

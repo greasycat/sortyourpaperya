@@ -4,10 +4,10 @@ mod queries;
 mod store;
 mod types;
 
-pub(crate) use types::SESSION_TREE_PREVIEW_FILE;
+pub(crate) use types::SESSION_TAXONOMY_PREVIEW_FILE;
 pub use types::{
     ExtractTextState, FilterSizeState, RunStage, RunSummary, RunWorkspace, SessionConfigSummary,
-    SessionDetails, SessionStatusSummary, SessionTreePreview, StageFailure,
+    SessionDetails, SessionStatusSummary, SessionTaxonomyPreview, StageFailure,
 };
 
 #[cfg(test)]
@@ -18,8 +18,8 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        ExtractTextState, FilterSizeState, RunStage, RunWorkspace, SESSION_TREE_PREVIEW_FILE,
-        SessionConfigSummary, SessionStatusSummary, SessionTreePreview, StageFailure,
+        ExtractTextState, FilterSizeState, RunStage, RunWorkspace, SESSION_TAXONOMY_PREVIEW_FILE,
+        SessionConfigSummary, SessionStatusSummary, SessionTaxonomyPreview, StageFailure,
     };
     use crate::config::{ApiKeySource, AppConfig};
     use crate::llm::LlmProvider;
@@ -444,8 +444,8 @@ mod tests {
         assert_eq!(details.report.expect("report").scanned, 4);
         assert_eq!(details.taxonomy.expect("taxonomy")[0].name, "AI");
         assert_eq!(
-            details.preview_tree.expect("preview tree").label,
-            "Taxonomy"
+            details.taxonomy_preview.expect("preview tree").categories[0].name,
+            "AI"
         );
         assert_eq!(
             details.available_stage_artifacts,
@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn inspect_run_loads_saved_genre_tree_preview_when_taxonomy_stage_is_missing() {
+    fn inspect_run_loads_saved_reference_taxonomy_preview_when_taxonomy_stage_is_missing() {
         let dir = tempdir().expect("tempdir");
         let cache_root = dir.path().join("cache");
         let cfg = sample_config();
@@ -464,9 +464,8 @@ mod tests {
         workspace.mark_completed().expect("mark completed");
         workspace
             .save_artifact(
-                SESSION_TREE_PREVIEW_FILE,
-                &SessionTreePreview {
-                    label: "Genre Tree".to_string(),
+                SESSION_TAXONOMY_PREVIEW_FILE,
+                &SessionTaxonomyPreview {
                     categories: vec![CategoryTree {
                         name: "Root: machine learning [2 papers]".to_string(),
                         children: vec![CategoryTree {
@@ -482,8 +481,8 @@ mod tests {
 
         assert!(details.taxonomy.is_none());
         assert_eq!(
-            details.preview_tree.expect("preview tree").label,
-            "Genre Tree"
+            details.taxonomy_preview.expect("preview tree").categories[0].name,
+            "Root: machine learning [2 papers]"
         );
     }
 

@@ -2,14 +2,15 @@ use std::{env, fs, path::Path};
 
 use crate::{
     llm::LlmProvider,
-    tui::forms::{ApiKeySourceMode, UiVerbosity, embedding_field_label, provider_label},
+    tui::forms::{
+        ApiKeySourceMode, UiVerbosity, ValidationIssue, ValidationSeverity, embedding_field_label,
+        provider_label,
+    },
 };
 
-use super::state::{
-    EmbeddingGenreTreeForm, EmbeddingGenreTreeFormAnalysis, ValidationIssue, ValidationSeverity,
-};
+use super::state::{EmbeddingTaxonomyForm, EmbeddingTaxonomyFormAnalysis};
 
-impl EmbeddingGenreTreeFormAnalysis {
+impl EmbeddingTaxonomyFormAnalysis {
     pub(crate) fn has_errors(&self) -> bool {
         self.issues
             .iter()
@@ -94,8 +95,8 @@ impl EmbeddingGenreTreeFormAnalysis {
     }
 }
 
-impl EmbeddingGenreTreeForm {
-    pub(crate) fn analysis(&self) -> EmbeddingGenreTreeFormAnalysis {
+impl EmbeddingTaxonomyForm {
+    pub(crate) fn analysis(&self) -> EmbeddingTaxonomyFormAnalysis {
         let mut issues = Vec::new();
 
         self.validate_required_file(0, &self.reference_manifest_path, &mut issues);
@@ -122,11 +123,11 @@ impl EmbeddingGenreTreeForm {
         self.validate_model_and_auth(
             9,
             12,
-            self.genre_provider,
-            self.genre_model.trim(),
-            self.genre_api_key_source,
-            self.genre_api_key_value.trim(),
-            "Genre",
+            self.taxonomy_provider,
+            self.taxonomy_model.trim(),
+            self.taxonomy_api_key_source,
+            self.taxonomy_api_key_value.trim(),
+            "Taxonomy",
             &mut issues,
         );
 
@@ -177,7 +178,7 @@ impl EmbeddingGenreTreeForm {
             }
         };
 
-        EmbeddingGenreTreeFormAnalysis { request, issues }
+        EmbeddingTaxonomyFormAnalysis { request, issues }
     }
 
     fn validate_required_file(&self, field: usize, value: &str, issues: &mut Vec<ValidationIssue>) {
@@ -360,7 +361,7 @@ impl EmbeddingGenreTreeForm {
 
 pub(crate) fn summarize_issue(
     issue: &ValidationIssue,
-    _analysis: &EmbeddingGenreTreeFormAnalysis,
+    _analysis: &EmbeddingTaxonomyFormAnalysis,
 ) -> String {
     if let Some(field) = issue.field {
         format!(

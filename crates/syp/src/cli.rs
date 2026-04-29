@@ -15,12 +15,12 @@ use syp_core::{
         DEFAULT_REFERENCE_CLUSTER_COUNT,
     },
     papers::extract::ExtractorMode,
-    papers::genre_tree::{
-        DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE,
-        DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE,
-        DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER,
-    },
     papers::placement::{PlacementAssistance, PlacementMode},
+    papers::reference_taxonomy::{
+        DEFAULT_REFERENCE_TAXONOMY_KEYWORD_BATCH_SIZE,
+        DEFAULT_REFERENCE_TAXONOMY_MAX_CHILD_KEYWORDS_PER_MERGE_NODE,
+        DEFAULT_REFERENCE_TAXONOMY_MAX_KEYWORDS_PER_PAPER,
+    },
     papers::taxonomy::{TaxonomyAssistance, TaxonomyMode},
     session::RunStage,
     testsets,
@@ -87,7 +87,7 @@ pub struct ReferenceArgs {
 pub enum ReferenceCommands {
     Index(ReferenceIndexArgs),
     Cluster(ReferenceClusterArgs),
-    GenreTree(ReferenceGenreTreeArgs),
+    Taxonomy(ReferenceTaxonomyArgs),
 }
 
 #[derive(Debug, Args)]
@@ -115,7 +115,7 @@ pub struct ReferenceClusterArgs {
 }
 
 #[derive(Debug, Args)]
-pub struct ReferenceGenreTreeArgs {
+pub struct ReferenceTaxonomyArgs {
     #[arg(long)]
     pub manifest: Option<PathBuf>,
 
@@ -128,7 +128,7 @@ pub struct ReferenceGenreTreeArgs {
     #[arg(long)]
     pub output_dir: Option<PathBuf>,
 
-    #[arg(long, default_value_t = DEFAULT_REFERENCE_GENRE_KEYWORD_BATCH_SIZE)]
+    #[arg(long, default_value_t = DEFAULT_REFERENCE_TAXONOMY_KEYWORD_BATCH_SIZE)]
     pub paper_keyword_batch_size: usize,
 
     #[arg(long, default_value_t = DEFAULT_FAST_UMAP_COMPONENTS)]
@@ -140,10 +140,10 @@ pub struct ReferenceGenreTreeArgs {
     #[arg(long)]
     pub merge_depth: Option<usize>,
 
-    #[arg(long, default_value_t = DEFAULT_REFERENCE_GENRE_MAX_KEYWORDS_PER_PAPER)]
+    #[arg(long, default_value_t = DEFAULT_REFERENCE_TAXONOMY_MAX_KEYWORDS_PER_PAPER)]
     pub max_keywords_per_paper: usize,
 
-    #[arg(long, default_value_t = DEFAULT_REFERENCE_GENRE_MAX_CHILD_KEYWORDS_PER_MERGE_NODE)]
+    #[arg(long, default_value_t = DEFAULT_REFERENCE_TAXONOMY_MAX_CHILD_KEYWORDS_PER_MERGE_NODE)]
     pub max_child_keywords_per_merge_node: usize,
 }
 
@@ -589,7 +589,7 @@ mod tests {
                     assert!(index.force);
                 }
                 ReferenceCommands::Cluster(_) => panic!("expected reference index command"),
-                ReferenceCommands::GenreTree(_) => panic!("expected reference index command"),
+                ReferenceCommands::Taxonomy(_) => panic!("expected reference index command"),
             },
             other => panic!("expected reference index command, got {other:?}"),
         }
@@ -629,11 +629,11 @@ mod tests {
     }
 
     #[test]
-    fn parses_reference_genre_tree_subcommand() {
+    fn parses_reference_taxonomy_subcommand() {
         let cli = Cli::parse_from([
             "syp",
             "reference",
-            "genre-tree",
+            "taxonomy",
             "--manifest",
             "assets/testsets/scijudgebench-diverse.toml",
             "--cluster-count",
@@ -641,7 +641,7 @@ mod tests {
             "--linkage",
             "ward",
             "--output-dir",
-            "tmp/rust-genre-tree",
+            "tmp/rust-taxonomy",
             "--paper-keyword-batch-size",
             "12",
             "--umap-n-components",
@@ -658,22 +658,25 @@ mod tests {
 
         match cli.command {
             Some(Commands::Reference(args)) => match args.command {
-                ReferenceCommands::GenreTree(genre_tree) => {
+                ReferenceCommands::Taxonomy(reference_taxonomy) => {
                     assert_eq!(
-                        genre_tree.manifest,
+                        reference_taxonomy.manifest,
                         Some("assets/testsets/scijudgebench-diverse.toml".into())
                     );
-                    assert_eq!(genre_tree.cluster_count, 16);
-                    assert_eq!(genre_tree.linkage, ClusterLinkage::Ward);
-                    assert_eq!(genre_tree.output_dir, Some("tmp/rust-genre-tree".into()));
-                    assert_eq!(genre_tree.paper_keyword_batch_size, 12);
-                    assert_eq!(genre_tree.umap_n_components, 8);
-                    assert_eq!(genre_tree.umap_n_neighbors, 15);
-                    assert_eq!(genre_tree.merge_depth, Some(4));
-                    assert_eq!(genre_tree.max_keywords_per_paper, 9);
-                    assert_eq!(genre_tree.max_child_keywords_per_merge_node, 22);
+                    assert_eq!(reference_taxonomy.cluster_count, 16);
+                    assert_eq!(reference_taxonomy.linkage, ClusterLinkage::Ward);
+                    assert_eq!(
+                        reference_taxonomy.output_dir,
+                        Some("tmp/rust-taxonomy".into())
+                    );
+                    assert_eq!(reference_taxonomy.paper_keyword_batch_size, 12);
+                    assert_eq!(reference_taxonomy.umap_n_components, 8);
+                    assert_eq!(reference_taxonomy.umap_n_neighbors, 15);
+                    assert_eq!(reference_taxonomy.merge_depth, Some(4));
+                    assert_eq!(reference_taxonomy.max_keywords_per_paper, 9);
+                    assert_eq!(reference_taxonomy.max_child_keywords_per_merge_node, 22);
                 }
-                other => panic!("expected reference genre-tree command, got {other:?}"),
+                other => panic!("expected reference taxonomy command, got {other:?}"),
             },
             other => panic!("expected reference command, got {other:?}"),
         }

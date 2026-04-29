@@ -16,7 +16,7 @@ use crate::{
     report::{FileAction, PlanAction, RunReport},
     session::{
         RunStage, RunSummary, SessionConfigSummary, SessionDetails, SessionStatusSummary,
-        SessionTreePreview,
+        SessionTaxonomyPreview,
     },
     terminal::{AlertSeverity, InspectReviewPrompt, InspectReviewRequest},
 };
@@ -26,7 +26,7 @@ pub(super) use super::{app, model, render};
 use super::{
     app::App,
     backend::BackendEvent,
-    forms::{EmbeddingGenreTreeForm, ExtractForm, RunForm, UiVerbosity, ValidationSeverity},
+    forms::{EmbeddingTaxonomyForm, ExtractForm, RunForm, UiVerbosity, ValidationSeverity},
     model::{
         OperationDetail, OperationState, OperationTab, OperationView, Overlay, ProgressEntry,
         RunFormMode, Screen, SessionRunAction, StageTiming,
@@ -47,7 +47,7 @@ fn test_app() -> App {
         screen: Screen::Operation,
         home_index: 0,
         run_form: RunForm::default(),
-        embedding_form: EmbeddingGenreTreeForm::from_config(&AppConfig::default()),
+        embedding_form: EmbeddingTaxonomyForm::from_config(&AppConfig::default()),
         run_form_mode: RunFormMode::PureLlm,
         extract_form: ExtractForm::default(),
         session_view: SessionView::default(),
@@ -313,8 +313,7 @@ fn sample_session_details(run: RunSummary) -> SessionDetails {
                 children: vec![],
             }],
         }]),
-        preview_tree: Some(SessionTreePreview {
-            label: "Taxonomy".to_string(),
+        taxonomy_preview: Some(SessionTaxonomyPreview {
             categories: vec![crate::papers::taxonomy::CategoryTree {
                 name: "AI".to_string(),
                 children: vec![crate::papers::taxonomy::CategoryTree {

@@ -6,8 +6,6 @@ mod validation;
 
 pub(crate) use self::directory_query::list_relative_directories;
 pub(crate) use self::state::RunForm;
-#[cfg(test)]
-pub(crate) use self::state::ValidationSeverity;
 
 #[cfg(test)]
 mod tests;

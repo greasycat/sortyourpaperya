@@ -1,21 +1,24 @@
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
-    prelude::{Color, Frame, Line, Modifier, Span, Style},
-    widgets::{ListItem, Paragraph, Wrap},
+    prelude::{Frame, Line, Modifier, Span, Style},
+    widgets::{Paragraph, Wrap},
 };
 
 use crate::tui::{
-    forms::{embedding_field_help, embedding_field_label, linkage_label, provider_label},
+    forms::{
+        FormFieldColumn, badge_span, embedding_field_help, embedding_field_label,
+        labeled_value_line, linkage_label, provider_label, render_form_field_column,
+        render_selected_field_panel, section_header_line,
+    },
     theme::ThemePalette,
-    ui_widgets::{render_selectable_list, stylized_body_line},
 };
 
 use super::{
-    state::{EmbeddingGenreTreeForm, EmbeddingGenreTreeFormAnalysis},
+    state::{EmbeddingTaxonomyForm, EmbeddingTaxonomyFormAnalysis},
     validation::{api_key_summary, display_path_line, summarize_issue},
 };
 
-impl EmbeddingGenreTreeForm {
+impl EmbeddingTaxonomyForm {
     pub(crate) fn draw(&self, frame: &mut Frame, area: Rect, theme: ThemePalette) {
         let analysis = self.analysis();
         let (chunks, side_chunks) = if area.width < 140 {
@@ -49,7 +52,7 @@ impl EmbeddingGenreTreeForm {
         &self,
         frame: &mut Frame,
         area: Rect,
-        analysis: &EmbeddingGenreTreeFormAnalysis,
+        analysis: &EmbeddingTaxonomyFormAnalysis,
         theme: ThemePalette,
     ) {
         let outer = theme.block(self.panel_label());
@@ -87,7 +90,7 @@ impl EmbeddingGenreTreeForm {
             ],
             [
                 ("Embedding", &[3, 4, 5, 6, 7]),
-                ("Genre Model", &[8, 9, 10, 11, 12]),
+                ("Taxonomy Model", &[8, 9, 10, 11, 12]),
                 ("", &[]),
             ],
             [
@@ -95,7 +98,7 @@ impl EmbeddingGenreTreeForm {
                 ("Tags", &[18, 19, 20]),
                 (
                     "Output",
-                    &[21, 22, 23, EmbeddingGenreTreeForm::RUN_BUTTON_INDEX],
+                    &[21, 22, 23, EmbeddingTaxonomyForm::RUN_BUTTON_INDEX],
                 ),
             ],
         ];
@@ -109,7 +112,7 @@ impl EmbeddingGenreTreeForm {
         &self,
         frame: &mut Frame,
         area: Rect,
-        analysis: &EmbeddingGenreTreeFormAnalysis,
+        analysis: &EmbeddingTaxonomyFormAnalysis,
         theme: ThemePalette,
     ) {
         let (infos, warnings, errors) = analysis.issue_counts();
@@ -184,14 +187,14 @@ impl EmbeddingGenreTreeForm {
                 theme.panel_fg,
             ),
             labeled_value_line(
-                "Genre",
+                "Taxonomy",
                 &format!(
                     "{} / {}",
-                    provider_label(self.genre_provider),
-                    if self.genre_model.trim().is_empty() {
+                    provider_label(self.taxonomy_provider),
+                    if self.taxonomy_model.trim().is_empty() {
                         "<missing>"
                     } else {
-                        self.genre_model.trim()
+                        self.taxonomy_model.trim()
                     }
                 ),
                 theme.accent,
@@ -200,9 +203,9 @@ impl EmbeddingGenreTreeForm {
             labeled_value_line(
                 "Auth",
                 &format!(
-                    "embed {} | genre {}",
+                    "embed {} | taxonomy {}",
                     api_key_summary(self.embedding_api_key_source, &self.embedding_api_key_value),
-                    api_key_summary(self.genre_api_key_source, &self.genre_api_key_value)
+                    api_key_summary(self.taxonomy_api_key_source, &self.taxonomy_api_key_value)
                 ),
                 theme.accent,
                 theme.panel_fg,
@@ -316,44 +319,18 @@ impl EmbeddingGenreTreeForm {
         &self,
         frame: &mut Frame,
         area: Rect,
-        analysis: &EmbeddingGenreTreeFormAnalysis,
+        analysis: &EmbeddingTaxonomyFormAnalysis,
         theme: ThemePalette,
     ) {
-        let selected_label = embedding_field_label(self.selected);
         let selected_value = self.value(self.selected);
-        let mut lines = vec![
-            Line::from(Span::styled(
-                selected_label,
-                Style::default()
-                    .fg(theme.info)
-                    .bg(theme.panel_bg)
-                    .add_modifier(Modifier::BOLD),
-            )),
-            Line::from(""),
-            section_header_line("Description", theme.info),
-            stylized_body_line(embedding_field_help(self.selected), theme),
-            Line::from(""),
-            section_header_line("Current", theme.success),
-            stylized_body_line(&selected_value, theme),
-        ];
-
-        if let Some(issue) = analysis.field_issue(self.selected) {
-            lines.push(Line::from(""));
-            lines.push(section_header_line("Issue", issue.severity.color()));
-            lines.push(Line::from(Span::styled(
-                format!("{}: {}", issue.severity.title(), issue.message),
-                Style::default()
-                    .fg(issue.severity.color())
-                    .add_modifier(Modifier::BOLD),
-            )));
-        }
-
-        frame.render_widget(
-            Paragraph::new(lines)
-                .style(theme.panel_style())
-                .wrap(Wrap { trim: false })
-                .block(theme.block("Selected Field")),
+        render_selected_field_panel(
+            frame,
             area,
+            embedding_field_label(self.selected),
+            embedding_field_help(self.selected),
+            &selected_value,
+            analysis.field_issue(self.selected),
+            theme,
         );
     }
 
@@ -362,95 +339,22 @@ impl EmbeddingGenreTreeForm {
         frame: &mut Frame,
         area: Rect,
         sections: &[(&str, &[usize])],
-        analysis: &EmbeddingGenreTreeFormAnalysis,
+        analysis: &EmbeddingTaxonomyFormAnalysis,
         theme: ThemePalette,
     ) {
-        let mut items = Vec::new();
-        let mut selected_item = None;
-        for (section_index, (title, fields)) in sections.iter().enumerate() {
-            if fields.is_empty() {
-                continue;
-            }
-            if section_index > 0 {
-                items.push(ListItem::new(""));
-            }
-            items.push(ListItem::new(Line::from(Span::styled(
-                (*title).to_string(),
-                Style::default()
-                    .fg(theme.info)
-                    .bg(theme.panel_bg)
-                    .add_modifier(Modifier::BOLD),
-            ))));
-
-            for field_index in *fields {
-                if *field_index == Self::RUN_BUTTON_INDEX {
-                    if *field_index == self.selected {
-                        selected_item = Some(items.len());
-                    }
-                    items.push(ListItem::new(Line::styled(
-                        "  [ Run Categorization ]  ",
-                        Style::default()
-                            .fg(theme.selection_fg)
-                            .bg(theme.selection_bg)
-                            .add_modifier(Modifier::BOLD),
-                    )));
-                    continue;
-                }
-
-                let marker = analysis
-                    .field_issue(*field_index)
-                    .map_or(' ', |issue| issue.severity.marker());
-                let content = format!(
-                    "{} {}: {}",
-                    marker,
-                    embedding_field_label(*field_index),
-                    self.value(*field_index)
-                );
-                if *field_index == self.selected {
-                    selected_item = Some(items.len());
-                }
-                if let Some(issue) = analysis.field_issue(*field_index) {
-                    items.push(ListItem::new(Line::styled(
-                        content,
-                        Style::default().fg(issue.severity.color()),
-                    )));
-                } else {
-                    items.push(ListItem::new(content));
-                }
-            }
-        }
-
-        render_selectable_list(frame, area, theme.block(""), items, selected_item, theme);
+        render_form_field_column(
+            frame,
+            area,
+            FormFieldColumn {
+                sections,
+                selected: self.selected,
+                run_button_index: Self::RUN_BUTTON_INDEX,
+                run_button_label: "  [ Run Categorization ]  ",
+                issue_for: |field| analysis.field_issue(field),
+                label_for: embedding_field_label,
+                value_for: |field| self.value(field),
+            },
+            theme,
+        );
     }
-}
-
-fn badge_span(label: &str, color: Color) -> Span<'static> {
-    Span::styled(
-        format!("[{label}]"),
-        Style::default().fg(color).add_modifier(Modifier::BOLD),
-    )
-}
-
-fn section_header_line(title: &str, color: Color) -> Line<'static> {
-    Line::from(Span::styled(
-        title.to_string(),
-        Style::default().fg(color).add_modifier(Modifier::BOLD),
-    ))
-}
-
-fn labeled_value_line(
-    label: &str,
-    value: &str,
-    label_color: Color,
-    value_color: Color,
-) -> Line<'static> {
-    Line::from(vec![
-        Span::styled(
-            format!("{label:<8}"),
-            Style::default()
-                .fg(label_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(value.to_string(), Style::default().fg(value_color)),
-    ])
 }

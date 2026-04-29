@@ -10,14 +10,15 @@ use std::{
 use syp_core::testsets;
 
 use crate::{
+    CliArgs,
     config::{self, AppConfig},
     error::Result,
-    prefs, CliArgs,
+    prefs,
 };
 
 use super::{
     backend::BackendEvent,
-    forms::{EmbeddingGenreTreeForm, ExtractForm, RunForm},
+    forms::{EmbeddingTaxonomyForm, ExtractForm, RunForm},
     model::{
         HomeAction, OperationAlert, OperationDetail, OperationOutcome, OperationState,
         OperationTab, Overlay, ProgressEntry, RunFormMode, Screen, StageTiming,
@@ -37,7 +38,7 @@ pub(super) struct App {
     pub(super) screen: Screen,
     pub(super) home_index: usize,
     pub(super) run_form: RunForm,
-    pub(super) embedding_form: EmbeddingGenreTreeForm,
+    pub(super) embedding_form: EmbeddingTaxonomyForm,
     pub(super) run_form_mode: RunFormMode,
     pub(super) extract_form: ExtractForm,
     pub(super) session_view: SessionView,
@@ -79,7 +80,7 @@ impl App {
             None
         };
         let run_form = RunForm::from_config(&base_config);
-        let mut embedding_form = EmbeddingGenreTreeForm::from_config(&base_config);
+        let mut embedding_form = EmbeddingTaxonomyForm::from_config(&base_config);
         embedding_form.apply_prefs(&prefs.embedding_assisted_form);
         let theme_name = prefs.theme;
 
