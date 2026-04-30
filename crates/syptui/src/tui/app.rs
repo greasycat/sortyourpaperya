@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     backend::BackendEvent,
-    forms::{EmbeddingTaxonomyForm, RunForm},
+    forms::RunForm,
     model::{
         HomeAction, OperationAlert, OperationDetail, OperationOutcome, OperationState,
         OperationTab, Overlay, ProgressEntry, RunFormMode, Screen, StageTiming,
@@ -38,7 +38,8 @@ pub(super) struct App {
     pub(super) screen: Screen,
     pub(super) home_index: usize,
     pub(super) run_form: RunForm,
-    pub(super) embedding_form: EmbeddingTaxonomyForm,
+    pub(super) embedding_run_form: RunForm,
+    pub(super) embedding_assisted_form_prefs: prefs::EmbeddingTaxonomyFormPrefs,
     pub(super) run_form_mode: RunFormMode,
     pub(super) session_view: SessionView,
     pub(super) overlay: Option<Overlay>,
@@ -79,15 +80,17 @@ impl App {
             None
         };
         let run_form = RunForm::from_config(&base_config);
-        let mut embedding_form = EmbeddingTaxonomyForm::from_config(&base_config);
-        embedding_form.apply_prefs(&prefs.embedding_assisted_form);
+        let embedding_run_form =
+            RunForm::from_config_for_mode(&base_config, RunFormMode::EmbeddingAssisted);
+        let embedding_assisted_form_prefs = prefs.embedding_assisted_form;
         let theme_name = prefs.theme;
 
         Ok(Self {
             screen: Screen::Home,
             home_index: 0,
             run_form,
-            embedding_form,
+            embedding_run_form,
+            embedding_assisted_form_prefs,
             run_form_mode: RunFormMode::PureLlm,
             session_view,
             overlay: None,
@@ -112,13 +115,28 @@ impl App {
     pub(super) fn enforce_debug_input(&mut self) {
         if let Some(input) = self.debug_input.as_ref() {
             self.run_form.input = input.clone();
+            self.embedding_run_form.input = input.clone();
+        }
+    }
+
+    pub(super) fn active_run_form(&self) -> &RunForm {
+        match self.run_form_mode {
+            RunFormMode::PureLlm => &self.run_form,
+            RunFormMode::EmbeddingAssisted => &self.embedding_run_form,
+        }
+    }
+
+    pub(super) fn active_run_form_mut(&mut self) -> &mut RunForm {
+        match self.run_form_mode {
+            RunFormMode::PureLlm => &mut self.run_form,
+            RunFormMode::EmbeddingAssisted => &mut self.embedding_run_form,
         }
     }
 
     pub(super) fn current_tui_preferences(&self) -> prefs::TuiPreferences {
         prefs::TuiPreferences {
             theme: self.theme_name,
-            embedding_assisted_form: self.embedding_form.to_prefs(),
+            embedding_assisted_form: self.embedding_assisted_form_prefs.clone(),
         }
     }
 
@@ -277,15 +295,10 @@ impl App {
 
     pub(super) fn apply_edit(&mut self, value: String) -> Result<()> {
         match self.screen {
-            Screen::RunForm => match self.run_form_mode {
-                RunFormMode::PureLlm => {
-                    self.run_form.apply_edit(value)?;
-                    self.enforce_debug_input();
-                }
-                RunFormMode::EmbeddingAssisted => {
-                    self.embedding_form.apply_edit(value)?;
-                }
-            },
+            Screen::RunForm => {
+                self.active_run_form_mut().apply_edit(value)?;
+                self.enforce_debug_input();
+            }
             Screen::Home | Screen::Sessions | Screen::Operation | Screen::TaxonomyReview => {}
         }
         Ok(())

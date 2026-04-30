@@ -381,7 +381,6 @@ pub(super) enum ConfirmAction {
     Quit,
     AbortOperation,
     SaveRunConfig(AppConfig),
-    SaveEmbeddingAssistedConfig,
     RemoveRun(RunSummary),
     ClearIncomplete,
     ClearAll,

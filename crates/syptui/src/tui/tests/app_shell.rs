@@ -47,7 +47,7 @@ fn home_overview_no_longer_duplicates_key_help() {
     assert!(
         lines
             .iter()
-            .any(|line| line.contains("Build taxonomy from embeddings"))
+            .any(|line| line.contains("Run PDF scan/extract"))
     );
 }
 
@@ -59,7 +59,7 @@ fn home_overview_uses_separate_description_cards() {
     let lines = render_lines(&app, 120, 28);
     let (_, pure_y) = find_text_position(&lines, "Run taxonomy and placement")
         .expect("pure llm card description should render");
-    let (_, embedding_y) = find_text_position(&lines, "Build taxonomy from embeddings")
+    let (_, embedding_y) = find_text_position(&lines, "Run PDF scan/extract")
         .expect("embedding card description should render");
     let (_, sessions_y) = find_text_position(&lines, "Resume, rerun")
         .expect("sessions card description should render");
@@ -122,7 +122,7 @@ fn home_overview_cards_do_not_show_borders() {
         .expect("selected card title should render");
     let (_, embedding_title_y) = find_text_position(&lines, "Categorize (embedding assisted)")
         .expect("unselected card title should render");
-    let (_, embedding_description_y) = find_text_position(&lines, "Build taxonomy from embeddings")
+    let (_, embedding_description_y) = find_text_position(&lines, "Run PDF scan/extract")
         .expect("unselected card description should render");
 
     assert!(!lines[selected_title_y].contains('┌'));
@@ -428,6 +428,10 @@ fn selecting_embedding_assisted_home_action_activates_embedding_panel() {
     assert_eq!(
         app.run_form_mode,
         super::model::RunFormMode::EmbeddingAssisted
+    );
+    assert_eq!(
+        app.active_run_form().taxonomy_assistance(),
+        crate::papers::taxonomy::TaxonomyAssistance::EmbeddingGuided
     );
 }
 

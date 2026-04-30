@@ -196,20 +196,20 @@ fn categorize_panels_keep_separate_form_state() {
     let mut app = test_app();
     app.screen = Screen::RunForm;
     app.run_form.input = "pure-papers".to_string();
-    app.embedding_form.output_dir = "embedding-output".to_string();
+    app.embedding_run_form.output = "embedding-output".to_string();
 
     app.run_form_mode = super::model::RunFormMode::PureLlm;
     app.run_form.selected = 1;
     app.apply_edit("pure-output".to_string())
         .expect("pure form edit should apply");
     assert_eq!(app.run_form.output, "pure-output");
-    assert_eq!(app.embedding_form.output_dir, "embedding-output");
+    assert_eq!(app.embedding_run_form.output, "embedding-output");
 
     app.run_form_mode = super::model::RunFormMode::EmbeddingAssisted;
-    app.embedding_form.selected = 1;
+    app.embedding_run_form.selected = 1;
     app.apply_edit("embedding-updated".to_string())
         .expect("embedding form edit should apply");
-    assert_eq!(app.embedding_form.output_dir, "embedding-updated");
+    assert_eq!(app.embedding_run_form.output, "embedding-updated");
     assert_eq!(app.run_form.output, "pure-output");
     assert_eq!(app.run_form.input, "pure-papers");
 }

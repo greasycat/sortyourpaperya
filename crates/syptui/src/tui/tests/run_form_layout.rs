@@ -231,7 +231,7 @@ fn run_form_renders_workspace_with_preview_and_selected_field_panels() {
     let mut app = test_app();
     app.screen = Screen::RunForm;
 
-    let lines = render_lines(&app, 140, 40);
+    let lines = render_lines(&app, 140, 48);
 
     assert!(lines.iter().any(|line| line.contains("Paths & Scope")));
     assert!(lines.iter().any(|line| line.contains("Extraction")));
@@ -263,7 +263,7 @@ fn run_form_selected_run_button_shows_launch_copy() {
     app.screen = Screen::RunForm;
     app.run_form.selected = RunForm::RUN_BUTTON_INDEX;
 
-    let lines = render_lines(&app, 140, 40);
+    let lines = render_lines(&app, 140, 48);
 
     assert!(lines.iter().any(|line| line.contains("Run Button")));
     assert!(
@@ -348,7 +348,7 @@ fn embedding_assisted_panel_uses_mode_specific_titles() {
     app.screen = Screen::RunForm;
     app.run_form_mode = super::model::RunFormMode::EmbeddingAssisted;
 
-    let lines = render_lines(&app, 140, 40);
+    let lines = render_lines(&app, 140, 48);
 
     assert!(
         lines
@@ -360,10 +360,10 @@ fn embedding_assisted_panel_uses_mode_specific_titles() {
             .iter()
             .any(|line| line.contains("Categorize (embedding assisted) Preview"))
     );
-    assert!(lines.iter().any(|line| line.contains("Reference")));
-    assert!(lines.iter().any(|line| line.contains("UMAP")));
-    assert!(lines.iter().any(|line| line.contains("Agglomerative")));
-    assert!(lines.iter().any(|line| line.contains("Tags")));
-    assert!(!lines.iter().any(|line| line.contains("Taxonomy Strategy")));
-    assert!(!lines.iter().any(|line| line.contains("Placement Targets")));
+    assert!(lines.iter().any(|line| line.contains("Input Folder")));
+    assert!(lines.iter().any(|line| line.contains("Taxonomy Strategy")));
+    assert!(lines.iter().any(|line| line.contains("Placement Targets")));
+    assert!(!lines.iter().any(|line| line.contains("Reference Manifest")));
+    assert!(!lines.iter().any(|line| line.contains("UMAP")));
+    assert!(!lines.iter().any(|line| line.contains("Agglomerative")));
 }

@@ -1,10 +1,8 @@
-mod embedding_form;
 mod run_form;
 
 use crate::{
     error::{AppError, Result},
     llm::LlmProvider,
-    papers::cluster::ClusterLinkage,
     papers::placement::PlacementMode,
     papers::taxonomy::TaxonomyMode,
 };
@@ -20,10 +18,6 @@ use super::{
     ui_widgets::{render_selectable_list, stylized_body_line},
 };
 
-pub(crate) use self::embedding_form::EmbeddingTaxonomyFormPrefs;
-pub(super) use self::embedding_form::{
-    EmbeddingTaxonomyForm, embedding_field_help, embedding_field_label,
-};
 pub(super) use self::run_form::{RunForm, list_relative_directories};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -488,25 +482,6 @@ fn cycle_provider(value: LlmProvider, direction: i8) -> LlmProvider {
         LlmProvider::Openai,
         LlmProvider::Ollama,
         LlmProvider::Gemini,
-    ];
-    cycle_enum(value, &all, direction)
-}
-
-fn linkage_label(value: ClusterLinkage) -> &'static str {
-    match value {
-        ClusterLinkage::Average => "average",
-        ClusterLinkage::Complete => "complete",
-        ClusterLinkage::Single => "single",
-        ClusterLinkage::Ward => "ward",
-    }
-}
-
-fn cycle_linkage(value: ClusterLinkage, direction: i8) -> ClusterLinkage {
-    let all = [
-        ClusterLinkage::Average,
-        ClusterLinkage::Complete,
-        ClusterLinkage::Single,
-        ClusterLinkage::Ward,
     ];
     cycle_enum(value, &all, direction)
 }

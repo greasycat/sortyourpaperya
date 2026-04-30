@@ -8,24 +8,49 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::Result,
-    tui::{forms::EmbeddingTaxonomyFormPrefs, theme::UiThemeName},
+    llm::LlmProvider,
+    papers::cluster::ClusterLinkage,
+    tui::{
+        forms::{ApiKeySourceMode, UiVerbosity},
+        theme::UiThemeName,
+    },
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub(crate) struct EmbeddingTaxonomyFormPrefs {
+    pub(crate) reference_manifest_path: Option<String>,
+    pub(crate) output_dir: Option<String>,
+    pub(crate) pdf_extract_workers: Option<String>,
+    pub(crate) embedding_provider: Option<LlmProvider>,
+    pub(crate) embedding_model: Option<String>,
+    pub(crate) embedding_base_url: Option<String>,
+    pub(crate) embedding_api_key_source: Option<ApiKeySourceMode>,
+    pub(crate) embedding_api_key_value: Option<String>,
+    pub(crate) taxonomy_provider: Option<LlmProvider>,
+    pub(crate) taxonomy_model: Option<String>,
+    pub(crate) taxonomy_base_url: Option<String>,
+    pub(crate) taxonomy_api_key_source: Option<ApiKeySourceMode>,
+    pub(crate) taxonomy_api_key_value: Option<String>,
+    pub(crate) umap_n_components: Option<String>,
+    pub(crate) umap_n_neighbors: Option<String>,
+    pub(crate) cluster_count: Option<String>,
+    pub(crate) linkage: Option<ClusterLinkage>,
+    pub(crate) merge_depth: Option<String>,
+    pub(crate) paper_keyword_batch_size: Option<String>,
+    pub(crate) max_keywords_per_paper: Option<String>,
+    pub(crate) max_child_keywords_per_merge_node: Option<String>,
+    pub(crate) apply_moves: Option<bool>,
+    pub(crate) verbosity: Option<UiVerbosity>,
+    pub(crate) quiet: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub(crate) struct TuiPreferences {
     #[serde(default)]
     pub(crate) theme: UiThemeName,
     #[serde(default)]
     pub(crate) embedding_assisted_form: EmbeddingTaxonomyFormPrefs,
-}
-
-impl Default for TuiPreferences {
-    fn default() -> Self {
-        Self {
-            theme: UiThemeName::default(),
-            embedding_assisted_form: EmbeddingTaxonomyFormPrefs::default(),
-        }
-    }
 }
 
 pub(crate) fn load_tui_preferences() -> Result<TuiPreferences> {
@@ -81,8 +106,11 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use super::{TuiPreferences, load_tui_preferences_from_path, write_tui_preferences_at};
-    use crate::tui::{forms::EmbeddingTaxonomyFormPrefs, theme::UiThemeName};
+    use super::{
+        EmbeddingTaxonomyFormPrefs, TuiPreferences, load_tui_preferences_from_path,
+        write_tui_preferences_at,
+    };
+    use crate::tui::theme::UiThemeName;
 
     #[test]
     fn missing_preferences_default_to_dark_theme() {

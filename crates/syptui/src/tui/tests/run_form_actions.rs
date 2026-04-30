@@ -163,15 +163,13 @@ fn debug_save_uses_locked_input_even_after_form_input_changes() {
 }
 
 #[test]
-fn embedding_assisted_save_hotkey_opens_preferences_confirmation() {
+fn embedding_assisted_save_hotkey_opens_config_confirmation() {
     let temp = tempdir().expect("tempdir should build");
-    let manifest_path = temp.path().join("demo.toml");
-    std::fs::write(&manifest_path, "set_id = \"demo\"\n").expect("manifest should exist");
-
     let mut app = test_app();
     app.screen = Screen::RunForm;
     app.run_form_mode = super::model::RunFormMode::EmbeddingAssisted;
-    app.embedding_form.reference_manifest_path = manifest_path.display().to_string();
+    app.embedding_run_form.input = temp.path().display().to_string();
+    app.embedding_run_form.output = temp.path().join("sorted").display().to_string();
 
     let runtime = test_runtime();
     runtime
@@ -181,21 +179,22 @@ fn embedding_assisted_save_hotkey_opens_preferences_confirmation() {
     assert!(matches!(
         app.overlay,
         Some(Overlay::Confirm {
-            action: super::model::ConfirmAction::SaveEmbeddingAssistedConfig,
+            action: super::model::ConfirmAction::SaveRunConfig(ref config),
             ..
-        })
+        }) if config.taxonomy_assistance == crate::papers::taxonomy::TaxonomyAssistance::EmbeddingGuided
+            && config.placement_assistance == PlacementAssistance::EmbeddingPrimary
     ));
 }
 
 #[test]
-fn embedding_assisted_run_with_missing_manifest_opens_notice() {
+fn embedding_assisted_run_with_missing_input_opens_notice() {
     let temp = tempdir().expect("tempdir should build");
 
     let mut app = test_app();
     app.screen = Screen::RunForm;
     app.run_form_mode = super::model::RunFormMode::EmbeddingAssisted;
-    app.embedding_form.reference_manifest_path =
-        temp.path().join("missing.toml").display().to_string();
+    app.embedding_run_form.input = temp.path().join("missing-input").display().to_string();
+    app.embedding_run_form.output = temp.path().join("sorted").display().to_string();
 
     let runtime = test_runtime();
     runtime
@@ -207,31 +206,36 @@ fn embedding_assisted_run_with_missing_manifest_opens_notice() {
 }
 
 #[test]
-fn embedding_assisted_request_uses_apply_toggle_for_dry_run() {
+fn embedding_assisted_config_uses_apply_toggle_for_dry_run() {
     let temp = tempdir().expect("tempdir should build");
-    let manifest_path = temp.path().join("demo.toml");
-    std::fs::write(&manifest_path, "set_id = \"demo\"\n").expect("manifest should exist");
 
     let mut app = test_app();
     app.screen = Screen::RunForm;
     app.run_form_mode = super::model::RunFormMode::EmbeddingAssisted;
-    app.embedding_form.reference_manifest_path = manifest_path.display().to_string();
-    app.embedding_form.apply_moves = false;
+    app.embedding_run_form.input = temp.path().display().to_string();
+    app.embedding_run_form.output = temp.path().join("sorted").display().to_string();
+    app.embedding_run_form.apply = false;
 
-    let preview_request = app
-        .embedding_form
+    let preview_config = app
+        .embedding_run_form
         .analysis()
-        .request
-        .expect("preview request should build");
-    assert!(preview_request.config.dry_run);
-    assert!(!preview_request.apply_moves);
+        .config
+        .expect("preview config should build");
+    assert!(preview_config.dry_run);
+    assert_eq!(
+        preview_config.taxonomy_assistance,
+        crate::papers::taxonomy::TaxonomyAssistance::EmbeddingGuided
+    );
+    assert_eq!(
+        preview_config.placement_assistance,
+        PlacementAssistance::EmbeddingPrimary
+    );
 
-    app.embedding_form.apply_moves = true;
-    let apply_request = app
-        .embedding_form
+    app.embedding_run_form.apply = true;
+    let apply_config = app
+        .embedding_run_form
         .analysis()
-        .request
-        .expect("apply request should build");
-    assert!(!apply_request.config.dry_run);
-    assert!(apply_request.apply_moves);
+        .config
+        .expect("apply config should build");
+    assert!(!apply_config.dry_run);
 }

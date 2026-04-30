@@ -4,7 +4,6 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::{
     error::{AppError, Result},
-    papers::reference_taxonomy::preview_category_tree,
     report::RunReport,
     session::workspace::RunStage as WorkspaceRunStage,
     session::{RunWorkspace, stage_sequence},
@@ -13,7 +12,7 @@ use crate::{
 
 use super::{
     app::App,
-    forms::{embedding_field_label, list_relative_directories, run_field_label},
+    forms::{list_relative_directories, run_field_label},
     model::{
         ConfirmAction, HomeAction, OperationDetail, OperationOutcome, OperationState, OperationTab,
         Overlay, RunFormMode, Screen, SessionRunAction,
@@ -211,34 +210,26 @@ impl App {
     }
 
     async fn handle_run_form_key(&mut self, key: KeyEvent) -> Result<()> {
-        match self.run_form_mode {
-            RunFormMode::PureLlm => self.handle_pure_run_form_key(key).await?,
-            RunFormMode::EmbeddingAssisted => self.handle_embedding_run_form_key(key).await?,
-        }
-        Ok(())
-    }
-
-    async fn handle_pure_run_form_key(&mut self, key: KeyEvent) -> Result<()> {
         self.enforce_debug_input();
 
         match key.code {
             KeyCode::Char('t') => self.cycle_theme(),
             KeyCode::Esc => self.screen = Screen::Home,
-            KeyCode::Down | KeyCode::Char('j') => self.run_form.select_next(),
-            KeyCode::Up | KeyCode::Char('k') => self.run_form.select_previous(),
-            KeyCode::Left | KeyCode::Char('h') => self.run_form.move_column_left(),
-            KeyCode::Right | KeyCode::Char('l') => self.run_form.move_column_right(),
+            KeyCode::Down | KeyCode::Char('j') => self.active_run_form_mut().select_next(),
+            KeyCode::Up | KeyCode::Char('k') => self.active_run_form_mut().select_previous(),
+            KeyCode::Left | KeyCode::Char('h') => self.active_run_form_mut().move_column_left(),
+            KeyCode::Right | KeyCode::Char('l') => self.active_run_form_mut().move_column_right(),
             KeyCode::Char(' ') => {
-                if self.run_form.run_button_selected() {
-                    self.launch_pure_run_from_form();
+                if self.active_run_form().run_button_selected() {
+                    self.launch_run_from_form();
                 } else {
-                    self.run_form.toggle_selected();
+                    self.active_run_form_mut().toggle_selected();
                 }
             }
-            KeyCode::Char('r') => self.launch_pure_run_from_form(),
+            KeyCode::Char('r') => self.launch_run_from_form(),
             KeyCode::Char('s') => {
                 self.enforce_debug_input();
-                let analysis = self.run_form.analysis();
+                let analysis = self.active_run_form().analysis();
                 if analysis.has_errors() {
                     self.overlay = Some(Overlay::Notice {
                         title: "Fix Validation Errors".to_string(),
@@ -264,7 +255,7 @@ impl App {
                 };
 
                 self.overlay = Some(Overlay::Confirm {
-                    title: format!("Save {}", self.run_form.panel_label()),
+                    title: format!("Save {}", self.active_run_form().panel_label()),
                     message: format!(
                         "Save the current run parameters to {}?\nThis overwrites the existing config file.",
                         path.display()
@@ -273,27 +264,27 @@ impl App {
                 });
             }
             KeyCode::Enter => {
-                if self.run_form.run_button_selected() {
-                    self.launch_pure_run_from_form();
-                } else if self.run_form.editable(self.run_form.selected) {
-                    if self.run_form.selected == 0 && self.debug_input.is_some() {
+                let selected = self.active_run_form().selected;
+                if self.active_run_form().run_button_selected() {
+                    self.launch_run_from_form();
+                } else if self.active_run_form().editable(selected) {
+                    if selected == 0 && self.debug_input.is_some() {
                         self.overlay = Some(Overlay::Notice {
                             title: "Debug Input".to_string(),
                             message: self.debug_input_notice_message().unwrap_or_else(|| {
                                 "Debug mode locks the input folder.".to_string()
                             }),
                         });
-                    } else if self.run_form.selected <= 1 {
-                        self.open_pure_run_path_overlay()?;
+                    } else if selected <= 1 {
+                        self.open_run_path_overlay()?;
                     } else {
-                        let selected = self.run_form.selected;
                         self.overlay = Some(Overlay::EditField {
                             label: run_field_label(selected).to_string(),
-                            buffer: self.run_form.value(selected),
+                            buffer: self.active_run_form().value(selected),
                         });
                     }
                 } else {
-                    self.run_form.toggle_selected();
+                    self.active_run_form_mut().toggle_selected();
                 }
             }
             _ => {}
@@ -302,72 +293,10 @@ impl App {
         Ok(())
     }
 
-    async fn handle_embedding_run_form_key(&mut self, key: KeyEvent) -> Result<()> {
-        match key.code {
-            KeyCode::Char('t') => self.cycle_theme(),
-            KeyCode::Esc => self.screen = Screen::Home,
-            KeyCode::Down | KeyCode::Char('j') => self.embedding_form.select_next(),
-            KeyCode::Up | KeyCode::Char('k') => self.embedding_form.select_previous(),
-            KeyCode::Left | KeyCode::Char('h') => self.embedding_form.move_column_left(),
-            KeyCode::Right | KeyCode::Char('l') => self.embedding_form.move_column_right(),
-            KeyCode::Char(' ') => {
-                if self.embedding_form.run_button_selected() {
-                    self.launch_embedding_reference_taxonomy_from_form();
-                } else {
-                    self.embedding_form.toggle_selected();
-                }
-            }
-            KeyCode::Char('r') => self.launch_embedding_reference_taxonomy_from_form(),
-            KeyCode::Char('s') => {
-                let analysis = self.embedding_form.analysis();
-                if analysis.has_errors() {
-                    self.overlay = Some(Overlay::Notice {
-                        title: "Fix Validation Errors".to_string(),
-                        message: analysis.blocking_message(),
-                    });
-                    return Ok(());
-                }
-
-                self.overlay = Some(Overlay::Confirm {
-                    title: format!("Save {}", self.embedding_form.panel_label()),
-                    message:
-                        "Save the current embedding-assisted form parameters to the TUI preferences file?"
-                            .to_string(),
-                    action: ConfirmAction::SaveEmbeddingAssistedConfig,
-                });
-            }
-            KeyCode::Enter => {
-                if self.embedding_form.run_button_selected() {
-                    self.launch_embedding_reference_taxonomy_from_form();
-                } else if self.embedding_form.editable(self.embedding_form.selected) {
-                    let selected = self.embedding_form.selected;
-                    if selected == 0 {
-                        self.overlay = Some(Overlay::EditField {
-                            label: embedding_field_label(selected).to_string(),
-                            buffer: self.embedding_form.value(selected),
-                        });
-                    } else if selected == 1 {
-                        self.open_embedding_path_overlay()?;
-                    } else {
-                        self.overlay = Some(Overlay::EditField {
-                            label: embedding_field_label(selected).to_string(),
-                            buffer: self.embedding_form.value(selected),
-                        });
-                    }
-                } else {
-                    self.embedding_form.toggle_selected();
-                }
-            }
-            _ => {}
-        }
-
-        Ok(())
-    }
-
-    fn launch_pure_run_from_form(&mut self) {
+    fn launch_run_from_form(&mut self) {
         self.enforce_debug_input();
-        let panel_title = self.run_form.panel_label().to_string();
-        let analysis = self.run_form.analysis();
+        let panel_title = self.active_run_form().panel_label().to_string();
+        let analysis = self.active_run_form().analysis();
         if analysis.has_errors() {
             self.overlay = Some(Overlay::Notice {
                 title: "Fix Validation Errors".to_string(),
@@ -407,75 +336,6 @@ impl App {
                 }
             };
             let _ = op_tx.send(outcome);
-        });
-    }
-
-    fn launch_embedding_reference_taxonomy_from_form(&mut self) {
-        let panel_title = self.embedding_form.panel_label().to_string();
-        let analysis = self.embedding_form.analysis();
-        if analysis.has_errors() {
-            self.overlay = Some(Overlay::Notice {
-                title: "Fix Validation Errors".to_string(),
-                message: analysis.blocking_message(),
-            });
-            return;
-        }
-
-        let Some(request) = analysis.request else {
-            self.overlay = Some(Overlay::Notice {
-                title: "Embedding-Assisted Configuration".to_string(),
-                message: "The embedding-assisted categorization settings are not ready yet."
-                    .to_string(),
-            });
-            return;
-        };
-
-        let operation_title = panel_title.clone();
-        let report_verbose = request.config.verbose && !request.config.quiet;
-        self.start_async_operation(&operation_title, move |tx| async move {
-            let apply_moves = request.apply_moves;
-            let outcome = match crate::app::build_reference_taxonomy_categorization(
-                request.config,
-                None,
-                None,
-                request.cluster_count,
-                request.linkage,
-                Some(request.paper_keyword_batch_size),
-                Some(request.umap_n_components),
-                Some(request.umap_n_neighbors),
-                request.merge_depth,
-                Some(request.max_keywords_per_paper),
-                Some(request.max_child_keywords_per_merge_node),
-            )
-            .await
-            {
-                Ok(result) => {
-                    crate::terminal::report::print_report(
-                        &result.run_report,
-                        crate::terminal::Verbosity::new(false, false, false),
-                    );
-                    let outcome = OperationOutcome::success(
-                        &panel_title,
-                        format!(
-                            "{} {} planned action(s) for {} paper(s) rooted at {}",
-                            if apply_moves { "applied" } else { "prepared" },
-                            result.run_report.actions.len(),
-                            result.reference_taxonomy.paper_count,
-                            result.destination_root.display()
-                        ),
-                        OperationDetail::taxonomy(vec![preview_category_tree(
-                            &result.reference_taxonomy.tree,
-                        )]),
-                    )
-                    .with_preferred_tab(OperationTab::Taxonomy)
-                    .with_report_verbose(report_verbose);
-                    with_latest_apply_run_id_if_preview(outcome, &result.run_report)
-                }
-                Err(err) => {
-                    OperationOutcome::failure(&panel_title, err.to_string(), OperationDetail::None)
-                }
-            };
-            let _ = tx.send(outcome);
         });
     }
 
@@ -839,16 +699,6 @@ impl App {
                     message: format!("Saved current run parameters to {}", path.display()),
                 });
             }
-            ConfirmAction::SaveEmbeddingAssistedConfig => {
-                let path = crate::prefs::save_tui_preferences(&self.current_tui_preferences())?;
-                self.overlay = Some(Overlay::Notice {
-                    title: "Preferences Saved".to_string(),
-                    message: format!(
-                        "Saved embedding-assisted form preferences to {}",
-                        path.display()
-                    ),
-                });
-            }
             ConfirmAction::RemoveRun(run) => {
                 self.guard_follow_up_enter = true;
                 match RunWorkspace::remove_run(&run) {
@@ -1039,25 +889,12 @@ impl App {
         });
     }
 
-    fn open_pure_run_path_overlay(&mut self) -> Result<()> {
-        let selected = self.run_form.selected;
-        let buffer = self.run_form.value(selected);
+    fn open_run_path_overlay(&mut self) -> Result<()> {
+        let selected = self.active_run_form().selected;
+        let buffer = self.active_run_form().value(selected);
         let directories = Self::path_overlay_directories(&buffer)?;
         self.overlay = Some(Overlay::SelectPath {
             label: run_field_label(selected).to_string(),
-            buffer,
-            selected: 0,
-            directories,
-        });
-        Ok(())
-    }
-
-    fn open_embedding_path_overlay(&mut self) -> Result<()> {
-        let selected = self.embedding_form.selected;
-        let buffer = self.embedding_form.value(selected);
-        let directories = Self::path_overlay_directories(&buffer)?;
-        self.overlay = Some(Overlay::SelectPath {
-            label: embedding_field_label(selected).to_string(),
             buffer,
             selected: 0,
             directories,
@@ -1120,8 +957,8 @@ fn report_verbose_for_run(run_id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::preview_category_tree;
     use crate::papers::reference_taxonomy::ReferenceTaxonomyNode;
+    use crate::papers::reference_taxonomy::preview_category_tree;
 
     #[test]
     fn preview_category_tree_formats_clusters_and_paper_counts() {

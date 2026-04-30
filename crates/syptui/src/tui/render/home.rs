@@ -50,7 +50,7 @@ fn render_home_overview_card(
             recommendation: Some("Recommended for a limited number of papers."),
         },
         HomeAction::CategorizeEmbeddingAssisted => HomeDescription {
-            summary: "Build taxonomy from embeddings, clustering, and keyword tags.",
+            summary: "Run PDF scan/extract with embedding-guided taxonomy and placement.",
             recommendation: Some("Recommended for more than 20 papers."),
         },
         HomeAction::Sessions => HomeDescription {

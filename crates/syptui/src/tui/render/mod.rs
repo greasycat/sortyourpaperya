@@ -30,14 +30,7 @@ impl App {
         self.draw_header(frame, chunks[0]);
         match self.screen {
             Screen::Home => self.draw_home(frame, chunks[1]),
-            Screen::RunForm => match self.run_form_mode {
-                super::model::RunFormMode::PureLlm => {
-                    self.run_form.draw(frame, chunks[1], self.theme)
-                }
-                super::model::RunFormMode::EmbeddingAssisted => {
-                    self.embedding_form.draw(frame, chunks[1], self.theme)
-                }
-            },
+            Screen::RunForm => self.active_run_form().draw(frame, chunks[1], self.theme),
             Screen::Sessions => self.session_view.draw(frame, chunks[1], self.theme),
             Screen::Operation => self.draw_operation(frame, chunks[1]),
             Screen::TaxonomyReview => {
