@@ -542,6 +542,7 @@ mod tests {
             details.status,
             SessionStatusSummary {
                 is_completed: false,
+                is_partially_completed: false,
                 is_incomplete: true,
                 is_failed_looking: true,
             }
@@ -549,7 +550,33 @@ mod tests {
     }
 
     #[test]
-    fn inspect_run_marks_completed_runs_with_failed_report_as_failed_looking() {
+    fn inspect_run_marks_completed_runs_with_mixed_report_as_partially_completed() {
+        let dir = tempdir().expect("tempdir");
+        let cache_root = dir.path().join("cache");
+        let cfg = sample_config();
+        let mut workspace = RunWorkspace::create_with_cache_root(dir.path(), &cache_root, &cfg)
+            .expect("create workspace");
+        workspace.mark_completed().expect("mark completed");
+        let mut report = RunReport::new(true);
+        report.processed = 3;
+        report.failed = 2;
+        workspace.save_report(&report).expect("save report");
+
+        let details = workspace.inspect().expect("inspect run");
+
+        assert_eq!(
+            details.status,
+            SessionStatusSummary {
+                is_completed: true,
+                is_partially_completed: true,
+                is_incomplete: false,
+                is_failed_looking: false,
+            }
+        );
+    }
+
+    #[test]
+    fn inspect_run_marks_completed_runs_with_only_failures_as_failed_looking() {
         let dir = tempdir().expect("tempdir");
         let cache_root = dir.path().join("cache");
         let cfg = sample_config();
@@ -566,6 +593,7 @@ mod tests {
             details.status,
             SessionStatusSummary {
                 is_completed: true,
+                is_partially_completed: false,
                 is_incomplete: false,
                 is_failed_looking: true,
             }

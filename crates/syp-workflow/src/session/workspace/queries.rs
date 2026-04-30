@@ -246,10 +246,15 @@ pub(super) fn status_from_report(
     run: &RunSummary,
     report: Option<&RunReport>,
 ) -> SessionStatusSummary {
+    let is_completed = run.last_completed_stage == Some(RunStage::Completed);
+    let has_failures = report.is_some_and(|saved| saved.failed > 0);
+    let has_processed_papers = report.is_some_and(|saved| saved.processed > 0);
+    let is_partially_completed = is_completed && has_failures && has_processed_papers;
+
     SessionStatusSummary {
-        is_completed: run.last_completed_stage == Some(RunStage::Completed),
-        is_incomplete: run.last_completed_stage != Some(RunStage::Completed),
-        is_failed_looking: run.last_completed_stage != Some(RunStage::Completed)
-            || report.is_some_and(|saved| saved.failed > 0),
+        is_completed,
+        is_partially_completed,
+        is_incomplete: !is_completed,
+        is_failed_looking: !is_completed || (has_failures && !is_partially_completed),
     }
 }

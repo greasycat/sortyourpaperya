@@ -243,12 +243,6 @@ pub(crate) async fn run_with_workspace(
     workspace.save_report(&report)?;
     workspace.mark_completed()?;
 
-    if report.failed > 0 {
-        return Err(AppError::Execution(
-            "run completed with one or more failures".to_string(),
-        ));
-    }
-
     Ok(report)
 }
 

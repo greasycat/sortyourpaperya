@@ -273,6 +273,7 @@ fn sample_session_status(
 ) -> SessionStatusSummary {
     SessionStatusSummary {
         is_completed,
+        is_partially_completed: false,
         is_incomplete,
         is_failed_looking,
     }

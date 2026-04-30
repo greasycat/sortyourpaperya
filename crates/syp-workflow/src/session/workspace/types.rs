@@ -115,6 +115,7 @@ pub struct SessionConfigSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionStatusSummary {
     pub is_completed: bool,
+    pub is_partially_completed: bool,
     pub is_incomplete: bool,
     pub is_failed_looking: bool,
 }

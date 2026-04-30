@@ -917,13 +917,16 @@ fn centered_popup_rect(area: Rect, percent_x: u16, percent_y: u16) -> Rect {
 fn fallback_status(run: &RunSummary) -> SessionStatusSummary {
     SessionStatusSummary {
         is_completed: run.last_completed_stage == Some(RunStage::Completed),
+        is_partially_completed: false,
         is_incomplete: run.last_completed_stage != Some(RunStage::Completed),
         is_failed_looking: run.last_completed_stage != Some(RunStage::Completed),
     }
 }
 
 fn run_status_label(run: &RunSummary, status: &SessionStatusSummary) -> &'static str {
-    if status.is_completed && status.is_failed_looking {
+    if status.is_partially_completed {
+        "partially completed"
+    } else if status.is_completed && status.is_failed_looking {
         "failed"
     } else if status.is_completed {
         "completed"
@@ -935,7 +938,9 @@ fn run_status_label(run: &RunSummary, status: &SessionStatusSummary) -> &'static
 }
 
 fn run_status_color(run: &RunSummary, status: &SessionStatusSummary, theme: ThemePalette) -> Color {
-    if status.is_completed && status.is_failed_looking {
+    if status.is_partially_completed {
+        theme.warning
+    } else if status.is_completed && status.is_failed_looking {
         theme.error
     } else if status.is_completed {
         theme.success
@@ -1019,11 +1024,13 @@ mod tests {
 
     fn sample_status(
         is_completed: bool,
+        is_partially_completed: bool,
         is_incomplete: bool,
         is_failed_looking: bool,
     ) -> SessionStatusSummary {
         SessionStatusSummary {
             is_completed,
+            is_partially_completed,
             is_incomplete,
             is_failed_looking,
         }
@@ -1040,27 +1047,34 @@ mod tests {
     #[test]
     fn run_status_label_matches_completion_state() {
         assert_eq!(
-            run_status_label(&sample_run(None), &sample_status(false, true, true)),
+            run_status_label(&sample_run(None), &sample_status(false, false, true, true)),
             "new"
         );
         assert_eq!(
             run_status_label(
                 &sample_run(Some(RunStage::ExtractText)),
-                &sample_status(false, true, true)
+                &sample_status(false, false, true, true)
             ),
             "incomplete"
         );
         assert_eq!(
             run_status_label(
                 &sample_run(Some(RunStage::Completed)),
-                &sample_status(true, false, false)
+                &sample_status(true, false, false, false)
             ),
             "completed"
         );
         assert_eq!(
             run_status_label(
                 &sample_run(Some(RunStage::Completed)),
-                &sample_status(true, false, true)
+                &sample_status(true, true, false, false)
+            ),
+            "partially completed"
+        );
+        assert_eq!(
+            run_status_label(
+                &sample_run(Some(RunStage::Completed)),
+                &sample_status(true, false, false, true)
             ),
             "failed"
         );
@@ -1071,7 +1085,7 @@ mod tests {
         let line = format_run_summary(
             0,
             &sample_run(Some(RunStage::ExtractText)),
-            &sample_status(false, true, true),
+            &sample_status(false, false, true, true),
             180_000,
         );
 
@@ -1107,7 +1121,7 @@ mod tests {
                 llm_provider: "gemini".to_string(),
                 llm_model: "gemini-3-flash-preview".to_string(),
             },
-            status: sample_status(true, false, false),
+            status: sample_status(true, false, false, false),
             report: Some(RunReport::new(true)),
             taxonomy: None,
             taxonomy_preview: Some(SessionTaxonomyPreview { categories: vec![] }),
