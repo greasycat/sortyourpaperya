@@ -436,6 +436,93 @@ impl TaxonomyReviewView {
         }
     }
 
+    pub(super) fn promote_selected_entry_one_level(&mut self) -> bool {
+        if !self.can_rearrange_taxonomy()
+            || !matches!(self.focused_pane, ReviewPane::IterationTaxonomy)
+        {
+            return false;
+        }
+
+        let selected = self.iteration_tree_state.borrow().selected().to_vec();
+        let Some(path) = self.selected_category_path(&selected) else {
+            return false;
+        };
+        if path.len() < 2 {
+            return false;
+        }
+
+        let moved_name = path
+            .last()
+            .expect("selected path should be non-empty")
+            .clone();
+        let parent_path = path[..path.len() - 1].to_vec();
+        let parent_name = parent_path
+            .last()
+            .expect("nested selected path should have parent")
+            .clone();
+        let grandparent_path = parent_path[..parent_path.len() - 1].to_vec();
+        let Some(categories) = self.editable_iteration_categories_mut() else {
+            return false;
+        };
+        let Some(entry) = remove_category_at_path(categories, &path) else {
+            return false;
+        };
+
+        if let Err(entry) =
+            insert_category_after_path(categories, &grandparent_path, &parent_name, entry)
+        {
+            let _ = insert_category_at_path(categories, &parent_path, entry);
+            return false;
+        }
+
+        self.clear_tree_edit_marks();
+        self.refresh_iteration_tree_state();
+        let mut moved_path = grandparent_path;
+        moved_path.push(moved_name);
+        self.select_iteration_tree_path(&moved_path);
+        true
+    }
+
+    pub(super) fn demote_selected_entry_one_level(&mut self) -> bool {
+        if !self.can_rearrange_taxonomy()
+            || !matches!(self.focused_pane, ReviewPane::IterationTaxonomy)
+        {
+            return false;
+        }
+
+        let selected = self.iteration_tree_state.borrow().selected().to_vec();
+        let Some(path) = self.selected_category_path(&selected) else {
+            return false;
+        };
+        let Some(previous_sibling_path) = self.previous_sibling_path(&selected) else {
+            return false;
+        };
+
+        let moved_name = path
+            .last()
+            .expect("selected path should be non-empty")
+            .clone();
+        let parent_path = path[..path.len().saturating_sub(1)].to_vec();
+        let Some(categories) = self.editable_iteration_categories_mut() else {
+            return false;
+        };
+        let Some(entry) = remove_category_at_path(categories, &path) else {
+            return false;
+        };
+
+        if let Err(entry) = insert_category_at_path(categories, &previous_sibling_path, entry) {
+            let _ = insert_category_at_path(categories, &parent_path, entry);
+            return false;
+        }
+
+        self.clear_tree_edit_marks();
+        self.refresh_iteration_tree_state();
+        let mut moved_path = previous_sibling_path;
+        moved_path.push(moved_name);
+        self.select_iteration_tree_path(&moved_path);
+        true
+    }
+
     pub(super) fn focus_next(&mut self) {
         let next = self.focused_pane.index() + 1;
         self.focused_pane = ReviewPane::from_index(next);
@@ -576,6 +663,25 @@ impl TaxonomyReviewView {
         Some(path)
     }
 
+    fn previous_sibling_path(&self, selected: &[usize]) -> Option<Vec<String>> {
+        let category_indexes = selected.get(1..)?;
+        let (&selected_index, parent_indexes) = category_indexes.split_last()?;
+        if selected_index == 0 {
+            return None;
+        }
+
+        let mut categories = self.current_iteration_categories();
+        let mut path = Vec::new();
+        for index in parent_indexes {
+            let category = categories.get(*index)?;
+            path.push(category.name.clone());
+            categories = &category.children;
+        }
+        let previous = categories.get(selected_index - 1)?;
+        path.push(previous.name.clone());
+        Some(path)
+    }
+
     pub(super) fn iteration_summary_lines(&self) -> Vec<String> {
         if let Some(iteration) = self.selected_iteration() {
             return vec![
@@ -664,13 +770,16 @@ impl TaxonomyReviewView {
                 lines.push("Press `d` on a taxonomy node to mark it for removal.".to_string());
                 lines.push("Press `D` to mark that taxonomy and all sub-taxonomies.".to_string());
                 lines.push("Press `x` to cut a taxonomy entry and `p` to paste it.".to_string());
+                lines.push(
+                    "Press `<` or `>` to move a taxonomy entry up or down a level.".to_string(),
+                );
                 lines
                     .push("Accept with `a`, or press `s` to draft the next iteration.".to_string());
             }
             ReviewPhase::Drafting => {
                 lines.push("Preparing the next iteration request.".to_string());
                 lines.push("The current taxonomy will become the next baseline.".to_string());
-                lines.push("You can still cut with `x` and paste with `p`.".to_string());
+                lines.push("You can still rearrange entries with `x`/`p` and `<`/`>`.".to_string());
             }
             ReviewPhase::WaitingForModel => {
                 lines.push("The suggestion has been sent to the model.".to_string());
@@ -683,7 +792,8 @@ impl TaxonomyReviewView {
                     "Review the selected iteration in the iteration taxonomy panel.".to_string(),
                 );
                 lines.push(
-                    "Use `x` and `p` to reorganize taxonomy entries before deciding.".to_string(),
+                    "Use `x`/`p` or `<`/`>` to reorganize taxonomy entries before deciding."
+                        .to_string(),
                 );
                 lines.push("Accept with `a`, iterate with `i`, or cancel with `c`.".to_string());
             }
@@ -712,6 +822,10 @@ impl TaxonomyReviewView {
                 );
                 lines
                     .push("Use `D` to request removing the selected taxonomy subtree.".to_string());
+                lines.push(
+                    "Use `<` and `>` to move the selected taxonomy entry between levels."
+                        .to_string(),
+                );
             }
             ReviewPhase::WaitingForModel => {
                 lines.push("Submitted suggestion:".to_string());
@@ -769,6 +883,7 @@ impl TaxonomyReviewView {
                     ("D", "mark subtree"),
                     ("x", "cut entry"),
                     ("p", "paste entry"),
+                    ("</>", "level"),
                     ("PgUp/PgDn", "page"),
                     ("g/G", "start/end"),
                     ("s", "edit suggestion"),
@@ -784,6 +899,7 @@ impl TaxonomyReviewView {
                     ("D", "mark subtree"),
                     ("x", "cut entry"),
                     ("p", "paste entry"),
+                    ("</>", "level"),
                     ("PgUp/PgDn", "page"),
                     ("g/G", "start/end"),
                     ("t", "theme"),
@@ -802,6 +918,7 @@ impl TaxonomyReviewView {
                     ("Space", "fold"),
                     ("x", "cut entry"),
                     ("p", "paste entry"),
+                    ("</>", "level"),
                     ("PgUp/PgDn", "page"),
                     ("g/G", "start/end"),
                     ("a", "accept candidate"),
@@ -896,4 +1013,30 @@ fn insert_category_at_path(
     } else {
         insert_category_at_path(&mut categories[index].children, tail, entry)
     }
+}
+
+fn insert_category_after_path(
+    categories: &mut Vec<CategoryTree>,
+    parent_path: &[String],
+    after_name: &str,
+    entry: CategoryTree,
+) -> std::result::Result<(), CategoryTree> {
+    let Some((head, tail)) = parent_path.split_first() else {
+        let Some(index) = categories
+            .iter()
+            .position(|category| category.name == after_name)
+        else {
+            return Err(entry);
+        };
+        categories.insert(index + 1, entry);
+        return Ok(());
+    };
+    let Some(index) = categories
+        .iter()
+        .position(|category| category.name == *head)
+    else {
+        return Err(entry);
+    };
+
+    insert_category_after_path(&mut categories[index].children, tail, after_name, entry)
 }

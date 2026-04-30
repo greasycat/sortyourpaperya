@@ -432,6 +432,12 @@ impl App {
             KeyCode::Char('p') => {
                 review.paste_cut_entry();
             }
+            KeyCode::Char('<') => {
+                review.promote_selected_entry_one_level();
+            }
+            KeyCode::Char('>') => {
+                review.demote_selected_entry_one_level();
+            }
             KeyCode::PageDown => review.scroll_focused(10),
             KeyCode::PageUp => review.scroll_focused(-10),
             KeyCode::Char('g') => review.jump_focused(false),

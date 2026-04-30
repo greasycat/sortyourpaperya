@@ -175,6 +175,170 @@ fn taxonomy_review_x_and_p_move_selected_entry_in_candidate_taxonomy() {
 }
 
 #[test]
+fn taxonomy_review_less_than_promotes_selected_entry_in_accepted_taxonomy() {
+    let mut app = test_app();
+    let (inspect_tx, _inspect_rx) = mpsc::channel();
+    let mut review =
+        TaxonomyReviewView::new(sample_rearrangeable_taxonomy_categories(), inspect_tx);
+    review.focused_pane = ReviewPane::IterationTaxonomy;
+    let _ = review
+        .iteration_tree_state
+        .borrow_mut()
+        .select(vec![0, 0, 0]);
+    app.screen = Screen::TaxonomyReview;
+    app.taxonomy_review = Some(review);
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('<'), KeyModifiers::NONE)))
+        .expect("< should promote the selected taxonomy node");
+
+    let review = app
+        .taxonomy_review
+        .as_ref()
+        .expect("review should remain open");
+    assert_eq!(review.accepted_categories.len(), 3);
+    assert_eq!(review.accepted_categories[0].name, "AI");
+    assert!(review.accepted_categories[0].children.is_empty());
+    assert_eq!(review.accepted_categories[1].name, "Vision");
+    assert_eq!(review.accepted_categories[2].name, "Systems");
+}
+
+#[test]
+fn taxonomy_review_greater_than_demotes_selected_entry_in_accepted_taxonomy() {
+    let mut app = test_app();
+    let (inspect_tx, _inspect_rx) = mpsc::channel();
+    let mut review =
+        TaxonomyReviewView::new(sample_rearrangeable_taxonomy_categories(), inspect_tx);
+    review.focused_pane = ReviewPane::IterationTaxonomy;
+    let _ = review.iteration_tree_state.borrow_mut().select(vec![0, 1]);
+    app.screen = Screen::TaxonomyReview;
+    app.taxonomy_review = Some(review);
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('>'), KeyModifiers::NONE)))
+        .expect("> should demote the selected taxonomy node");
+
+    let review = app
+        .taxonomy_review
+        .as_ref()
+        .expect("review should remain open");
+    assert_eq!(review.accepted_categories.len(), 1);
+    assert_eq!(review.accepted_categories[0].name, "AI");
+    assert_eq!(review.accepted_categories[0].children.len(), 2);
+    assert_eq!(review.accepted_categories[0].children[0].name, "Vision");
+    assert_eq!(review.accepted_categories[0].children[1].name, "Systems");
+}
+
+#[test]
+fn taxonomy_review_level_shortcuts_no_op_without_valid_sibling_or_parent() {
+    let mut app = test_app();
+    let (inspect_tx, _inspect_rx) = mpsc::channel();
+    let mut review =
+        TaxonomyReviewView::new(sample_rearrangeable_taxonomy_categories(), inspect_tx);
+    review.focused_pane = ReviewPane::IterationTaxonomy;
+    let _ = review.iteration_tree_state.borrow_mut().select(vec![0, 0]);
+    app.screen = Screen::TaxonomyReview;
+    app.taxonomy_review = Some(review);
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('<'), KeyModifiers::NONE)))
+        .expect("< should no-op on a top-level taxonomy node");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('>'), KeyModifiers::NONE)))
+        .expect("> should no-op on the first sibling");
+
+    let review = app
+        .taxonomy_review
+        .as_ref()
+        .expect("review should remain open");
+    assert_eq!(review.accepted_categories.len(), 2);
+    assert_eq!(review.accepted_categories[0].name, "AI");
+    assert_eq!(review.accepted_categories[0].children[0].name, "Vision");
+    assert_eq!(review.accepted_categories[1].name, "Systems");
+}
+
+#[test]
+fn taxonomy_review_level_shortcuts_mutate_candidate_taxonomy() {
+    let mut app = test_app();
+    let (inspect_tx, _inspect_rx) = mpsc::channel();
+    let mut review = TaxonomyReviewView::new(sample_taxonomy_categories(), inspect_tx);
+    review.phase = ReviewPhase::PostSuggestionDecision;
+    review.focused_pane = ReviewPane::IterationTaxonomy;
+    review.candidate_categories = Some(sample_rearrangeable_taxonomy_categories());
+    let _ = review.iteration_tree_state.borrow_mut().select(vec![0, 1]);
+    app.screen = Screen::TaxonomyReview;
+    app.taxonomy_review = Some(review);
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('>'), KeyModifiers::NONE)))
+        .expect("> should demote the selected candidate taxonomy node");
+
+    let review = app
+        .taxonomy_review
+        .as_ref()
+        .expect("review should remain open");
+    assert_eq!(review.accepted_categories[0].name, "AI");
+    let candidate = review
+        .candidate_categories
+        .as_ref()
+        .expect("candidate taxonomy should remain available");
+    assert_eq!(candidate.len(), 1);
+    assert_eq!(candidate[0].children.len(), 2);
+    assert_eq!(candidate[0].children[1].name, "Systems");
+}
+
+#[test]
+fn taxonomy_review_level_shortcuts_do_not_mutate_history_snapshots() {
+    let mut app = test_app();
+    let (inspect_tx, _inspect_rx) = mpsc::channel();
+    let mut review =
+        TaxonomyReviewView::new(sample_rearrangeable_taxonomy_categories(), inspect_tx);
+    review.phase = ReviewPhase::PostSuggestionDecision;
+    review.focused_pane = ReviewPane::IterationTaxonomy;
+    review.history = vec![ReviewIteration {
+        number: 1,
+        suggestion: "Past edit".to_string(),
+        accepted_categories: sample_rearrangeable_taxonomy_categories(),
+        suggested_categories: Vec::new(),
+    }];
+    review.history_selection = 1;
+    let _ = review.iteration_tree_state.borrow_mut().select(vec![0, 1]);
+    app.screen = Screen::TaxonomyReview;
+    app.taxonomy_review = Some(review);
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('>'), KeyModifiers::NONE)))
+        .expect("> should no-op while viewing history");
+
+    let review = app
+        .taxonomy_review
+        .as_ref()
+        .expect("review should remain open");
+    assert_eq!(review.accepted_categories.len(), 2);
+    assert_eq!(review.history[0].accepted_categories.len(), 2);
+    assert_eq!(review.history[0].accepted_categories[1].name, "Systems");
+}
+
+#[test]
+fn taxonomy_review_shortcuts_include_level_controls_in_editable_phases() {
+    let (inspect_tx, _inspect_rx) = mpsc::channel();
+    let mut review = TaxonomyReviewView::new(sample_taxonomy_categories(), inspect_tx);
+
+    assert!(review.shortcut_actions().contains(&("</>", "level")));
+
+    review.phase = ReviewPhase::WaitingForModel;
+    assert!(!review.shortcut_actions().contains(&("</>", "level")));
+
+    review.phase = ReviewPhase::PostSuggestionDecision;
+    assert!(review.shortcut_actions().contains(&("</>", "level")));
+}
+
+#[test]
 fn history_panel_selects_iterations_for_iteration_taxonomy_panel() {
     let mut app = test_app();
     let (inspect_tx, _inspect_rx) = mpsc::channel();
