@@ -1,3 +1,4 @@
+- Make apply-mode move execution respond to abort requests during copy fallback and clean up partial temporary copies.
 - Mark completed sessions with both processed papers and extraction failures as partially completed instead of failed.
 - Skip PDFs with fewer than 30 extracted text characters and warn that they may be scanned/image-only without OCR support.
 - Deduplicate scanned PDF candidates by SHA-256 content hash so copied files are processed only once.
