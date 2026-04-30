@@ -100,6 +100,27 @@ fn home_overview_card_title_is_left_aligned_and_description_is_right_aligned() {
 }
 
 #[test]
+fn home_overview_card_title_matches_description_text_color() {
+    let mut app = test_app();
+    app.screen = Screen::Home;
+
+    assert!(text_starts_with_fg(
+        &app,
+        120,
+        28,
+        "Categorize (pure llm-based)",
+        app.theme.panel_fg
+    ));
+    assert!(text_starts_with_fg(
+        &app,
+        120,
+        28,
+        "Run taxonomy and placement",
+        app.theme.panel_fg
+    ));
+}
+
+#[test]
 fn header_renders_colored_key_hint_chips() {
     let mut app = test_app();
     app.screen = Screen::Home;

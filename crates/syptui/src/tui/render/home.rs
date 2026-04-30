@@ -1,6 +1,6 @@
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
-    prelude::{Frame, Modifier, Style},
+    prelude::{Frame, Modifier, Span, Style},
     widgets::{Block, Borders, Paragraph},
 };
 
@@ -56,7 +56,7 @@ fn render_home_overview_card(
         theme.border_style()
     };
     let block = Block::default()
-        .title(title)
+        .title(Span::styled(title, theme.panel_style()))
         .borders(Borders::ALL)
         .style(theme.panel_style())
         .border_style(border_style);
