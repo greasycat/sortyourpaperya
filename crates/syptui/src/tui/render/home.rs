@@ -1,6 +1,6 @@
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
-    prelude::{Frame, Modifier, Span, Style},
+    prelude::{Frame, Line, Modifier, Span, Style},
     widgets::{Block, Borders, Paragraph},
 };
 
@@ -16,7 +16,7 @@ impl App {
     fn draw_home_overview(&self, frame: &mut Frame, area: Rect, actions: &[HomeAction]) {
         let card_count = actions.len();
         let constraints =
-            std::iter::repeat_n(Constraint::Length(3), card_count).collect::<Vec<_>>();
+            std::iter::repeat_n(Constraint::Length(4), card_count).collect::<Vec<_>>();
         let rows = Layout::default()
             .direction(Direction::Vertical)
             .constraints(constraints)
@@ -40,13 +40,26 @@ fn render_home_overview_card(
 ) {
     let title = action.label();
     let description = match action {
-        HomeAction::CategorizePureLlm => "Run taxonomy and placement with LLM-only assistance.",
-        HomeAction::CategorizeEmbeddingAssisted => {
-            "Build taxonomy from embeddings, clustering, and keyword tags."
-        }
-        HomeAction::ExtractText => "Preview raw and LLM-ready text for selected PDFs.",
-        HomeAction::Sessions => "Resume, rerun, inspect, remove, or clear saved runs.",
-        HomeAction::Quit => "Exit after confirmation.",
+        HomeAction::CategorizePureLlm => HomeDescription {
+            summary: "Run taxonomy and placement with LLM-only assistance.",
+            recommendation: Some("Recommended for a limited number of papers."),
+        },
+        HomeAction::CategorizeEmbeddingAssisted => HomeDescription {
+            summary: "Build taxonomy from embeddings, clustering, and keyword tags.",
+            recommendation: Some("Recommended for more than 20 papers."),
+        },
+        HomeAction::ExtractText => HomeDescription {
+            summary: "Preview raw and LLM-ready text for selected PDFs.",
+            recommendation: None,
+        },
+        HomeAction::Sessions => HomeDescription {
+            summary: "Resume, rerun, inspect, remove, or clear saved runs.",
+            recommendation: None,
+        },
+        HomeAction::Quit => HomeDescription {
+            summary: "Exit after confirmation.",
+            recommendation: None,
+        },
     };
     if !focused {
         render_unselected_home_overview_card(frame, area, title, description, theme);
@@ -62,7 +75,7 @@ fn render_home_overview_card(
         .borders(Borders::ALL)
         .style(theme.panel_style())
         .border_style(border_style);
-    let content = Paragraph::new(description)
+    let content = Paragraph::new(description.lines())
         .alignment(Alignment::Right)
         .style(theme.panel_style())
         .block(block);
@@ -73,7 +86,7 @@ fn render_unselected_home_overview_card(
     frame: &mut Frame,
     area: Rect,
     title: &str,
-    description: &str,
+    description: HomeDescription,
     theme: ThemePalette,
 ) {
     let rows = Layout::default()
@@ -81,14 +94,37 @@ fn render_unselected_home_overview_card(
         .constraints([
             Constraint::Length(1),
             Constraint::Length(1),
+            Constraint::Length(1),
             Constraint::Min(0),
         ])
         .split(area);
     let title = Paragraph::new(title).style(theme.panel_style());
-    let description = Paragraph::new(description)
+    let summary = Paragraph::new(description.summary)
         .alignment(Alignment::Right)
         .style(theme.panel_style());
 
     frame.render_widget(title, rows[0]);
-    frame.render_widget(description, rows[1]);
+    frame.render_widget(summary, rows[1]);
+    if let Some(recommendation) = description.recommendation {
+        let recommendation = Paragraph::new(recommendation)
+            .alignment(Alignment::Right)
+            .style(theme.panel_style());
+        frame.render_widget(recommendation, rows[2]);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct HomeDescription {
+    summary: &'static str,
+    recommendation: Option<&'static str>,
+}
+
+impl HomeDescription {
+    fn lines(self) -> Vec<Line<'static>> {
+        let mut lines = vec![Line::from(self.summary)];
+        if let Some(recommendation) = self.recommendation {
+            lines.push(Line::from(recommendation));
+        }
+        lines
+    }
 }

@@ -69,6 +69,25 @@ fn home_overview_uses_separate_description_cards() {
 }
 
 #[test]
+fn home_overview_shows_categorization_recommendations() {
+    let mut app = test_app();
+    app.screen = Screen::Home;
+
+    let lines = render_lines(&app, 120, 28);
+
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Recommended for a limited number of papers"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Recommended for more than 20 papers"))
+    );
+}
+
+#[test]
 fn home_overview_selected_card_uses_cyan_border() {
     let mut app = test_app();
     app.screen = Screen::Home;

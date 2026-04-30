@@ -1,3 +1,4 @@
+- Add start-screen recommendations that LLM-only categorization fits limited paper sets while embedding-assisted categorization fits collections over 20 papers.
 - Render the `syptui` start-screen body and cards on the same panel background used by Sessions and Run Configuration.
 - Hide borders on unselected `syptui` start-screen cards while keeping the selected card highlighted with the cyan border.
 - Match `syptui` start-screen card title text color to the description text instead of inheriting the selected border color.
