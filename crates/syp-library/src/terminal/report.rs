@@ -83,7 +83,7 @@ pub fn render_report_summary_lines(report: &RunReport, verbosity: Verbosity) -> 
         ));
     }
 
-    if report.llm_usage.has_activity() {
+    if verbosity.verbose_enabled() && report.llm_usage.has_activity() {
         lines.push(String::new());
         lines.push(verbosity.header_stdout("LLM Usage"));
         render_llm_usage_stage(
@@ -234,7 +234,7 @@ mod tests {
             ..LlmUsageSummary::default()
         };
 
-        let lines = render_report_summary_lines(&report, Verbosity::new(false, false, true));
+        let lines = render_report_summary_lines(&report, Verbosity::new(true, false, false));
 
         assert!(
             lines
@@ -256,6 +256,27 @@ mod tests {
     }
 
     #[test]
+    fn report_hides_llm_usage_without_verbose_output() {
+        let mut report = RunReport::new(true);
+        report.llm_usage.keywords = LlmUsageSummary {
+            providers: vec!["openai".to_string()],
+            models: vec!["gpt-5-mini".to_string()],
+            endpoint_kinds: vec!["responses".to_string()],
+            call_count: 4,
+            request_chars: 100,
+            response_chars: 50,
+            ..LlmUsageSummary::default()
+        };
+
+        let lines = render_report_summary_lines(&report, Verbosity::new(false, false, false));
+
+        assert!(
+            !lines.iter().any(|line| line.contains("LLM Usage")),
+            "did not expect LLM usage in non-verbose summary: {lines:?}"
+        );
+    }
+
+    #[test]
     fn report_omits_token_line_when_no_token_usage_is_available() {
         let mut report = RunReport::new(true);
         report.llm_usage.placements = LlmUsageSummary {
@@ -268,7 +289,7 @@ mod tests {
             ..LlmUsageSummary::default()
         };
 
-        let lines = render_report_summary_lines(&report, Verbosity::new(false, false, true));
+        let lines = render_report_summary_lines(&report, Verbosity::new(true, false, false));
 
         assert!(
             !lines

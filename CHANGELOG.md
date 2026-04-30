@@ -1,3 +1,4 @@
+- Hide LLM usage details from run summaries unless the run is rendered with verbose output enabled.
 - Add an `a` apply shortcut on completed preview operation pages, with confirmation and a colored status-panel hint before replaying the saved run in apply mode.
 - Add a single containing border around the `syptui` start-screen cards while keeping each individual card borderless.
 - Let `syptui` session filters move horizontally with `h`/`l` and Left/Right so the filter tabs match the rest of the keyboard navigation model.

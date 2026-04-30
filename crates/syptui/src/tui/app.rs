@@ -223,6 +223,7 @@ impl App {
             let preferred_tab = outcome.preferred_tab;
             let completion_screen = outcome.completion_screen;
             let apply_run_id = outcome.apply_run_id;
+            let report_verbose = outcome.report_verbose;
             self.operation.title = outcome.title;
             self.operation.state = if outcome.success {
                 OperationState::Success
@@ -232,6 +233,7 @@ impl App {
             self.operation.summary = outcome.summary;
             self.operation.detail = outcome.detail;
             self.operation.apply_run_id = apply_run_id;
+            self.operation.report_verbose = report_verbose;
             if let Some(preferred_tab) = preferred_tab {
                 self.operation.active_tab = preferred_tab;
             }
@@ -427,7 +429,7 @@ impl App {
             .map(|report| {
                 let mut lines = crate::terminal::report::render_report_summary_lines(
                     report,
-                    crate::terminal::Verbosity::new(false, false, false),
+                    crate::terminal::Verbosity::new(self.operation.report_verbose, false, false),
                 );
                 if !lines.is_empty() {
                     lines.remove(0);
@@ -512,6 +514,7 @@ impl App {
             stage_timings: Vec::new(),
             origin,
             apply_run_id: None,
+            report_verbose: false,
         };
         self.logs.clear();
         self.progress.clear();

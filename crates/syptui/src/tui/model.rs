@@ -160,6 +160,7 @@ pub(super) struct OperationView {
     pub(super) stage_timings: Vec<StageTiming>,
     pub(super) origin: Screen,
     pub(super) apply_run_id: Option<String>,
+    pub(super) report_verbose: bool,
 }
 
 impl Default for OperationView {
@@ -182,6 +183,7 @@ impl Default for OperationView {
             stage_timings: Vec::new(),
             origin: Screen::Home,
             apply_run_id: None,
+            report_verbose: false,
         }
     }
 }
@@ -225,6 +227,7 @@ pub(super) struct OperationOutcome {
     pub(super) preferred_tab: Option<OperationTab>,
     pub(super) completion_screen: Option<Screen>,
     pub(super) apply_run_id: Option<String>,
+    pub(super) report_verbose: bool,
 }
 
 impl OperationOutcome {
@@ -237,6 +240,7 @@ impl OperationOutcome {
             preferred_tab: None,
             completion_screen: None,
             apply_run_id: None,
+            report_verbose: false,
         }
     }
 
@@ -249,6 +253,7 @@ impl OperationOutcome {
             preferred_tab: None,
             completion_screen: None,
             apply_run_id: None,
+            report_verbose: false,
         }
     }
 
@@ -264,6 +269,11 @@ impl OperationOutcome {
 
     pub(super) fn with_apply_run_id(mut self, run_id: impl Into<String>) -> Self {
         self.apply_run_id = Some(run_id.into());
+        self
+    }
+
+    pub(super) fn with_report_verbose(mut self, report_verbose: bool) -> Self {
+        self.report_verbose = report_verbose;
         self
     }
 }

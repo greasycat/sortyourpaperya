@@ -1,4 +1,5 @@
 use super::*;
+use crate::llm::LlmUsageSummary;
 use std::sync::Arc;
 
 #[test]
@@ -340,6 +341,35 @@ fn operation_summary_panel_includes_report_summary_information() {
         app.operation_report_summary_lines()
             .iter()
             .any(|line| line.contains("embedding_chunks 27"))
+    );
+}
+
+#[test]
+fn operation_summary_hides_llm_usage_until_verbose() {
+    let mut app = test_app();
+    let mut report = RunReport::new(true);
+    report.llm_usage.keywords = LlmUsageSummary {
+        providers: vec!["openai".to_string()],
+        models: vec!["gpt-5-mini".to_string()],
+        endpoint_kinds: vec!["responses".to_string()],
+        call_count: 2,
+        request_chars: 100,
+        response_chars: 50,
+        ..LlmUsageSummary::default()
+    };
+    app.last_report = Some(report);
+
+    assert!(
+        !app.operation_report_summary_lines()
+            .iter()
+            .any(|line| line.contains("LLM Usage"))
+    );
+
+    app.operation.report_verbose = true;
+    assert!(
+        app.operation_report_summary_lines()
+            .iter()
+            .any(|line| line.contains("LLM Usage"))
     );
 }
 

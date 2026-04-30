@@ -384,6 +384,7 @@ impl App {
             return;
         };
         let use_debug_tui = self.debug_tui;
+        let report_verbose = config.verbose && !config.quiet;
         let op_tx = self.op_tx.clone();
         let operation_title = panel_title.clone();
         self.start_async_operation(&operation_title, move |_tx| async move {
@@ -397,7 +398,8 @@ impl App {
                         &panel_title,
                         "categorization completed".to_string(),
                         OperationDetail::None,
-                    );
+                    )
+                    .with_report_verbose(report_verbose);
                     with_latest_apply_run_id_if_preview(outcome, &report)
                 }
                 Err(err) => {
@@ -429,6 +431,7 @@ impl App {
         };
 
         let operation_title = panel_title.clone();
+        let report_verbose = request.config.verbose && !request.config.quiet;
         self.start_async_operation(&operation_title, move |tx| async move {
             let apply_moves = request.apply_moves;
             let outcome = match crate::app::build_reference_taxonomy_categorization(
@@ -464,7 +467,8 @@ impl App {
                             &result.reference_taxonomy.tree,
                         )]),
                     )
-                    .with_preferred_tab(OperationTab::Taxonomy);
+                    .with_preferred_tab(OperationTab::Taxonomy)
+                    .with_report_verbose(report_verbose);
                     with_latest_apply_run_id_if_preview(outcome, &result.run_report)
                 }
                 Err(err) => {
@@ -958,6 +962,7 @@ impl App {
     }
 
     fn start_resume_session_operation(&mut self, run_id: String, apply: bool) {
+        let report_verbose = report_verbose_for_run(&run_id);
         self.start_async_operation("Resume Session", move |tx| async move {
             match crate::resume_run(Some(run_id.clone()), apply, 0, false).await {
                 Ok(report) => {
@@ -968,7 +973,8 @@ impl App {
                             if apply { "apply" } else { "preview" }
                         ),
                         OperationDetail::None,
-                    );
+                    )
+                    .with_report_verbose(report_verbose);
                     tx.send(with_apply_run_id_if_preview(outcome, &report, &run_id))
                 }
                 Err(err) => tx.send(OperationOutcome::failure(
@@ -987,6 +993,7 @@ impl App {
         stage: WorkspaceRunStage,
         apply: bool,
     ) {
+        let report_verbose = report_verbose_for_run(&run_id);
         self.start_async_operation("Rerun Session", move |tx| async move {
             match crate::rerun_run(Some(run_id.clone()), Some(stage), apply, 0, false).await {
                 Ok(report) => {
@@ -998,7 +1005,8 @@ impl App {
                             if apply { "apply" } else { "preview" }
                         ),
                         OperationDetail::None,
-                    );
+                    )
+                    .with_report_verbose(report_verbose);
                     tx.send(with_apply_run_id_if_preview(outcome, &report, &run_id))
                 }
                 Err(err) => tx.send(OperationOutcome::failure(
@@ -1081,6 +1089,13 @@ fn with_apply_run_id_if_preview(
 
 fn is_applyable_preview_report(report: &RunReport) -> bool {
     report.dry_run && !report.actions.is_empty()
+}
+
+fn report_verbose_for_run(run_id: &str) -> bool {
+    RunWorkspace::open(run_id)
+        .and_then(|workspace| workspace.load_config())
+        .map(|config| config.verbose && !config.quiet)
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
