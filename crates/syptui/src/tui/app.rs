@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     backend::BackendEvent,
-    forms::{EmbeddingTaxonomyForm, ExtractForm, RunForm},
+    forms::{EmbeddingTaxonomyForm, RunForm},
     model::{
         HomeAction, OperationAlert, OperationDetail, OperationOutcome, OperationState,
         OperationTab, Overlay, ProgressEntry, RunFormMode, Screen, StageTiming,
@@ -40,7 +40,6 @@ pub(super) struct App {
     pub(super) run_form: RunForm,
     pub(super) embedding_form: EmbeddingTaxonomyForm,
     pub(super) run_form_mode: RunFormMode,
-    pub(super) extract_form: ExtractForm,
     pub(super) session_view: SessionView,
     pub(super) overlay: Option<Overlay>,
     pub(super) taxonomy_review: Option<TaxonomyReviewView>,
@@ -90,7 +89,6 @@ impl App {
             run_form,
             embedding_form,
             run_form_mode: RunFormMode::PureLlm,
-            extract_form: ExtractForm::default(),
             session_view,
             overlay: None,
             taxonomy_review: None,
@@ -259,7 +257,6 @@ impl App {
                     self.embedding_form.apply_edit(value)?;
                 }
             },
-            Screen::ExtractForm => self.extract_form.apply_edit(value)?,
             Screen::Home | Screen::Sessions | Screen::Operation | Screen::TaxonomyReview => {}
         }
         Ok(())
@@ -444,18 +441,6 @@ impl App {
         max_scroll.min(usize::from(u16::MAX)) as u16
     }
 
-    pub(super) fn operation_taxonomy_lines(&self) -> Vec<String> {
-        match &self.operation.detail {
-            OperationDetail::Tree { .. } => Vec::new(),
-            OperationDetail::Text { lines, .. } => lines.clone(),
-            OperationDetail::None => self
-                .last_category_tree
-                .as_ref()
-                .map(|_| Vec::new())
-                .unwrap_or_default(),
-        }
-    }
-
     pub(super) fn start_async_operation<Fut, F>(&mut self, title: &str, build: F)
     where
         Fut: std::future::Future<Output = ()> + 'static,
@@ -574,7 +559,6 @@ impl App {
         let mut actions = vec![
             HomeAction::CategorizePureLlm,
             HomeAction::CategorizeEmbeddingAssisted,
-            HomeAction::ExtractText,
             HomeAction::Sessions,
         ];
         actions.push(HomeAction::Quit);

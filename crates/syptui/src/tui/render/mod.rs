@@ -1,4 +1,3 @@
-mod extract;
 mod header;
 mod home;
 mod layout;
@@ -17,7 +16,6 @@ use super::{app::App, model::Screen};
 #[cfg(test)]
 pub(super) use operation::{StageTimingSnapshot, stage_timing_bars};
 
-const STACKED_WORKSPACE_WIDTH: u16 = 140;
 const STACKED_REVIEW_WIDTH: u16 = 120;
 
 impl App {
@@ -40,7 +38,6 @@ impl App {
                     self.embedding_form.draw(frame, chunks[1], self.theme)
                 }
             },
-            Screen::ExtractForm => self.draw_extract(frame, chunks[1]),
             Screen::Sessions => self.session_view.draw(frame, chunks[1], self.theme),
             Screen::Operation => self.draw_operation(frame, chunks[1]),
             Screen::TaxonomyReview => {

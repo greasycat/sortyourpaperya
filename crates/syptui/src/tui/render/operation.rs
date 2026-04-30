@@ -362,19 +362,6 @@ impl App {
 
     fn draw_operation_taxonomy_tab(&self, frame: &mut Frame, area: Rect) {
         match &self.operation.detail {
-            OperationDetail::Text {
-                title,
-                empty_message,
-                ..
-            } => draw_scrolled_panel(
-                frame,
-                area,
-                title,
-                self.operation_taxonomy_lines(),
-                self.operation.taxonomy_scroll,
-                empty_message,
-                self.theme,
-            ),
             OperationDetail::Tree { title, categories } => {
                 let mut state = self.operation.taxonomy_tree_state.borrow_mut();
                 render_category_tree(

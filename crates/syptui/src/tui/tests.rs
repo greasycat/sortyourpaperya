@@ -26,7 +26,7 @@ pub(super) use super::{app, model, render};
 use super::{
     app::App,
     backend::BackendEvent,
-    forms::{EmbeddingTaxonomyForm, ExtractForm, RunForm, UiVerbosity, ValidationSeverity},
+    forms::{EmbeddingTaxonomyForm, RunForm, UiVerbosity, ValidationSeverity},
     model::{
         OperationDetail, OperationState, OperationTab, OperationView, Overlay, ProgressEntry,
         RunFormMode, Screen, SessionRunAction, StageTiming,
@@ -49,7 +49,6 @@ fn test_app() -> App {
         run_form: RunForm::default(),
         embedding_form: EmbeddingTaxonomyForm::from_config(&AppConfig::default()),
         run_form_mode: RunFormMode::PureLlm,
-        extract_form: ExtractForm::default(),
         session_view: SessionView::default(),
         overlay: None,
         taxonomy_review: None,

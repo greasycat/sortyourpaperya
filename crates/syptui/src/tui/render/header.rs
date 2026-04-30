@@ -23,7 +23,6 @@ impl App {
         let title = match self.screen {
             Screen::Home => "Home",
             Screen::RunForm => self.run_form_mode.label(),
-            Screen::ExtractForm => "Extract Text",
             Screen::Sessions => "Sessions",
             Screen::Operation => &self.operation.title,
             Screen::TaxonomyReview => "Taxonomy Review",
@@ -103,14 +102,6 @@ impl App {
                 ("Space", "toggle/run"),
                 ("r", "run"),
                 ("s", "save"),
-                ("t", "theme"),
-                ("Esc", "back"),
-            ],
-            Screen::ExtractForm => &[
-                ("↑/↓ or j/k", "move"),
-                ("←/→ or h/l", "cycle"),
-                ("Enter", "edit"),
-                ("r", "preview"),
                 ("t", "theme"),
                 ("Esc", "back"),
             ],

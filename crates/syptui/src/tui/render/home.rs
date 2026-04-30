@@ -48,10 +48,6 @@ fn render_home_overview_card(
             summary: "Build taxonomy from embeddings, clustering, and keyword tags.",
             recommendation: Some("Recommended for more than 20 papers."),
         },
-        HomeAction::ExtractText => HomeDescription {
-            summary: "Preview raw and LLM-ready text for selected PDFs.",
-            recommendation: None,
-        },
         HomeAction::Sessions => HomeDescription {
             summary: "Resume, rerun, inspect, remove, or clear saved runs.",
             recommendation: None,

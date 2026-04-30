@@ -1,12 +1,10 @@
 mod embedding_form;
-mod extract_form;
 mod run_form;
 
 use crate::{
     error::{AppError, Result},
     llm::LlmProvider,
     papers::cluster::ClusterLinkage,
-    papers::extract::ExtractorMode,
     papers::placement::PlacementMode,
     papers::taxonomy::TaxonomyMode,
 };
@@ -26,7 +24,6 @@ pub(crate) use self::embedding_form::EmbeddingTaxonomyFormPrefs;
 pub(super) use self::embedding_form::{
     EmbeddingTaxonomyForm, embedding_field_help, embedding_field_label,
 };
-pub(super) use self::extract_form::ExtractForm;
 pub(super) use self::run_form::{RunForm, list_relative_directories};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,14 +203,6 @@ const RUN_FIELDS: [RunFieldDescriptor; 24] = [
     },
 ];
 
-pub(super) const EXTRACT_FIELD_LABELS: [&str; 5] = [
-    "PDF Files",
-    "Pages Per PDF",
-    "Extractor",
-    "Extract Workers",
-    "Verbosity",
-];
-
 pub(super) fn run_field_key(index: usize) -> &'static str {
     RUN_FIELDS[index].key
 }
@@ -224,10 +213,6 @@ pub(super) fn run_field_label(index: usize) -> &'static str {
 
 pub(super) fn run_field_help(index: usize) -> &'static str {
     RUN_FIELDS[index].help
-}
-
-pub(super) fn extract_field_label(index: usize) -> &'static str {
-    EXTRACT_FIELD_LABELS[index]
 }
 
 pub(super) fn badge_span(label: &str, color: Color) -> Span<'static> {
@@ -484,14 +469,6 @@ impl ApiKeySourceMode {
     }
 }
 
-fn extractor_label(value: ExtractorMode) -> &'static str {
-    match value {
-        ExtractorMode::Auto => "auto",
-        ExtractorMode::PdfOxide => "pdf-oxide",
-        ExtractorMode::Pdftotext => "pdftotext",
-    }
-}
-
 fn taxonomy_mode_label(value: TaxonomyMode) -> &'static str {
     match value {
         TaxonomyMode::Global => "global",
@@ -530,15 +507,6 @@ fn cycle_linkage(value: ClusterLinkage, direction: i8) -> ClusterLinkage {
         ClusterLinkage::Complete,
         ClusterLinkage::Single,
         ClusterLinkage::Ward,
-    ];
-    cycle_enum(value, &all, direction)
-}
-
-fn cycle_extractor(value: ExtractorMode, direction: i8) -> ExtractorMode {
-    let all = [
-        ExtractorMode::Auto,
-        ExtractorMode::PdfOxide,
-        ExtractorMode::Pdftotext,
     ];
     cycle_enum(value, &all, direction)
 }

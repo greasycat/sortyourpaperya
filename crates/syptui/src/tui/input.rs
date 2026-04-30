@@ -12,10 +12,7 @@ use crate::{
 
 use super::{
     app::App,
-    extract::{collect_extract_preview, render_extract_result_lines},
-    forms::{
-        embedding_field_label, extract_field_label, list_relative_directories, run_field_label,
-    },
+    forms::{embedding_field_label, list_relative_directories, run_field_label},
     model::{
         ConfirmAction, HomeAction, OperationDetail, OperationOutcome, OperationState, OperationTab,
         Overlay, RunFormMode, Screen, SessionRunAction,
@@ -37,7 +34,6 @@ impl App {
         match self.screen {
             Screen::Home => self.handle_home_key(key).await,
             Screen::RunForm => self.handle_run_form_key(key).await,
-            Screen::ExtractForm => self.handle_extract_form_key(key).await,
             Screen::Sessions => self.handle_sessions_key(key).await,
             Screen::Operation => self.handle_operation_key(key),
             Screen::TaxonomyReview => self.handle_taxonomy_review_key(key),
@@ -75,7 +71,6 @@ impl App {
                         self.run_form_mode = RunFormMode::EmbeddingAssisted;
                         Screen::RunForm
                     }
-                    HomeAction::ExtractText => Screen::ExtractForm,
                     HomeAction::Sessions => {
                         self.session_view.refresh()?;
                         Screen::Sessions
@@ -85,73 +80,6 @@ impl App {
                         Screen::Home
                     }
                 };
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    async fn handle_extract_form_key(&mut self, key: KeyEvent) -> Result<()> {
-        match key.code {
-            KeyCode::Char('t') => self.cycle_theme(),
-            KeyCode::Esc => self.screen = Screen::Home,
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.extract_form.selected = (self.extract_form.selected + 1).min(4);
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.extract_form.selected = self.extract_form.selected.saturating_sub(1);
-            }
-            KeyCode::Left | KeyCode::Char('h') => self.extract_form.cycle_selected(-1),
-            KeyCode::Right | KeyCode::Char('l') => self.extract_form.cycle_selected(1),
-            KeyCode::Char('r') => {
-                let args = match self.extract_form.build_args() {
-                    Ok(args) => args,
-                    Err(err) => {
-                        self.overlay = Some(Overlay::Notice {
-                            title: "Extract Configuration".to_string(),
-                            message: err.to_string(),
-                        });
-                        return Ok(());
-                    }
-                };
-
-                self.start_async_operation("Extract Text", move |tx| async move {
-                    let outcome = match collect_extract_preview(args).await {
-                        Ok(result) => {
-                            let summary = format!(
-                                "extracted {} PDF(s); {} extraction failure(s)",
-                                result.papers.len(),
-                                result.failures.len()
-                            );
-                            let detail = OperationDetail::Text {
-                                title: "Extract Preview".to_string(),
-                                lines: render_extract_result_lines(&result),
-                                empty_message: "No extracted text was produced.".to_string(),
-                            };
-                            if result.failures.is_empty() {
-                                OperationOutcome::success("Extract Text", summary, detail)
-                            } else {
-                                OperationOutcome::failure("Extract Text", summary, detail)
-                            }
-                        }
-                        Err(err) => OperationOutcome::failure(
-                            "Extract Text",
-                            err.to_string(),
-                            OperationDetail::None,
-                        ),
-                    };
-                    let _ = tx.send(outcome);
-                });
-            }
-            KeyCode::Enter => {
-                if matches!(self.extract_form.selected, 0 | 1 | 3) {
-                    self.overlay = Some(Overlay::EditField {
-                        label: extract_field_label(self.extract_form.selected).to_string(),
-                        buffer: self.extract_form.value(self.extract_form.selected),
-                    });
-                } else {
-                    self.extract_form.cycle_selected(1);
-                }
             }
             _ => {}
         }

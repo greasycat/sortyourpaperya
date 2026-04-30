@@ -17,9 +17,9 @@ fn home_screen_lists_remaining_actions() {
             .iter()
             .any(|line| line.contains("Categorize (embedding assisted)"))
     );
-    assert!(lines.iter().any(|line| line.contains("Extract Text")));
     assert!(lines.iter().any(|line| line.contains("Sessions")));
     assert!(lines.iter().any(|line| line.contains("Quit")));
+    assert!(!lines.iter().any(|line| line.contains("Extract Text")));
     assert!(!lines.iter().any(|line| line.contains("Config")));
     assert!(!lines.iter().any(|line| line.contains("Debug Tools")));
 }
@@ -61,11 +61,11 @@ fn home_overview_uses_separate_description_cards() {
         .expect("pure llm card description should render");
     let (_, embedding_y) = find_text_position(&lines, "Build taxonomy from embeddings")
         .expect("embedding card description should render");
-    let (_, extract_y) =
-        find_text_position(&lines, "Preview raw").expect("extract card description should render");
+    let (_, sessions_y) = find_text_position(&lines, "Resume, rerun")
+        .expect("sessions card description should render");
 
     assert!(embedding_y > pure_y + 1);
-    assert!(extract_y > embedding_y + 1);
+    assert!(sessions_y > embedding_y + 1);
 }
 
 #[test]

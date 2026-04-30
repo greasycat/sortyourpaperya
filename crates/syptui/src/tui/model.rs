@@ -19,7 +19,6 @@ use super::taxonomy_tree::TaxonomyTreeState;
 pub(super) enum Screen {
     Home,
     RunForm,
-    ExtractForm,
     Sessions,
     Operation,
     TaxonomyReview,
@@ -29,7 +28,6 @@ pub(super) enum Screen {
 pub(super) enum HomeAction {
     CategorizePureLlm,
     CategorizeEmbeddingAssisted,
-    ExtractText,
     Sessions,
     Quit,
 }
@@ -39,7 +37,6 @@ impl HomeAction {
         match self {
             Self::CategorizePureLlm => "Categorize (pure llm-based)",
             Self::CategorizeEmbeddingAssisted => "Categorize (embedding assisted)",
-            Self::ExtractText => "Extract Text",
             Self::Sessions => "Sessions",
             Self::Quit => "Quit",
         }
@@ -200,11 +197,6 @@ pub(super) enum OperationDetail {
         title: String,
         categories: Vec<CategoryTree>,
     },
-    Text {
-        title: String,
-        lines: Vec<String>,
-        empty_message: String,
-    },
 }
 
 impl OperationDetail {
@@ -219,7 +211,6 @@ impl OperationDetail {
         match self {
             Self::None => "Taxonomy",
             Self::Tree { title, .. } => title.as_str(),
-            Self::Text { title, .. } => title.as_str(),
         }
     }
 }

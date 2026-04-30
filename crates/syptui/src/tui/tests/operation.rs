@@ -61,25 +61,6 @@ fn operation_screen_shows_summary_when_no_progress_is_active() {
 }
 
 #[test]
-fn operation_detail_text_renders_custom_extract_preview_title() {
-    let mut app = test_app();
-    app.operation.active_tab = OperationTab::Taxonomy;
-    app.operation.detail = OperationDetail::Text {
-        title: "Extract Preview".to_string(),
-        lines: vec![
-            "=== /tmp/paper.pdf ===".to_string(),
-            "--- raw ---".to_string(),
-        ],
-        empty_message: "No extract output".to_string(),
-    };
-
-    let lines = render_lines(&app, 120, 24);
-
-    assert!(lines.iter().any(|line| line.contains("Extract Preview")));
-    assert!(lines.iter().any(|line| line.contains("/tmp/paper.pdf")));
-}
-
-#[test]
 fn preferred_operation_tab_is_applied_when_outcome_arrives() {
     let mut app = test_app();
     app.operation.active_tab = OperationTab::Summary;
