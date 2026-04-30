@@ -85,6 +85,21 @@ fn home_overview_selected_card_uses_cyan_border() {
 }
 
 #[test]
+fn home_overview_card_text_is_right_aligned() {
+    let mut app = test_app();
+    app.screen = Screen::Home;
+
+    let lines = render_lines(&app, 120, 28);
+    let (title_x, _) = find_text_position(&lines, "Categorize (pure llm-based)")
+        .expect("card title should render");
+    let (description_x, _) = find_text_position(&lines, "Run taxonomy and placement")
+        .expect("card description should render");
+
+    assert!(title_x > 80);
+    assert!(description_x > 60);
+}
+
+#[test]
 fn header_renders_colored_key_hint_chips() {
     let mut app = test_app();
     app.screen = Screen::Home;

@@ -1,5 +1,5 @@
 use ratatui::{
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
     prelude::{Frame, Modifier, Style},
     widgets::{Block, Borders, Paragraph},
 };
@@ -57,10 +57,12 @@ fn render_home_overview_card(
     };
     let block = Block::default()
         .title(title)
+        .title_alignment(Alignment::Right)
         .borders(Borders::ALL)
         .style(theme.panel_style())
         .border_style(border_style);
     let content = Paragraph::new(description)
+        .alignment(Alignment::Right)
         .style(theme.panel_style())
         .block(block);
     frame.render_widget(content, area);
