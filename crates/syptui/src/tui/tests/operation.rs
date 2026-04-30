@@ -1,6 +1,6 @@
 use super::*;
 use crate::llm::LlmUsageSummary;
-use std::sync::Arc;
+use std::{sync::Arc, thread};
 
 #[test]
 fn progress_events_add_advance_and_remove_entries() {
@@ -753,6 +753,55 @@ fn operation_failure_clears_stale_abort_confirmation() {
     runtime
         .block_on(app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)))
         .expect("escape should leave failed operation");
+
+    assert!(matches!(app.screen, Screen::Sessions));
+}
+
+#[test]
+fn operation_started_from_completed_preview_keeps_original_origin() {
+    let mut app = test_app();
+    app.screen = Screen::Operation;
+    app.operation.state = OperationState::Success;
+    app.operation.origin = Screen::Sessions;
+    app.operation.stage_label = "execute-plan".to_string();
+    app.operation.stage_message = "executing 89 action(s) mode=apply".to_string();
+    app.progress.push(ProgressEntry {
+        id: 7,
+        label: "apply moves".to_string(),
+        total: 89,
+        current: 0,
+    });
+
+    app.start_blocking_operation("Apply Preview", || {
+        Ok(super::model::OperationOutcome::failure(
+            "Apply Preview",
+            "library error: source is missing".to_string(),
+            OperationDetail::None,
+        ))
+    });
+
+    assert!(matches!(app.operation.origin, Screen::Sessions));
+
+    for _ in 0..20 {
+        app.drain_operation_events();
+        if matches!(app.operation.state, OperationState::Failure) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    assert!(matches!(app.operation.state, OperationState::Failure));
+    assert!(app.progress.is_empty());
+    assert_eq!(app.operation.stage_label, "failed");
+    assert_eq!(
+        app.operation.stage_message,
+        "library error: source is missing"
+    );
+
+    let runtime = test_runtime();
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)))
+        .expect("escape should leave failed apply preview");
 
     assert!(matches!(app.screen, Screen::Sessions));
 }

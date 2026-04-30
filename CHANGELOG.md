@@ -1,3 +1,4 @@
+- Preserve the original Sessions origin when applying a completed preview so failed apply reruns can leave with Esc.
 - Clear stale abort confirmations when resumed operations fail so Esc can leave the failed execute-plan screen.
 - Let Esc open the abort confirmation from resumed taxonomy-review sessions while model work is running.
 - Make abort requests wake progress-backed async waits so running operations stop promptly instead of waiting for the current batch.

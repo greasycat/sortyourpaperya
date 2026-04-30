@@ -234,6 +234,13 @@ impl App {
             self.operation.detail = outcome.detail;
             self.operation.apply_run_id = apply_run_id;
             self.operation.report_verbose = report_verbose;
+            self.progress.clear();
+            self.operation.stage_label = if outcome.success {
+                "completed".to_string()
+            } else {
+                "failed".to_string()
+            };
+            self.operation.stage_message = self.operation.summary.clone();
             if let Some(preferred_tab) = preferred_tab {
                 self.operation.active_tab = preferred_tab;
             }
@@ -499,7 +506,10 @@ impl App {
 
     fn prepare_operation(&mut self, title: &str) {
         crate::terminal::current_backend().clear_cancel();
-        let origin = self.screen;
+        let origin = match self.screen {
+            Screen::Operation => self.operation.origin,
+            screen => screen,
+        };
         self.screen = Screen::Operation;
         self.overlay = None;
         self.taxonomy_review = None;
