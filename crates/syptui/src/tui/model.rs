@@ -230,6 +230,7 @@ pub(super) struct OperationOutcome {
     pub(super) summary: String,
     pub(super) detail: OperationDetail,
     pub(super) preferred_tab: Option<OperationTab>,
+    pub(super) completion_screen: Option<Screen>,
 }
 
 impl OperationOutcome {
@@ -240,6 +241,7 @@ impl OperationOutcome {
             summary,
             detail,
             preferred_tab: None,
+            completion_screen: None,
         }
     }
 
@@ -250,11 +252,17 @@ impl OperationOutcome {
             summary,
             detail,
             preferred_tab: None,
+            completion_screen: None,
         }
     }
 
     pub(super) fn with_preferred_tab(mut self, preferred_tab: OperationTab) -> Self {
         self.preferred_tab = Some(preferred_tab);
+        self
+    }
+
+    pub(super) fn with_completion_screen(mut self, screen: Screen) -> Self {
+        self.completion_screen = Some(screen);
         self
     }
 }

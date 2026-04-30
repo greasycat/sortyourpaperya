@@ -717,6 +717,58 @@ fn confirming_remove_session_stays_on_sessions_screen_and_refreshes_list() {
 }
 
 #[test]
+fn confirming_clear_incomplete_returns_to_sessions_without_operation_summary() {
+    with_temp_xdg_cache_home(|_| {
+        let mut app = test_app();
+        app.screen = Screen::Sessions;
+
+        let mut config = AppConfig::default();
+        config.input = "/tmp/papers".into();
+        config.output = "/tmp/sorted".into();
+
+        let mut completed = RunWorkspace::create(&config).expect("create completed run");
+        completed.mark_completed().expect("mark completed");
+        let incomplete = RunWorkspace::create(&config).expect("create incomplete run");
+        app.session_view.refresh().expect("load session list");
+
+        let runtime = test_runtime();
+        runtime
+            .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE)))
+            .expect("c should open clear-incomplete confirmation");
+        runtime
+            .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+            .expect("enter should confirm clear incomplete");
+
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            app.drain_operation_events();
+            if matches!(app.screen, Screen::Sessions) && app.overlay.is_some() {
+                break;
+            }
+        }
+
+        assert!(matches!(app.screen, Screen::Sessions));
+        assert!(matches!(
+            app.overlay,
+            Some(Overlay::Notice {
+                ref title,
+                ref message,
+            }) if title == "Clear Incomplete Sessions"
+                && message == "cleared 1 incomplete session(s)"
+        ));
+        assert_eq!(
+            app.session_view.visible_run_ids_for_tests(),
+            vec![completed.run_id()]
+        );
+        assert!(
+            !app.session_view
+                .visible_run_ids_for_tests()
+                .contains(&incomplete.run_id())
+        );
+    });
+}
+
+#[test]
 fn sessions_screen_capital_c_opens_clear_all_confirmation() {
     let mut app = test_app();
     app.screen = Screen::Sessions;

@@ -1,3 +1,4 @@
+- Return session-management clear operations to the Sessions screen after completion instead of showing the generic operation summary page.
 - Make the saved session Taxonomy preview tab interactive, with persistent tree selection plus `j`/`k`, arrow-key navigation, and Space expand/collapse support.
 - Load legacy embedding-assisted `session-tree-preview.json` artifacts as taxonomy previews so completed sessions created before the taxonomy rename still show their saved hierarchy.
 - Unify the Rust embedding-assisted hierarchy and pure-LLM output under the Taxonomy name, sharing the saved-session preview path and reusable TUI form helpers.

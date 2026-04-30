@@ -214,6 +214,7 @@ impl App {
             let origin = self.operation.origin;
             self.taxonomy_review = None;
             let preferred_tab = outcome.preferred_tab;
+            let completion_screen = outcome.completion_screen;
             self.operation.title = outcome.title;
             self.operation.state = if outcome.success {
                 OperationState::Success
@@ -235,7 +236,15 @@ impl App {
             if matches!(origin, Screen::Sessions) {
                 let _ = self.session_view.refresh();
             }
-            self.screen = Screen::Operation;
+            if let Some(screen) = completion_screen {
+                self.screen = screen;
+                self.overlay = Some(Overlay::Notice {
+                    title: self.operation.title.clone(),
+                    message: self.operation.summary.clone(),
+                });
+            } else {
+                self.screen = Screen::Operation;
+            }
         }
     }
 

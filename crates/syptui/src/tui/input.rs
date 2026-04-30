@@ -916,23 +916,37 @@ impl App {
             ConfirmAction::ClearIncomplete => {
                 self.guard_follow_up_enter = true;
                 self.start_blocking_operation("Clear Incomplete Sessions", move || {
-                    let removed = RunWorkspace::clear_incomplete_runs()?;
-                    Ok(OperationOutcome::success(
-                        "Clear Incomplete Sessions",
-                        format!("cleared {} incomplete session(s)", removed.len()),
-                        OperationDetail::None,
-                    ))
+                    let outcome = match RunWorkspace::clear_incomplete_runs() {
+                        Ok(removed) => OperationOutcome::success(
+                            "Clear Incomplete Sessions",
+                            format!("cleared {} incomplete session(s)", removed.len()),
+                            OperationDetail::None,
+                        ),
+                        Err(err) => OperationOutcome::failure(
+                            "Clear Incomplete Sessions",
+                            err.to_string(),
+                            OperationDetail::None,
+                        ),
+                    };
+                    Ok(outcome.with_completion_screen(Screen::Sessions))
                 });
             }
             ConfirmAction::ClearAll => {
                 self.guard_follow_up_enter = true;
                 self.start_blocking_operation("Clear All Sessions", move || {
-                    let removed = RunWorkspace::clear_all_runs()?;
-                    Ok(OperationOutcome::success(
-                        "Clear All Sessions",
-                        format!("cleared {} saved session(s)", removed.len()),
-                        OperationDetail::None,
-                    ))
+                    let outcome = match RunWorkspace::clear_all_runs() {
+                        Ok(removed) => OperationOutcome::success(
+                            "Clear All Sessions",
+                            format!("cleared {} saved session(s)", removed.len()),
+                            OperationDetail::None,
+                        ),
+                        Err(err) => OperationOutcome::failure(
+                            "Clear All Sessions",
+                            err.to_string(),
+                            OperationDetail::None,
+                        ),
+                    };
+                    Ok(outcome.with_completion_screen(Screen::Sessions))
                 });
             }
             ConfirmAction::AcceptTaxonomyBaseline => {
