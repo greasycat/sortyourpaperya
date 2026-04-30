@@ -1,3 +1,4 @@
+- Render the `syptui` start-screen overview as separate focused description cards for each home action instead of one dense paragraph.
 - Limit the top operation status badge to the operation run-summary page so session-management screens no longer show stale failure state.
 - Return session-management clear operations to the Sessions screen after completion instead of showing the generic operation summary page.
 - Make the saved session Taxonomy preview tab interactive, with persistent tree selection plus `j`/`k`, arrow-key navigation, and Space expand/collapse support.

@@ -1,13 +1,12 @@
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
-    prelude::{Frame, Text},
-    widgets::{ListItem, Paragraph, Wrap},
+    prelude::{Frame, Line, Modifier, Span, Style},
+    widgets::{Block, Borders, ListItem, Paragraph},
 };
 
 use super::STACKED_SCREEN_WIDTH;
 use crate::tui::{
-    app::App,
-    ui_widgets::{render_selectable_list, stylized_body_lines},
+    app::App, model::HomeAction, theme::ThemePalette, ui_widgets::render_selectable_list,
 };
 
 impl App {
@@ -38,21 +37,70 @@ impl App {
             self.theme,
         );
 
-        let help = Paragraph::new(Text::from(stylized_body_lines(
-            [
-                "`syp` is the interactive terminal frontend.",
-                "",
-                "Categorize (pure llm-based): run the categorization workflow with LLM-only taxonomy and placement assistance.",
-                "Categorize (embedding assisted): build the Rust reference taxonomy with embeddings, UMAP, agglomerative clustering, and keyword-based tag generalization.",
-                "Extract Text: preview raw and LLM-ready text without running the full pipeline.",
-                "Sessions: resume, rerun, review, remove, or clear saved runs.",
-                "Quit: exit after confirmation.",
-            ],
-            self.theme,
-        )))
-        .style(self.theme.panel_style())
-        .wrap(Wrap { trim: false })
-        .block(self.theme.block("Overview"));
-        frame.render_widget(help, chunks[1]);
+        self.draw_home_overview(frame, chunks[1], &actions);
     }
+
+    fn draw_home_overview(&self, frame: &mut Frame, area: Rect, actions: &[HomeAction]) {
+        let card_count = actions.len();
+        let constraints = std::iter::once(Constraint::Length(1))
+            .chain(std::iter::repeat_n(Constraint::Length(3), card_count))
+            .collect::<Vec<_>>();
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints(constraints)
+            .split(area);
+
+        let title = Paragraph::new(Line::from(vec![Span::styled(
+            "Overview",
+            Style::default()
+                .fg(self.theme.panel_fg)
+                .bg(self.theme.app_bg)
+                .add_modifier(Modifier::BOLD),
+        )]))
+        .style(self.theme.app_style());
+        frame.render_widget(title, rows[0]);
+
+        for (index, action) in actions.iter().enumerate() {
+            let Some(row) = rows.get(index + 1).copied() else {
+                break;
+            };
+            render_home_overview_card(frame, row, *action, index == self.home_index, self.theme);
+        }
+    }
+}
+
+fn render_home_overview_card(
+    frame: &mut Frame,
+    area: Rect,
+    action: HomeAction,
+    focused: bool,
+    theme: ThemePalette,
+) {
+    let title = action.label();
+    let description = match action {
+        HomeAction::CategorizePureLlm => "Run taxonomy and placement with LLM-only assistance.",
+        HomeAction::CategorizeEmbeddingAssisted => {
+            "Build taxonomy from embeddings, clustering, and keyword tags."
+        }
+        HomeAction::ExtractText => "Preview raw and LLM-ready text for selected PDFs.",
+        HomeAction::Sessions => "Resume, rerun, inspect, remove, or clear saved runs.",
+        HomeAction::Quit => "Exit after confirmation.",
+    };
+    let border_style = if focused {
+        Style::default()
+            .fg(theme.focus_border)
+            .bg(theme.panel_bg)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        theme.border_style()
+    };
+    let block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .style(theme.panel_style())
+        .border_style(border_style);
+    let content = Paragraph::new(description)
+        .style(theme.panel_style())
+        .block(block);
+    frame.render_widget(content, area);
 }

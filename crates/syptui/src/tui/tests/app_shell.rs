@@ -43,14 +43,31 @@ fn home_overview_no_longer_duplicates_key_help() {
     let mut app = test_app();
     app.screen = Screen::Home;
 
-    let lines = render_lines(&app, 80, 24);
+    let lines = render_lines(&app, 120, 28);
 
     assert!(!lines.iter().any(|line| line.contains("Keys:")));
     assert!(
         lines
             .iter()
-            .any(|line| line.contains("Categorize (embedding assisted):"))
+            .any(|line| line.contains("Build taxonomy from embeddings"))
     );
+}
+
+#[test]
+fn home_overview_uses_separate_description_cards() {
+    let mut app = test_app();
+    app.screen = Screen::Home;
+
+    let lines = render_lines(&app, 120, 28);
+    let (_, pure_y) = find_text_position(&lines, "Run taxonomy and placement")
+        .expect("pure llm card description should render");
+    let (_, embedding_y) = find_text_position(&lines, "Build taxonomy from embeddings")
+        .expect("embedding card description should render");
+    let (_, extract_y) =
+        find_text_position(&lines, "Preview raw").expect("extract card description should render");
+
+    assert!(embedding_y > pure_y + 1);
+    assert!(extract_y > embedding_y + 1);
 }
 
 #[test]
