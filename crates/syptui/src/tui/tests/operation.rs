@@ -724,3 +724,35 @@ fn confirming_abort_requests_backend_cancellation() {
     assert!(app.overlay.is_none());
     assert!(matches!(app.operation.state, OperationState::Running));
 }
+
+#[test]
+fn operation_failure_clears_stale_abort_confirmation() {
+    let mut app = test_app();
+    app.screen = Screen::Operation;
+    app.operation.state = OperationState::Running;
+    app.operation.origin = Screen::Sessions;
+    app.overlay = Some(Overlay::Confirm {
+        title: "Abort Operation".to_string(),
+        message: "Abort?".to_string(),
+        action: super::model::ConfirmAction::AbortOperation,
+    });
+
+    app.op_tx
+        .send(super::model::OperationOutcome::failure(
+            "Resume Session",
+            "library error: source is missing".to_string(),
+            OperationDetail::None,
+        ))
+        .expect("operation outcome should send");
+    app.drain_operation_events();
+
+    assert!(app.overlay.is_none());
+    assert!(matches!(app.operation.state, OperationState::Failure));
+
+    let runtime = test_runtime();
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)))
+        .expect("escape should leave failed operation");
+
+    assert!(matches!(app.screen, Screen::Sessions));
+}

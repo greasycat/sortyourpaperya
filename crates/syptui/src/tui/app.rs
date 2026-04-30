@@ -256,6 +256,15 @@ impl App {
             } else {
                 self.screen = Screen::Operation;
             }
+            if matches!(
+                self.overlay,
+                Some(Overlay::Confirm {
+                    action: super::model::ConfirmAction::AbortOperation,
+                    ..
+                })
+            ) {
+                self.overlay = None;
+            }
         }
     }
 

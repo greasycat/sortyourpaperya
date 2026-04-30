@@ -1,3 +1,4 @@
+- Clear stale abort confirmations when resumed operations fail so Esc can leave the failed execute-plan screen.
 - Let Esc open the abort confirmation from resumed taxonomy-review sessions while model work is running.
 - Make abort requests wake progress-backed async waits so running operations stop promptly instead of waiting for the current batch.
 - Make apply-mode move execution respond to abort requests during copy fallback and clean up partial temporary copies.
