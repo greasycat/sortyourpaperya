@@ -1,3 +1,4 @@
+- Skip PDFs with fewer than 30 extracted text characters and warn that they may be scanned/image-only without OCR support.
 - Deduplicate scanned PDF candidates by SHA-256 content hash so copied files are processed only once.
 - Require confirmation before resuming a session in apply mode from `syptui`, explicitly warning that files will be moved.
 - Hide LLM usage details from run summaries unless the run is rendered with verbose output enabled.

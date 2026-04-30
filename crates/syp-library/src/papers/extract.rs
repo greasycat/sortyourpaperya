@@ -34,6 +34,7 @@ enum ExtractorUsed {
 }
 
 const DEBUG_EXTRACT_LOG_PATH: &str = "/tmp/sortyourpapers.log";
+const MIN_EXTRACTED_TEXT_CHARS: usize = 30;
 
 pub fn reset_debug_extract_log(enabled: bool) -> Result<(), AppError> {
     if !enabled {
@@ -175,6 +176,7 @@ fn extract_one(
         }
     };
 
+    validate_extracted_text(candidate, &extracted_text)?;
     let llm_ready_text = preprocess_for_llm(&extracted_text);
 
     if debug {
@@ -214,6 +216,20 @@ fn extract_one(
         llm_ready_text,
         pages_read,
     })
+}
+
+fn validate_extracted_text(candidate: &PdfCandidate, extracted_text: &str) -> Result<(), AppError> {
+    let extracted_chars = extracted_text.trim().chars().count();
+    if extracted_chars >= MIN_EXTRACTED_TEXT_CHARS {
+        return Ok(());
+    }
+
+    Err(AppError::Pdf(format!(
+        "skipped {}: extracted only {} character(s), below the {} character minimum; this PDF may be scanned/image-only and OCR is not currently supported",
+        candidate.path.display(),
+        extracted_chars,
+        MIN_EXTRACTED_TEXT_CHARS
+    )))
 }
 
 fn extract_with_pdf_oxide(
@@ -355,4 +371,37 @@ fn append_debug_extract_log(
     file.flush()?;
     file.sync_data()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MIN_EXTRACTED_TEXT_CHARS, validate_extracted_text};
+    use crate::papers::PdfCandidate;
+
+    #[test]
+    fn extracted_text_below_threshold_is_skipped_with_scanned_pdf_hint() {
+        let candidate = PdfCandidate {
+            path: "scan.pdf".into(),
+            size_bytes: 0,
+        };
+
+        let err = validate_extracted_text(&candidate, "short text")
+            .expect_err("short extracted text should be skipped");
+
+        let message = err.to_string();
+        assert!(message.contains("skipped scan.pdf"));
+        assert!(message.contains("below the 30 character minimum"));
+        assert!(message.contains("scanned/image-only"));
+    }
+
+    #[test]
+    fn extracted_text_at_threshold_is_accepted() {
+        let candidate = PdfCandidate {
+            path: "text.pdf".into(),
+            size_bytes: 0,
+        };
+        let text = "x".repeat(MIN_EXTRACTED_TEXT_CHARS);
+
+        validate_extracted_text(&candidate, &text).expect("threshold text should be accepted");
+    }
 }
