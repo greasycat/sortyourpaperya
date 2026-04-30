@@ -22,7 +22,7 @@ use crate::{
         analysis_text::normalize_text,
         cluster::{
             ClusterLinkage, EmbeddingComputationSummary, PreparedPaper, ReferenceClusterOptions,
-            analyze_reference_manifest,
+            analyze_extracted_papers, analyze_reference_manifest,
         },
         extract::ExtractorMode,
         fs_ops::{execute::execute_plan, planner::build_move_plan_from_relative_targets},
@@ -252,31 +252,90 @@ pub async fn build_reference_taxonomy_categorization(
     })
 }
 
+/// Builds the Rust keyword taxonomy from already extracted input-folder papers
+/// and returns the resulting move plan without applying it.
+///
+/// # Errors
+/// Returns an error when clustering, keyword summarization, or move planning
+/// fails.
+pub async fn plan_reference_taxonomy_categorization_from_papers(
+    source_path: &Path,
+    set_id: &str,
+    papers: Vec<PaperText>,
+    options: &ReferenceTaxonomyOptions,
+    destination_root: &Path,
+    dry_run: bool,
+    verbosity: Verbosity,
+) -> Result<ReferenceTaxonomyCategorizationReport> {
+    let artifacts = build_reference_taxonomy_artifacts_from_papers(
+        source_path,
+        set_id,
+        papers,
+        options,
+        verbosity,
+    )
+    .await?;
+    let actions = build_move_actions_from_reference_taxonomy(
+        destination_root,
+        &artifacts.prepared_papers,
+        &artifacts.extracted_papers,
+        &artifacts.report.tree,
+    )?;
+    let run_report = build_taxonomy_move_report(
+        artifacts.report.paper_count,
+        actions,
+        dry_run,
+        0,
+        artifacts.report.embedding_computation.chunk_count,
+    );
+
+    Ok(ReferenceTaxonomyCategorizationReport {
+        reference_taxonomy: artifacts.report,
+        destination_root: destination_root.to_path_buf(),
+        run_report,
+        moved_files: 0,
+    })
+}
+
+/// Builds the Rust keyword taxonomy from already extracted input-folder papers
+/// and applies the generated move plan when `dry_run` is false.
+///
+/// # Errors
+/// Returns an error when taxonomy construction, move planning, or apply-mode
+/// execution fails.
+pub async fn build_reference_taxonomy_categorization_from_papers(
+    source_path: &Path,
+    set_id: &str,
+    papers: Vec<PaperText>,
+    options: &ReferenceTaxonomyOptions,
+    destination_root: &Path,
+    dry_run: bool,
+    verbosity: Verbosity,
+) -> Result<ReferenceTaxonomyCategorizationReport> {
+    let mut result = plan_reference_taxonomy_categorization_from_papers(
+        source_path,
+        set_id,
+        papers,
+        options,
+        destination_root,
+        dry_run,
+        verbosity,
+    )
+    .await?;
+    let moved_files = execute_plan(&result.run_report.actions, dry_run, verbosity)?;
+    if !dry_run {
+        result.run_report.processed = moved_files;
+    }
+    result.moved_files = moved_files;
+    Ok(result)
+}
+
 async fn build_reference_taxonomy_artifacts(
     manifest_path: &Path,
     options: &ReferenceTaxonomyOptions,
     verbosity: Verbosity,
 ) -> Result<ReferenceTaxonomyBuildArtifacts> {
-    if options.pdf_extract_workers == 0 {
-        return Err(AppError::Validation(
-            "pdf_extract_workers must be greater than 0".to_string(),
-        ));
-    }
-    if options.paper_keyword_batch_size == 0 {
-        return Err(AppError::Validation(
-            "paper_keyword_batch_size must be greater than 0".to_string(),
-        ));
-    }
-    if options.max_keywords_per_paper == 0 {
-        return Err(AppError::Validation(
-            "max_keywords_per_paper must be greater than 0".to_string(),
-        ));
-    }
-    if options.max_child_keywords_per_merge_node == 0 {
-        return Err(AppError::Validation(
-            "max_child_keywords_per_merge_node must be greater than 0".to_string(),
-        ));
-    }
+    validate_reference_taxonomy_options(options)?;
 
     let manifest = load_manifest_from_path(manifest_path)?;
     let output_dir = match &options.output_dir {
@@ -305,6 +364,66 @@ async fn build_reference_taxonomy_artifacts(
     )
     .await?;
 
+    build_reference_taxonomy_artifacts_from_cluster(
+        cluster_artifacts,
+        options,
+        output_dir,
+        verbosity,
+    )
+    .await
+}
+
+async fn build_reference_taxonomy_artifacts_from_papers(
+    source_path: &Path,
+    set_id: &str,
+    papers: Vec<PaperText>,
+    options: &ReferenceTaxonomyOptions,
+    verbosity: Verbosity,
+) -> Result<ReferenceTaxonomyBuildArtifacts> {
+    validate_reference_taxonomy_options(options)?;
+    let output_dir = match &options.output_dir {
+        Some(path) => path.clone(),
+        None => default_output_dir(set_id, options)?,
+    };
+    fs::create_dir_all(&output_dir)?;
+
+    let cluster_artifacts = analyze_extracted_papers(
+        source_path,
+        set_id.to_string(),
+        papers,
+        &ReferenceClusterOptions {
+            provider: options.embedding_provider,
+            model: options.embedding_model.clone(),
+            base_url: options.embedding_base_url.clone(),
+            api_key: options.embedding_api_key.clone(),
+            page_cutoff: u8::MAX,
+            extractor: options.extractor,
+            pdf_extract_workers: options.pdf_extract_workers,
+            cluster_count: options.cluster_count,
+            linkage: options.linkage,
+            umap_n_components: options.umap_n_components,
+            umap_n_neighbors: options.umap_n_neighbors,
+            output_dir: Some(output_dir.clone()),
+        },
+        verbosity,
+    )
+    .await?;
+
+    build_reference_taxonomy_artifacts_from_cluster(
+        cluster_artifacts,
+        options,
+        output_dir,
+        verbosity,
+    )
+    .await
+}
+
+async fn build_reference_taxonomy_artifacts_from_cluster(
+    cluster_artifacts: crate::papers::cluster::ReferenceClusterArtifacts,
+    options: &ReferenceTaxonomyOptions,
+    output_dir: PathBuf,
+    verbosity: Verbosity,
+) -> Result<ReferenceTaxonomyBuildArtifacts> {
     let client = build_client(&ChatConfig {
         provider: options.taxonomy_provider,
         model: options.taxonomy_model.clone(),
@@ -368,7 +487,7 @@ async fn build_reference_taxonomy_artifacts(
     assign_tree_levels(&mut rendered_tree);
 
     let report = ReferenceTaxonomyReport {
-        manifest_path: manifest_path.to_path_buf(),
+        manifest_path: cluster_artifacts.report.manifest_path.clone(),
         output_dir: output_dir.clone(),
         paper_keywords_path: output_dir.join(PAPER_KEYWORDS_FILE),
         json_path: output_dir.join(REFERENCE_TAXONOMY_JSON_FILE),
@@ -416,6 +535,30 @@ async fn build_reference_taxonomy_artifacts(
         prepared_papers: cluster_artifacts.prepared_papers,
         extracted_papers: cluster_artifacts.extracted_papers,
     })
+}
+
+fn validate_reference_taxonomy_options(options: &ReferenceTaxonomyOptions) -> Result<()> {
+    if options.pdf_extract_workers == 0 {
+        return Err(AppError::Validation(
+            "pdf_extract_workers must be greater than 0".to_string(),
+        ));
+    }
+    if options.paper_keyword_batch_size == 0 {
+        return Err(AppError::Validation(
+            "paper_keyword_batch_size must be greater than 0".to_string(),
+        ));
+    }
+    if options.max_keywords_per_paper == 0 {
+        return Err(AppError::Validation(
+            "max_keywords_per_paper must be greater than 0".to_string(),
+        ));
+    }
+    if options.max_child_keywords_per_merge_node == 0 {
+        return Err(AppError::Validation(
+            "max_child_keywords_per_merge_node must be greater than 0".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 async fn extract_paper_keywords(

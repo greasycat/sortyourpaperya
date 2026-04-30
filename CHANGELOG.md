@@ -1,3 +1,4 @@
+- Restore `syptui` embedding-assisted categorization to the Rust UMAP plus agglomerative keyword-taxonomy pipeline while keeping the normal input-folder scan, dedupe, size-filter, and extraction stages.
 - Route `syptui` embedding-assisted categorization through the normal run form so it scans and extracts PDFs from an input folder instead of launching from a reference manifest TOML.
 - Preserve the original Sessions origin when applying a completed preview so failed apply reruns can leave with Esc.
 - Clear stale abort confirmations when resumed operations fail so Esc can leave the failed execute-plan screen.

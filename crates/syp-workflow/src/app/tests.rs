@@ -32,6 +32,7 @@ fn seed_debug_stages_populates_preview_report_and_build_plan() {
         category_depth: 2,
         taxonomy_mode: TaxonomyMode::BatchMerge,
         taxonomy_assistance: TaxonomyAssistance::LlmOnly,
+        embedding_assisted_clustering: false,
         taxonomy_batch_size: 2,
         reference_manifest_path: dir.path().join("references.toml"),
         reference_top_k: 5,

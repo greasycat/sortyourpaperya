@@ -254,6 +254,7 @@ pub(super) fn resolve_from_sources(
         category_depth,
         taxonomy_mode,
         taxonomy_assistance,
+        embedding_assisted_clustering: false,
         taxonomy_batch_size,
         reference_manifest_path,
         reference_top_k,

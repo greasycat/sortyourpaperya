@@ -183,6 +183,7 @@ fn embedding_assisted_save_hotkey_opens_config_confirmation() {
             ..
         }) if config.taxonomy_assistance == crate::papers::taxonomy::TaxonomyAssistance::EmbeddingGuided
             && config.placement_assistance == PlacementAssistance::EmbeddingPrimary
+            && config.embedding_assisted_clustering
     ));
 }
 
@@ -230,6 +231,7 @@ fn embedding_assisted_config_uses_apply_toggle_for_dry_run() {
         preview_config.placement_assistance,
         PlacementAssistance::EmbeddingPrimary
     );
+    assert!(preview_config.embedding_assisted_clustering);
 
     app.embedding_run_form.apply = true;
     let apply_config = app

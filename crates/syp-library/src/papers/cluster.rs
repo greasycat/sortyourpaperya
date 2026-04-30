@@ -222,6 +222,15 @@ pub(crate) struct ReferenceClusterArtifacts {
     pub root_label: usize,
 }
 
+struct ReferenceClusterInput {
+    source_path: PathBuf,
+    set_id: String,
+    output_dir: PathBuf,
+    prepared_papers: Vec<PreparedPaper>,
+    extracted_papers: Vec<PaperText>,
+    truth_labels: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ClusterMember {
     index: usize,
@@ -250,26 +259,7 @@ pub(crate) async fn analyze_reference_manifest(
     options: &ReferenceClusterOptions,
     verbosity: Verbosity,
 ) -> Result<ReferenceClusterArtifacts> {
-    if options.pdf_extract_workers == 0 {
-        return Err(AppError::Validation(
-            "pdf_extract_workers must be greater than 0".to_string(),
-        ));
-    }
-    if options.cluster_count == 0 {
-        return Err(AppError::Validation(
-            "cluster_count must be greater than 0".to_string(),
-        ));
-    }
-    if options.umap_n_components == 0 {
-        return Err(AppError::Validation(
-            "umap_n_components must be greater than 0".to_string(),
-        ));
-    }
-    if options.umap_n_neighbors == 0 {
-        return Err(AppError::Validation(
-            "umap_n_neighbors must be greater than 0".to_string(),
-        ));
-    }
+    validate_reference_cluster_options(options)?;
 
     verbosity.stage_line(
         "reference-cluster",
@@ -287,9 +277,6 @@ pub(crate) async fn analyze_reference_manifest(
         Some(path) => path.clone(),
         None => default_output_dir(&manifest, options)?,
     };
-    fs::create_dir_all(&output_dir)?;
-    let report_path = output_dir.join(REPORT_MD_FILE);
-    let json_path = output_dir.join(REPORT_JSON_FILE);
 
     let candidates = materialized_candidates(&manifest, manifest_path)?;
     verbosity.stage_line(
@@ -320,7 +307,102 @@ pub(crate) async fn analyze_reference_manifest(
         )));
     }
 
-    let prepared = prepared_papers(&manifest, &papers);
+    let prepared = prepared_manifest_papers(&manifest, &papers);
+    let truth_labels = prepared
+        .iter()
+        .map(|paper| paper.category.clone())
+        .collect::<Vec<_>>();
+
+    analyze_reference_cluster_input(
+        ReferenceClusterInput {
+            source_path: manifest_path.to_path_buf(),
+            set_id: manifest.set_id,
+            output_dir,
+            prepared_papers: prepared,
+            extracted_papers: papers,
+            truth_labels: Some(truth_labels),
+        },
+        options,
+        verbosity,
+    )
+    .await
+}
+
+pub(crate) async fn analyze_extracted_papers(
+    source_path: &Path,
+    set_id: impl Into<String>,
+    papers: Vec<PaperText>,
+    options: &ReferenceClusterOptions,
+    verbosity: Verbosity,
+) -> Result<ReferenceClusterArtifacts> {
+    validate_reference_cluster_options(options)?;
+    if papers.len() < 2 {
+        return Err(AppError::Validation(format!(
+            "embedding-assisted clustering requires at least 2 extracted papers, found {}",
+            papers.len()
+        )));
+    }
+    let output_dir = options.output_dir.clone().ok_or_else(|| {
+        AppError::Validation("output_dir is required for extracted-paper clustering".to_string())
+    })?;
+    let prepared = prepared_extracted_papers(&papers);
+
+    analyze_reference_cluster_input(
+        ReferenceClusterInput {
+            source_path: source_path.to_path_buf(),
+            set_id: set_id.into(),
+            output_dir,
+            prepared_papers: prepared,
+            extracted_papers: papers,
+            truth_labels: None,
+        },
+        options,
+        verbosity,
+    )
+    .await
+}
+
+fn validate_reference_cluster_options(options: &ReferenceClusterOptions) -> Result<()> {
+    if options.pdf_extract_workers == 0 {
+        return Err(AppError::Validation(
+            "pdf_extract_workers must be greater than 0".to_string(),
+        ));
+    }
+    if options.cluster_count == 0 {
+        return Err(AppError::Validation(
+            "cluster_count must be greater than 0".to_string(),
+        ));
+    }
+    if options.umap_n_components == 0 {
+        return Err(AppError::Validation(
+            "umap_n_components must be greater than 0".to_string(),
+        ));
+    }
+    if options.umap_n_neighbors == 0 {
+        return Err(AppError::Validation(
+            "umap_n_neighbors must be greater than 0".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+async fn analyze_reference_cluster_input(
+    input: ReferenceClusterInput,
+    options: &ReferenceClusterOptions,
+    verbosity: Verbosity,
+) -> Result<ReferenceClusterArtifacts> {
+    verbosity.stage_line(
+        "reference-cluster",
+        format!(
+            "preparing {} paper(s) for clustering",
+            input.prepared_papers.len()
+        ),
+    );
+    let output_dir = input.output_dir;
+    fs::create_dir_all(&output_dir)?;
+    let report_path = output_dir.join(REPORT_MD_FILE);
+    let json_path = output_dir.join(REPORT_JSON_FILE);
+
     let model_id = embedding_model_id(
         options.provider,
         options.model.clone(),
@@ -333,30 +415,34 @@ pub(crate) async fn analyze_reference_manifest(
         options.api_key.clone(),
     ))?;
     let (normalized, embedding_computation, usage) = embed_reference_documents(
-        &prepared,
-        &papers,
+        &input.prepared_papers,
+        &input.extracted_papers,
         client.as_ref(),
         &model_id.provider,
         model_id.storage_model(),
         verbosity,
     )
     .await?;
-    let truth = prepared
-        .iter()
-        .map(|paper| paper.category.as_str())
-        .collect::<Vec<_>>();
+    let truth = input
+        .truth_labels
+        .as_ref()
+        .map(|labels| labels.iter().map(String::as_str).collect::<Vec<_>>());
     verbosity.stage_line(
         "reference-cluster",
         format!(
             "reducing {} pooled embedding(s) with {} over up to {} attempt(s)",
-            prepared.len(),
+            input.prepared_papers.len(),
             fast_umap_transform_name(options.umap_n_components),
-            FAST_UMAP_ATTEMPTS
+            if truth.is_some() {
+                FAST_UMAP_ATTEMPTS
+            } else {
+                1
+            }
         ),
     );
     let reduced = select_best_fast_umap_reduction(
         normalized,
-        &truth,
+        truth.as_deref(),
         options.linkage,
         options.cluster_count,
         options.umap_n_components,
@@ -382,8 +468,8 @@ pub(crate) async fn analyze_reference_manifest(
     let root_label = reduced.len() + dendrogram.len() - 1;
     let frontier = cut_frontier(root_label, options.cluster_count, &nodes);
     let members = cluster_members(&frontier, &nodes);
-    let documents = build_document_records(&prepared, &members);
-    let clusters = build_cluster_summaries(&frontier, &nodes, &prepared, &reduced);
+    let documents = build_document_records(&input.prepared_papers, &members);
+    let clusters = build_cluster_summaries(&frontier, &nodes, &input.prepared_papers, &reduced);
     let cluster_id_by_label = clusters
         .iter()
         .map(|cluster| (label_from_node_id(&cluster.node_id), cluster.cluster_id))
@@ -392,7 +478,7 @@ pub(crate) async fn analyze_reference_manifest(
         root_label,
         &nodes,
         &cluster_id_by_label,
-        &prepared,
+        &input.prepared_papers,
         &reduced,
         true,
     );
@@ -400,20 +486,24 @@ pub(crate) async fn analyze_reference_manifest(
         .iter()
         .map(|doc| doc.cluster_id)
         .collect::<Vec<_>>();
-    let ari = adjusted_rand_index(&truth, &predicted);
-    let nmi = normalized_mutual_information(&truth, &predicted);
+    let (ari, nmi) = truth.as_deref().map_or((0.0, 0.0), |truth| {
+        (
+            adjusted_rand_index(truth, &predicted),
+            normalized_mutual_information(truth, &predicted),
+        )
+    });
     let report = ReferenceClusterReport {
-        manifest_path: manifest_path.to_path_buf(),
+        manifest_path: input.source_path,
         output_dir: output_dir.clone(),
         report_path: report_path.clone(),
         json_path: json_path.clone(),
-        set_id: manifest.set_id,
+        set_id: input.set_id,
         provider: model_id.provider,
         model: model_id.model,
         transform: fast_umap_transform_name(options.umap_n_components),
         umap_n_components: options.umap_n_components,
         umap_n_neighbors: options.umap_n_neighbors,
-        paper_count: prepared.len(),
+        paper_count: input.prepared_papers.len(),
         requested_cluster_count: options.cluster_count,
         cluster_count: clusters.len(),
         embedding_strategy: EMBEDDING_STRATEGY.to_string(),
@@ -431,8 +521,8 @@ pub(crate) async fn analyze_reference_manifest(
     };
     Ok(ReferenceClusterArtifacts {
         report,
-        prepared_papers: prepared,
-        extracted_papers: papers,
+        prepared_papers: input.prepared_papers,
+        extracted_papers: input.extracted_papers,
         reduced_embeddings: reduced,
         nodes,
         frontier_labels: frontier,
@@ -478,7 +568,7 @@ fn materialized_candidates(
     Ok(candidates)
 }
 
-fn prepared_papers(manifest: &CuratedTestSet, papers: &[PaperText]) -> Vec<PreparedPaper> {
+fn prepared_manifest_papers(manifest: &CuratedTestSet, papers: &[PaperText]) -> Vec<PreparedPaper> {
     manifest
         .papers
         .iter()
@@ -491,6 +581,24 @@ fn prepared_papers(manifest: &CuratedTestSet, papers: &[PaperText]) -> Vec<Prepa
             abstract_excerpt: meta.abstract_excerpt.clone(),
             file_id: paper.file_id.clone(),
             path: paper.path.clone(),
+        })
+        .collect()
+}
+
+fn prepared_extracted_papers(papers: &[PaperText]) -> Vec<PreparedPaper> {
+    papers
+        .iter()
+        .map(|paper| {
+            let title = title_from_path(&paper.path);
+            PreparedPaper {
+                paper_id: paper.file_id.clone(),
+                title,
+                category: "unlabeled".to_string(),
+                subcategory: "input".to_string(),
+                abstract_excerpt: paper.llm_ready_text.chars().take(1200).collect(),
+                file_id: paper.file_id.clone(),
+                path: paper.path.clone(),
+            }
         })
         .collect()
 }
@@ -656,7 +764,7 @@ async fn reduce_embeddings_with_fast_umap(
 
 async fn select_best_fast_umap_reduction(
     vectors: Vec<Vec<f64>>,
-    truth: &[&str],
+    truth: Option<&[&str]>,
     linkage: ClusterLinkage,
     cluster_count: usize,
     umap_n_components: usize,
@@ -664,13 +772,17 @@ async fn select_best_fast_umap_reduction(
     verbosity: Verbosity,
 ) -> Result<Vec<Vec<f64>>> {
     let mut best = None::<(Vec<Vec<f64>>, f64, f64)>;
-    let mut progress =
-        ProgressTracker::new(verbosity, FAST_UMAP_ATTEMPTS, "fast-umap attempts", true);
-    for attempt in 1..=FAST_UMAP_ATTEMPTS {
+    let attempt_count = if truth.is_some() {
+        FAST_UMAP_ATTEMPTS
+    } else {
+        1
+    };
+    let mut progress = ProgressTracker::new(verbosity, attempt_count, "fast-umap attempts", true);
+    for attempt in 1..=attempt_count {
         verbosity.stage_line(
             "reference-cluster",
             format!(
-                "running fast-umap attempt {attempt}/{FAST_UMAP_ATTEMPTS} with {} dimension(s) and {} neighbor(s)",
+                "running fast-umap attempt {attempt}/{attempt_count} with {} dimension(s) and {} neighbor(s)",
                 umap_n_components,
                 umap_n_neighbors
             ),
@@ -682,11 +794,20 @@ async fn select_best_fast_umap_reduction(
             umap_n_neighbors,
         ))
         .await??;
-        let (ari, nmi) = evaluate_reduction_candidate(&reduced, truth, linkage, cluster_count);
-        verbosity.stage_line(
-            "reference-cluster",
-            format!("fast-umap attempt {attempt}/{FAST_UMAP_ATTEMPTS}: ARI={ari:.4} NMI={nmi:.4}"),
-        );
+        let (ari, nmi) = truth.map_or((0.0, 0.0), |truth| {
+            evaluate_reduction_candidate(&reduced, truth, linkage, cluster_count)
+        });
+        if truth.is_some() {
+            verbosity.stage_line(
+                "reference-cluster",
+                format!("fast-umap attempt {attempt}/{attempt_count}: ARI={ari:.4} NMI={nmi:.4}"),
+            );
+        } else {
+            verbosity.stage_line(
+                "reference-cluster",
+                format!("fast-umap attempt {attempt}/{attempt_count}: reduction complete"),
+            );
+        }
         progress.inc(1);
         match &best {
             Some((_, best_ari, best_nmi)) if (ari, nmi) <= (*best_ari, *best_nmi) => {}
@@ -1083,6 +1204,15 @@ fn label_from_node_id(node_id: &str) -> usize {
         .trim_start_matches("node-")
         .parse::<usize>()
         .expect("node id should contain a numeric suffix")
+}
+
+fn title_from_path(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|name| name.to_str())
+        .map(|name| name.replace(['_', '-'], " "))
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 fn adjusted_rand_index(truth: &[&str], predicted: &[usize]) -> f64 {

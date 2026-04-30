@@ -72,6 +72,11 @@ impl RunForm {
             verbosity: self.verbosity.raw(),
             quiet: self.quiet,
         };
-        config::resolve_config(cli)
+        let mut config = config::resolve_config(cli)?;
+        config.embedding_assisted_clustering = matches!(
+            self.panel_mode,
+            crate::tui::model::RunFormMode::EmbeddingAssisted
+        );
+        Ok(config)
     }
 }

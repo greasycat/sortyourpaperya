@@ -3,7 +3,7 @@ use crate::{
     error::{AppError, Result},
     llm::LlmUsageSummary,
     report::RunReport,
-    session::{RunStage, stage_sequence},
+    session::{RunStage, embedding_assisted_stage_sequence, stage_sequence},
 };
 
 pub(crate) const KEYWORD_BATCH_PROGRESS_FILE: &str = "06-extract-keywords-partial-batches.json";
@@ -198,7 +198,11 @@ pub(crate) fn prepare_workspace_for_rerun(
 }
 
 pub(crate) fn available_rerun_stages(config: &AppConfig) -> Vec<RunStage> {
-    stage_sequence(config.rebuild && config.output.exists(), true)
+    if config.embedding_assisted_clustering {
+        embedding_assisted_stage_sequence(config.rebuild && config.output.exists())
+    } else {
+        stage_sequence(config.rebuild && config.output.exists(), true)
+    }
 }
 
 pub(crate) fn validate_rerun_stage(stage: RunStage, stages: &[RunStage]) -> Result<RunStage> {

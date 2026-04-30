@@ -42,6 +42,7 @@ mod tests {
             category_depth: 2,
             taxonomy_mode: TaxonomyMode::BatchMerge,
             taxonomy_assistance: TaxonomyAssistance::LlmOnly,
+            embedding_assisted_clustering: false,
             taxonomy_batch_size: 3,
             reference_manifest_path: "assets/testsets/scijudgebench-diverse.toml".into(),
             reference_top_k: 5,

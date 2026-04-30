@@ -30,6 +30,7 @@ fn run_form_can_be_hydrated_from_saved_config() {
         category_depth: 3,
         taxonomy_mode: TaxonomyMode::Global,
         taxonomy_assistance: crate::papers::taxonomy::TaxonomyAssistance::LlmOnly,
+        embedding_assisted_clustering: false,
         taxonomy_batch_size: 9,
         reference_manifest_path: "assets/testsets/scijudgebench-diverse.toml".into(),
         reference_top_k: 5,
@@ -86,6 +87,7 @@ fn pure_llm_panel_forces_llm_only_assistance() {
         crate::papers::taxonomy::TaxonomyAssistance::LlmOnly
     );
     assert_eq!(config.placement_assistance, PlacementAssistance::LlmOnly);
+    assert!(!config.embedding_assisted_clustering);
 }
 
 #[test]
@@ -104,6 +106,7 @@ fn embedding_panel_forces_embedding_assistance() {
         config.placement_assistance,
         PlacementAssistance::EmbeddingPrimary
     );
+    assert!(config.embedding_assisted_clustering);
 }
 
 #[test]

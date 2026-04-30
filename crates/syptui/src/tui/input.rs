@@ -6,7 +6,7 @@ use crate::{
     error::{AppError, Result},
     report::RunReport,
     session::workspace::RunStage as WorkspaceRunStage,
-    session::{RunWorkspace, stage_sequence},
+    session::{RunWorkspace, embedding_assisted_stage_sequence, stage_sequence},
     terminal::InspectReviewPrompt,
 };
 
@@ -314,6 +314,7 @@ impl App {
         };
         let use_debug_tui = self.debug_tui;
         let report_verbose = config.verbose && !config.quiet;
+        let embedding_assisted_clustering = config.embedding_assisted_clustering;
         let op_tx = self.op_tx.clone();
         let operation_title = panel_title.clone();
         self.start_async_operation(&operation_title, move |_tx| async move {
@@ -323,12 +324,11 @@ impl App {
                 crate::run(config).await
             } {
                 Ok(report) => {
-                    let outcome = OperationOutcome::success(
+                    let outcome = completed_run_outcome(
                         &panel_title,
-                        "categorization completed".to_string(),
-                        OperationDetail::None,
-                    )
-                    .with_report_verbose(report_verbose);
+                        report_verbose,
+                        embedding_assisted_clustering,
+                    );
                     with_latest_apply_run_id_if_preview(outcome, &report)
                 }
                 Err(err) => {
@@ -820,7 +820,11 @@ impl App {
             .ok_or_else(|| AppError::Execution(format!("run '{run_id}' is no longer selected")))?;
         let workspace = RunWorkspace::open_summary(&run)?;
         let config = workspace.load_config()?;
-        let stages = stage_sequence(config.rebuild && config.output.exists(), true);
+        let stages = if config.embedding_assisted_clustering {
+            embedding_assisted_stage_sequence(config.rebuild && config.output.exists())
+        } else {
+            stage_sequence(config.rebuild && config.output.exists(), true)
+        };
         self.overlay = Some(Overlay::SelectRerunStage {
             run_id,
             apply,
@@ -930,6 +934,35 @@ fn with_latest_apply_run_id_if_preview(
         Ok(workspace) => outcome.with_apply_run_id(workspace.run_id().to_string()),
         Err(_) => outcome,
     }
+}
+
+fn completed_run_outcome(
+    panel_title: &str,
+    report_verbose: bool,
+    embedding_assisted_clustering: bool,
+) -> OperationOutcome {
+    let mut outcome = OperationOutcome::success(
+        panel_title,
+        "categorization completed".to_string(),
+        OperationDetail::None,
+    )
+    .with_report_verbose(report_verbose);
+
+    if embedding_assisted_clustering
+        && let Ok(workspace) = RunWorkspace::open_latest()
+        && let Ok(details) = workspace.inspect()
+        && let Some(preview) = details.taxonomy_preview
+    {
+        outcome = OperationOutcome::success(
+            panel_title,
+            "categorization completed".to_string(),
+            OperationDetail::taxonomy(preview.categories),
+        )
+        .with_preferred_tab(OperationTab::Taxonomy)
+        .with_report_verbose(report_verbose);
+    }
+
+    outcome
 }
 
 fn with_apply_run_id_if_preview(

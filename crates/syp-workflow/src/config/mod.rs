@@ -28,6 +28,8 @@ pub struct AppConfig {
     pub category_depth: u8,
     pub taxonomy_mode: TaxonomyMode,
     pub taxonomy_assistance: TaxonomyAssistance,
+    #[serde(default)]
+    pub embedding_assisted_clustering: bool,
     pub taxonomy_batch_size: usize,
     pub reference_manifest_path: PathBuf,
     pub reference_top_k: usize,

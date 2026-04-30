@@ -10,8 +10,18 @@ use crate::{
     config::AppConfig,
     error::{AppError, Result},
     llm::{self, ChatConfig, build_client},
+    papers::cluster::{
+        ClusterLinkage, DEFAULT_FAST_UMAP_COMPONENTS, DEFAULT_FAST_UMAP_NEIGHBORS,
+        DEFAULT_REFERENCE_CLUSTER_COUNT,
+    },
     papers::extract::{ExtractorMode, extract_text_batch, reset_debug_extract_log},
     papers::placement::PlacementDecision,
+    papers::reference_taxonomy::{
+        DEFAULT_REFERENCE_TAXONOMY_KEYWORD_BATCH_SIZE,
+        DEFAULT_REFERENCE_TAXONOMY_MAX_CHILD_KEYWORDS_PER_MERGE_NODE,
+        DEFAULT_REFERENCE_TAXONOMY_MAX_KEYWORDS_PER_PAPER, ReferenceTaxonomyOptions,
+        plan_reference_taxonomy_categorization_from_papers, preview_category_tree,
+    },
     papers::taxonomy::{
         KeywordBatchProgress, ReferenceEmbeddingOptions, ReferenceEvidenceOptions,
         TaxonomyBatchProgress, collect_reference_evidence, extract_keywords_with_progress,
@@ -21,7 +31,7 @@ use crate::{
         KeywordStageState, PdfCandidate, SynthesizeCategoriesState, discovery::dedupe_candidates,
         discovery::discover_pdf_candidates, discovery::split_by_size,
     },
-    report::RunReport,
+    report::{PlanAction, RunReport},
     session::{ExtractTextState, FilterSizeState, RunStage, RunWorkspace, StageFailure},
     terminal::{self, Verbosity},
 };
@@ -42,6 +52,12 @@ impl StagePlan {
     pub(crate) fn new(config: &AppConfig, include_llm_client: bool) -> Self {
         Self {
             stages: stage_sequence(config.rebuild && config.output.exists(), include_llm_client),
+        }
+    }
+
+    pub(crate) fn embedding_assisted(config: &AppConfig) -> Self {
+        Self {
+            stages: embedding_assisted_stage_sequence(config.rebuild && config.output.exists()),
         }
     }
 
@@ -92,6 +108,22 @@ pub fn stage_sequence(include_discover_output: bool, include_llm_client: bool) -
     stages
 }
 
+pub fn embedding_assisted_stage_sequence(include_discover_output: bool) -> Vec<RunStage> {
+    let mut stages = vec![
+        RunStage::DiscoverInput,
+        RunStage::Dedupe,
+        RunStage::FilterSize,
+        RunStage::ExtractText,
+        RunStage::SynthesizeCategories,
+        RunStage::BuildPlan,
+        RunStage::ExecutePlan,
+    ];
+    if include_discover_output {
+        stages.insert(1, RunStage::DiscoverOutput);
+    }
+    stages
+}
+
 pub(crate) fn log_stage(verbosity: Verbosity, stage: &str, message: String) {
     verbosity.stage_line(stage, message);
 }
@@ -124,6 +156,10 @@ pub(crate) async fn run_with_workspace(
     config: AppConfig,
     workspace: &mut RunWorkspace,
 ) -> Result<RunReport> {
+    if config.embedding_assisted_clustering {
+        return run_embedding_assisted_clustering_with_workspace(config, workspace).await;
+    }
+
     let verbosity = Verbosity::new(config.verbose, config.debug, config.quiet);
     let run_started = Instant::now();
     let mut report = workspace
@@ -238,6 +274,142 @@ pub(crate) async fn run_with_workspace(
     if !verbosity.quiet() {
         terminal::report::print_report(&report, verbosity);
         terminal::report::print_category_tree(&categories, verbosity);
+    }
+    log_timing(verbosity, "total", run_started.elapsed());
+    workspace.save_report(&report)?;
+    workspace.mark_completed()?;
+
+    Ok(report)
+}
+
+async fn run_embedding_assisted_clustering_with_workspace(
+    config: AppConfig,
+    workspace: &mut RunWorkspace,
+) -> Result<RunReport> {
+    let verbosity = Verbosity::new(config.verbose, config.debug, config.quiet);
+    let run_started = Instant::now();
+    let stage_plan = StagePlan::embedding_assisted(&config);
+    let mut report = workspace
+        .load_report()?
+        .unwrap_or_else(|| RunReport::new(config.dry_run));
+    report.dry_run = config.dry_run;
+
+    if !config.dry_run
+        && workspace.last_completed_stage() == Some(RunStage::Completed)
+        && let Some(actions) = workspace.load_stage::<Vec<PlanAction>>(RunStage::BuildPlan)?
+    {
+        report.actions = actions;
+        workspace.save_report(&report)?;
+        execute_plan_stage(&report, &config, workspace, verbosity, &stage_plan)?;
+        workspace.save_report(&report)?;
+        workspace.mark_completed()?;
+        if !verbosity.quiet() {
+            terminal::report::print_report(&report, verbosity);
+        }
+        log_timing(verbosity, "total", run_started.elapsed());
+        return Ok(report);
+    }
+
+    let mut all_candidates = discover_input_stage(&config, workspace, verbosity, &stage_plan)?;
+    if let Some(existing) = discover_output_stage(&config, workspace, verbosity, &stage_plan)? {
+        all_candidates.extend(existing);
+    }
+
+    let all_candidates = dedupe_stage(all_candidates, workspace, verbosity, &stage_plan)?;
+    report.scanned = all_candidates.len();
+    workspace.save_report(&report)?;
+
+    let filter_state =
+        filter_size_stage(all_candidates, &config, workspace, verbosity, &stage_plan)?;
+    report.skipped = filter_state.skipped.len();
+    workspace.save_report(&report)?;
+
+    let extract_state =
+        extract_text_stage(&filter_state, &config, workspace, verbosity, &stage_plan).await?;
+    for failure in &extract_state.failures {
+        verbosity.warn_line(
+            "EXTRACT",
+            format!("{}: {}", failure.path.display(), failure.reason),
+        );
+    }
+    report.failed = extract_state.failures.len();
+    report.processed = extract_state.papers.len();
+    workspace.save_report(&report)?;
+
+    if extract_state.papers.is_empty() {
+        return finalize_empty_run(report, workspace, verbosity, run_started.elapsed());
+    }
+
+    stage_plan.announce(verbosity, RunStage::SynthesizeCategories);
+    let taxonomy_options = ReferenceTaxonomyOptions {
+        embedding_provider: config.embedding_provider,
+        embedding_model: config.embedding_model.clone(),
+        embedding_base_url: config.embedding_base_url.clone(),
+        embedding_api_key: config.resolved_embedding_api_key()?,
+        taxonomy_provider: config.llm_provider,
+        taxonomy_model: config.llm_model.clone(),
+        taxonomy_base_url: config.llm_base_url.clone(),
+        taxonomy_api_key: config.resolved_api_key()?,
+        extractor: ExtractorMode::Auto,
+        pdf_extract_workers: config.pdf_extract_workers,
+        cluster_count: DEFAULT_REFERENCE_CLUSTER_COUNT,
+        linkage: ClusterLinkage::Ward,
+        output_dir: Some(workspace.root_dir().to_path_buf()),
+        umap_n_components: DEFAULT_FAST_UMAP_COMPONENTS,
+        umap_n_neighbors: DEFAULT_FAST_UMAP_NEIGHBORS,
+        merge_depth: None,
+        paper_keyword_batch_size: DEFAULT_REFERENCE_TAXONOMY_KEYWORD_BATCH_SIZE,
+        max_keywords_per_paper: DEFAULT_REFERENCE_TAXONOMY_MAX_KEYWORDS_PER_PAPER,
+        max_child_keywords_per_merge_node:
+            DEFAULT_REFERENCE_TAXONOMY_MAX_CHILD_KEYWORDS_PER_MERGE_NODE,
+    };
+    let set_id = workspace.run_id().to_string();
+    let result = plan_reference_taxonomy_categorization_from_papers(
+        &config.input,
+        &set_id,
+        extract_state.papers.clone(),
+        &taxonomy_options,
+        &config.output,
+        config.dry_run,
+        verbosity,
+    )
+    .await?;
+
+    report = result.run_report.clone();
+    report.scanned = filter_state.accepted.len() + filter_state.skipped.len();
+    report.processed = extract_state.papers.len();
+    report.skipped = filter_state.skipped.len();
+    report.failed = extract_state.failures.len();
+    report.dry_run = config.dry_run;
+    report.llm_usage.keywords = result
+        .reference_taxonomy
+        .taxonomy_paper_keyword_usage
+        .clone();
+    report.llm_usage.taxonomy = result
+        .reference_taxonomy
+        .taxonomy_node_keyword_usage
+        .clone();
+    report
+        .llm_usage
+        .taxonomy
+        .merge(&result.reference_taxonomy.embedding_usage);
+    workspace.save_stage(RunStage::BuildPlan, &report.actions)?;
+    workspace.save_report(&report)?;
+    workspace.save_artifact(
+        super::workspace::SESSION_TAXONOMY_PREVIEW_FILE,
+        &crate::session::SessionTaxonomyPreview {
+            categories: vec![preview_category_tree(&result.reference_taxonomy.tree)],
+        },
+    )?;
+
+    execute_plan_stage(&report, &config, workspace, verbosity, &stage_plan)?;
+
+    if !verbosity.quiet() {
+        terminal::report::print_report(&report, verbosity);
+        terminal::report::print_category_tree(
+            &[preview_category_tree(&result.reference_taxonomy.tree)],
+            verbosity,
+        );
     }
     log_timing(verbosity, "total", run_started.elapsed());
     workspace.save_report(&report)?;
