@@ -517,13 +517,7 @@ impl App {
             }
             KeyCode::Esc => {
                 if matches!(self.operation.state, OperationState::Running) {
-                    self.overlay = Some(Overlay::Confirm {
-                        title: "Abort Operation".to_string(),
-                        message:
-                            "Abort the current operation? Running work will stop at the next safe cancellation point."
-                                .to_string(),
-                        action: ConfirmAction::AbortOperation,
-                    });
+                    self.open_abort_confirmation();
                 } else {
                     if matches!(self.operation.origin, Screen::Sessions) {
                         self.session_view.refresh()?;
@@ -631,6 +625,10 @@ impl App {
 
                 if cancelled {
                     self.finish_taxonomy_review();
+                } else if matches!(key.code, KeyCode::Esc)
+                    && matches!(self.operation.state, OperationState::Running)
+                {
+                    self.open_abort_confirmation();
                 }
             }
             _ => {}
@@ -941,6 +939,16 @@ impl App {
             title: "Quit".to_string(),
             message: "Quit SortYourPapers?".to_string(),
             action: ConfirmAction::Quit,
+        });
+    }
+
+    fn open_abort_confirmation(&mut self) {
+        self.overlay = Some(Overlay::Confirm {
+            title: "Abort Operation".to_string(),
+            message:
+                "Abort the current operation? Running work will stop at the next safe cancellation point."
+                    .to_string(),
+            action: ConfirmAction::AbortOperation,
         });
     }
 

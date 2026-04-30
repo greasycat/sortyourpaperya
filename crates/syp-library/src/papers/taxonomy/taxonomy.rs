@@ -331,7 +331,7 @@ pub(super) async fn merge_category_batches_with_timeout(
         existing_output_folders,
         reference_evidence,
     )?;
-    match timeout(
+    match await_or_abort(timeout(
         merge_timeout,
         request_validated_categories_json(
             client,
@@ -341,8 +341,8 @@ pub(super) async fn merge_category_batches_with_timeout(
             verbosity,
             GLOBAL_TAXONOMY_LABEL,
         ),
-    )
-    .await
+    ))
+    .await?
     {
         Ok(result) => result,
         Err(_) => {
@@ -354,7 +354,7 @@ pub(super) async fn merge_category_batches_with_timeout(
                     format_duration(merge_timeout)
                 ),
             );
-            request_plain_text_merged_categories(
+            await_or_abort(request_plain_text_merged_categories(
                 client,
                 partial_categories,
                 category_depth,
@@ -364,8 +364,8 @@ pub(super) async fn merge_category_batches_with_timeout(
                 reference_evidence,
                 verbosity,
                 GLOBAL_TAXONOMY_LABEL,
-            )
-            .await
+            ))
+            .await?
         }
     }
 }

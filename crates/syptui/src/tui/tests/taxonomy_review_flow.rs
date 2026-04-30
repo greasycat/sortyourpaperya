@@ -113,6 +113,32 @@ fn taxonomy_review_candidate_tree_event_populates_candidate_and_history() {
 }
 
 #[test]
+fn taxonomy_review_waiting_escape_opens_abort_confirmation() {
+    let mut app = test_app();
+    let (inspect_tx, _inspect_rx) = mpsc::channel();
+    let mut review = TaxonomyReviewView::new(sample_taxonomy_categories(), inspect_tx);
+    review.phase = ReviewPhase::WaitingForModel;
+    review.pending_reply = None;
+    app.screen = Screen::TaxonomyReview;
+    app.operation.state = OperationState::Running;
+    app.taxonomy_review = Some(review);
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)))
+        .expect("esc should open abort confirmation while model work is running");
+
+    assert!(matches!(app.screen, Screen::TaxonomyReview));
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::Confirm {
+            action: super::model::ConfirmAction::AbortOperation,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn continue_prompt_switches_taxonomy_review_to_candidate_decision() {
     let mut app = test_app();
     let (backend_tx, backend_rx) = mpsc::channel();

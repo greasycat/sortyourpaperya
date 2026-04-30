@@ -1,3 +1,4 @@
+- Let Esc open the abort confirmation from resumed taxonomy-review sessions while model work is running.
 - Make abort requests wake progress-backed async waits so running operations stop promptly instead of waiting for the current batch.
 - Make apply-mode move execution respond to abort requests during copy fallback and clean up partial temporary copies.
 - Mark completed sessions with both processed papers and extraction failures as partially completed instead of failed.
