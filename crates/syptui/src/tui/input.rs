@@ -769,6 +769,14 @@ impl App {
                                 run_id.clone(),
                                 action.apply_override(),
                             )?;
+                        } else if action.apply_override() {
+                            self.overlay = Some(Overlay::Confirm {
+                                title: "Resume in Apply Mode".to_string(),
+                                message: format!(
+                                    "Resume session {run_id} in apply mode? This will move files on disk."
+                                ),
+                                action: ConfirmAction::ResumeApplyRun(run_id.clone()),
+                            });
                         } else {
                             self.start_resume_session_operation(
                                 run_id.clone(),
@@ -917,6 +925,10 @@ impl App {
                 }
             }
             ConfirmAction::ApplyPreviewRun(run_id) => {
+                self.guard_follow_up_enter = true;
+                self.start_resume_session_operation(run_id, true);
+            }
+            ConfirmAction::ResumeApplyRun(run_id) => {
                 self.guard_follow_up_enter = true;
                 self.start_resume_session_operation(run_id, true);
             }

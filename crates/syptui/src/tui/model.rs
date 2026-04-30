@@ -388,6 +388,7 @@ pub(super) enum ConfirmAction {
     AcceptTaxonomyBaseline,
     AcceptTaxonomyCandidate,
     ApplyPreviewRun(String),
+    ResumeApplyRun(String),
 }
 
 pub(super) enum Overlay {

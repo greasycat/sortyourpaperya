@@ -666,12 +666,42 @@ fn sessions_run_action_popup_number_keys_retarget_selection() {
 }
 
 #[test]
-fn sessions_run_action_popup_enter_starts_resume_operation() {
+fn sessions_run_action_popup_enter_confirms_resume_apply() {
     let mut app = test_app();
     app.screen = Screen::Sessions;
     app.overlay = Some(Overlay::SelectSessionAction {
         run_id: "run-complete".to_string(),
         selected: SessionRunAction::ResumeApply.index(),
+    });
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should confirm the selected action");
+
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::Confirm {
+            action: super::model::ConfirmAction::ResumeApplyRun(ref run_id),
+            ..
+        }) if run_id == "run-complete"
+    ));
+    let lines = render_lines(&app, 120, 32);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("Resume in Apply Mode"))
+    );
+    assert!(lines.iter().any(|line| line.contains("will move files")));
+}
+
+#[test]
+fn sessions_run_action_popup_enter_starts_resume_preview_operation() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    app.overlay = Some(Overlay::SelectSessionAction {
+        run_id: "run-complete".to_string(),
+        selected: SessionRunAction::ResumePreview.index(),
     });
     let runtime = test_runtime();
 
