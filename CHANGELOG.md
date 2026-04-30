@@ -1,3 +1,4 @@
+- Deduplicate scanned PDF candidates by SHA-256 content hash so copied files are processed only once.
 - Require confirmation before resuming a session in apply mode from `syptui`, explicitly warning that files will be moved.
 - Hide LLM usage details from run summaries unless the run is rendered with verbose output enabled.
 - Add an `a` apply shortcut on completed preview operation pages, with confirmation and a colored status-panel hint before replaying the saved run in apply mode.

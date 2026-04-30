@@ -339,7 +339,7 @@ fn dedupe_stage(
         "dedupe",
         format!("deduplicating {} path(s)", all_candidates.len()),
     );
-    let deduped = dedupe_candidates(all_candidates);
+    let deduped = dedupe_candidates(all_candidates)?;
     workspace.save_stage(RunStage::Dedupe, &deduped)?;
     log_stage(
         verbosity,
