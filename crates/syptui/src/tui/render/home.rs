@@ -8,6 +8,7 @@ use crate::tui::{app::App, model::HomeAction, theme::ThemePalette};
 
 impl App {
     pub(super) fn draw_home(&self, frame: &mut Frame, area: Rect) {
+        frame.render_widget(Block::default().style(self.theme.panel_style()), area);
         let actions = self.home_actions();
         self.draw_home_overview(frame, area, &actions);
     }
@@ -54,16 +55,16 @@ fn render_home_overview_card(
 
     let border_style = Style::default()
         .fg(theme.info)
-        .bg(theme.app_bg)
+        .bg(theme.panel_bg)
         .add_modifier(Modifier::BOLD);
     let block = Block::default()
-        .title(Span::styled(title, theme.app_style()))
+        .title(Span::styled(title, theme.panel_style()))
         .borders(Borders::ALL)
-        .style(theme.app_style())
+        .style(theme.panel_style())
         .border_style(border_style);
     let content = Paragraph::new(description)
         .alignment(Alignment::Right)
-        .style(theme.app_style())
+        .style(theme.panel_style())
         .block(block);
     frame.render_widget(content, area);
 }
@@ -83,10 +84,10 @@ fn render_unselected_home_overview_card(
             Constraint::Min(0),
         ])
         .split(area);
-    let title = Paragraph::new(title).style(theme.app_style());
+    let title = Paragraph::new(title).style(theme.panel_style());
     let description = Paragraph::new(description)
         .alignment(Alignment::Right)
-        .style(theme.app_style());
+        .style(theme.panel_style());
 
     frame.render_widget(title, rows[0]);
     frame.render_widget(description, rows[1]);

@@ -80,7 +80,7 @@ fn home_overview_selected_card_uses_cyan_border() {
         "Categorize (pure llm-based)",
         "┌",
         app.theme.info,
-        app.theme.app_bg
+        app.theme.panel_bg
     ));
 }
 
@@ -137,7 +137,7 @@ fn home_overview_card_title_matches_description_text_color() {
 }
 
 #[test]
-fn home_overview_cards_match_global_background() {
+fn home_overview_cards_match_panel_background() {
     let mut app = test_app();
     app.screen = Screen::Home;
 
@@ -148,7 +148,7 @@ fn home_overview_cards_match_global_background() {
         "Categorize (pure llm-based)",
         "C",
         app.theme.panel_fg,
-        app.theme.app_bg
+        app.theme.panel_bg
     ));
     assert!(row_contains_symbol_with_style(
         &app,
@@ -157,7 +157,7 @@ fn home_overview_cards_match_global_background() {
         "Run taxonomy and placement",
         "R",
         app.theme.panel_fg,
-        app.theme.app_bg
+        app.theme.panel_bg
     ));
     assert!(row_contains_symbol_with_style(
         &app,
@@ -166,7 +166,7 @@ fn home_overview_cards_match_global_background() {
         "Categorize (embedding assisted)",
         "C",
         app.theme.panel_fg,
-        app.theme.app_bg
+        app.theme.panel_bg
     ));
 }
 
