@@ -69,6 +69,61 @@ fn sessions_filter_hotkeys_change_visible_runs() {
 }
 
 #[test]
+fn sessions_filter_tabs_support_horizontal_navigation() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let latest = sample_session_run("run-complete", Some(RunStage::Completed));
+    let completed = sample_session_run("run-done", Some(RunStage::Completed));
+    let incomplete = sample_session_run("run-open", Some(RunStage::ExtractText));
+    app.session_view.replace_runs_for_tests(vec![
+        latest.clone(),
+        completed.clone(),
+        incomplete.clone(),
+    ]);
+    app.session_view
+        .set_status_for_tests(&latest.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_status_for_tests(&completed.run_id, sample_session_status(true, false, false));
+    app.session_view.set_status_for_tests(
+        &incomplete.run_id,
+        sample_session_status(false, true, false),
+    );
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE)))
+        .expect("l should move to the latest filter");
+    assert_eq!(
+        app.session_view.visible_run_ids_for_tests(),
+        vec!["run-complete"]
+    );
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)))
+        .expect("right should move to the completed filter");
+    assert_eq!(
+        app.session_view.visible_run_ids_for_tests(),
+        vec!["run-complete", "run-done"]
+    );
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE)))
+        .expect("h should move back to the latest filter");
+    assert_eq!(
+        app.session_view.visible_run_ids_for_tests(),
+        vec!["run-complete"]
+    );
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE)))
+        .expect("left should move back to the all filter");
+    assert_eq!(
+        app.session_view.visible_run_ids_for_tests(),
+        vec!["run-complete", "run-done", "run-open"]
+    );
+}
+
+#[test]
 fn sessions_preview_popup_opens_switches_tabs_and_scrolls() {
     let mut app = test_app();
     app.screen = Screen::Sessions;

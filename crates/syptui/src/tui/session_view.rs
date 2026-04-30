@@ -97,6 +97,10 @@ impl SessionFilter {
             Self::Failed => 4,
         }
     }
+
+    fn from_index(index: usize) -> Self {
+        Self::ALL[index.min(Self::ALL.len() - 1)]
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -192,6 +196,18 @@ impl SessionView {
             let selected_run = self.selected_run();
             self.apply_filter(selected_run.as_ref());
         }
+    }
+
+    pub(super) fn switch_filter(&mut self, delta: i8) {
+        let current = self.filter.index();
+        let target = if delta < 0 {
+            current.saturating_sub(1)
+        } else {
+            (current + 1).min(SessionFilter::ALL.len() - 1)
+        };
+        self.filter = SessionFilter::from_index(target);
+        let selected_run = self.selected_run();
+        self.apply_filter(selected_run.as_ref());
     }
 
     pub(super) fn switch_preview_tab(&mut self, delta: i8) {

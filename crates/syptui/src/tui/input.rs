@@ -134,6 +134,8 @@ impl App {
             KeyCode::Char('g') => self.session_view.refresh()?,
             KeyCode::Down | KeyCode::Char('j') => self.session_view.move_selection(1),
             KeyCode::Up | KeyCode::Char('k') => self.session_view.move_selection(-1),
+            KeyCode::Right | KeyCode::Char('l') => self.session_view.switch_filter(1),
+            KeyCode::Left | KeyCode::Char('h') => self.session_view.switch_filter(-1),
             KeyCode::Enter => self.session_view.open_preview_popup(),
             KeyCode::Char('r') => self.open_session_action_overlay(),
             KeyCode::Char('1')
