@@ -31,7 +31,7 @@ fn home_screen_uses_cards_without_actions_list() {
 
     let lines = render_lines(&app, 80, 28);
 
-    assert!(lines.iter().any(|line| line.contains("Overview")));
+    assert!(!lines.iter().any(|line| line.contains("Overview")));
     assert!(!lines.iter().any(|line| line.contains("Actions")));
     assert!(lines.iter().any(|line| line.contains("Run taxonomy")));
 }

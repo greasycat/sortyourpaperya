@@ -1,6 +1,6 @@
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
-    prelude::{Frame, Line, Modifier, Span, Style},
+    prelude::{Frame, Modifier, Style},
     widgets::{Block, Borders, Paragraph},
 };
 
@@ -14,26 +14,15 @@ impl App {
 
     fn draw_home_overview(&self, frame: &mut Frame, area: Rect, actions: &[HomeAction]) {
         let card_count = actions.len();
-        let constraints = std::iter::once(Constraint::Length(1))
-            .chain(std::iter::repeat_n(Constraint::Length(3), card_count))
-            .collect::<Vec<_>>();
+        let constraints =
+            std::iter::repeat_n(Constraint::Length(3), card_count).collect::<Vec<_>>();
         let rows = Layout::default()
             .direction(Direction::Vertical)
             .constraints(constraints)
             .split(area);
 
-        let title = Paragraph::new(Line::from(vec![Span::styled(
-            "Overview",
-            Style::default()
-                .fg(self.theme.panel_fg)
-                .bg(self.theme.app_bg)
-                .add_modifier(Modifier::BOLD),
-        )]))
-        .style(self.theme.app_style());
-        frame.render_widget(title, rows[0]);
-
         for (index, action) in actions.iter().enumerate() {
-            let Some(row) = rows.get(index + 1).copied() else {
+            let Some(row) = rows.get(index).copied() else {
                 break;
             };
             render_home_overview_card(frame, row, *action, index == self.home_index, self.theme);

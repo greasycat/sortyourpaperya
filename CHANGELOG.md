@@ -1,3 +1,4 @@
+- Remove the standalone `Overview` subtitle from the `syptui` start screen so description cards begin immediately below the header.
 - Remove the `syptui` start-screen Actions panel so the overview cards own the full body, with the selected card now using the cyan info border.
 - Render the `syptui` start-screen overview as separate focused description cards for each home action instead of one dense paragraph.
 - Limit the top operation status badge to the operation run-summary page so session-management screens no longer show stale failure state.
