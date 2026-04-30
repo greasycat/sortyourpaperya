@@ -1,3 +1,4 @@
+- Render `syptui` start-screen cards on the global app background instead of the gray panel background.
 - Hide borders on unselected `syptui` start-screen cards while keeping the selected card highlighted with the cyan border.
 - Match `syptui` start-screen card title text color to the description text instead of inheriting the selected border color.
 - Keep `syptui` start-screen card titles left-aligned while preserving right-aligned descriptions.
