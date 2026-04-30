@@ -1,43 +1,15 @@
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     prelude::{Frame, Line, Modifier, Span, Style},
-    widgets::{Block, Borders, ListItem, Paragraph},
+    widgets::{Block, Borders, Paragraph},
 };
 
-use super::STACKED_SCREEN_WIDTH;
-use crate::tui::{
-    app::App, model::HomeAction, theme::ThemePalette, ui_widgets::render_selectable_list,
-};
+use crate::tui::{app::App, model::HomeAction, theme::ThemePalette};
 
 impl App {
     pub(super) fn draw_home(&self, frame: &mut Frame, area: Rect) {
-        let chunks = if area.width < STACKED_SCREEN_WIDTH {
-            Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Length(9), Constraint::Min(0)])
-                .split(area)
-        } else {
-            Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(35), Constraint::Percentage(65)])
-                .split(area)
-        };
-
         let actions = self.home_actions();
-        let menu_items = actions
-            .iter()
-            .map(|item| ListItem::new(item.label()))
-            .collect::<Vec<_>>();
-        render_selectable_list(
-            frame,
-            chunks[0],
-            self.theme.block("Actions"),
-            menu_items,
-            Some(self.home_index),
-            self.theme,
-        );
-
-        self.draw_home_overview(frame, chunks[1], &actions);
+        self.draw_home_overview(frame, area, &actions);
     }
 
     fn draw_home_overview(&self, frame: &mut Frame, area: Rect, actions: &[HomeAction]) {
@@ -88,7 +60,7 @@ fn render_home_overview_card(
     };
     let border_style = if focused {
         Style::default()
-            .fg(theme.focus_border)
+            .fg(theme.info)
             .bg(theme.panel_bg)
             .add_modifier(Modifier::BOLD)
     } else {

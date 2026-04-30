@@ -25,17 +25,15 @@ fn home_screen_lists_remaining_actions() {
 }
 
 #[test]
-fn home_screen_stacks_panels_on_narrow_width() {
+fn home_screen_uses_cards_without_actions_list() {
     let mut app = test_app();
     app.screen = Screen::Home;
 
     let lines = render_lines(&app, 80, 28);
-    let (_, actions_y) =
-        find_text_position(&lines, "Actions").expect("actions panel should render");
-    let (_, overview_y) =
-        find_text_position(&lines, "Overview").expect("overview panel should render");
 
-    assert!(overview_y > actions_y + 2);
+    assert!(lines.iter().any(|line| line.contains("Overview")));
+    assert!(!lines.iter().any(|line| line.contains("Actions")));
+    assert!(lines.iter().any(|line| line.contains("Run taxonomy")));
 }
 
 #[test]
@@ -68,6 +66,22 @@ fn home_overview_uses_separate_description_cards() {
 
     assert!(embedding_y > pure_y + 1);
     assert!(extract_y > embedding_y + 1);
+}
+
+#[test]
+fn home_overview_selected_card_uses_cyan_border() {
+    let mut app = test_app();
+    app.screen = Screen::Home;
+
+    assert!(row_contains_symbol_with_style(
+        &app,
+        120,
+        28,
+        "Categorize (pure llm-based)",
+        "┌",
+        app.theme.info,
+        app.theme.panel_bg
+    ));
 }
 
 #[test]

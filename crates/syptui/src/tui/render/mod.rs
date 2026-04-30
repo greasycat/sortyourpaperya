@@ -17,7 +17,6 @@ use super::{app::App, model::Screen};
 #[cfg(test)]
 pub(super) use operation::{StageTimingSnapshot, stage_timing_bars};
 
-const STACKED_SCREEN_WIDTH: u16 = 100;
 const STACKED_WORKSPACE_WIDTH: u16 = 140;
 const STACKED_REVIEW_WIDTH: u16 = 120;
 
