@@ -8,7 +8,7 @@ use crate::{
     llm::LlmUsageSummary,
     llm::{JsonResponseSchema, LlmClient, call_json_with_retry},
     papers::{KeywordSet, KeywordStageState, PaperText, PreliminaryCategoryPair},
-    terminal::{ProgressTracker, Verbosity, check_for_abort, format_duration},
+    terminal::{ProgressTracker, Verbosity, await_or_abort, check_for_abort, format_duration},
 };
 
 use super::{
@@ -258,7 +258,11 @@ async fn run_keyword_batches_concurrently(
         else {
             break;
         };
-        wait_for_dispatch_slot(&mut next_dispatch_at, dispatch_spacing).await;
+        await_or_abort(wait_for_dispatch_slot(
+            &mut next_dispatch_at,
+            dispatch_spacing,
+        ))
+        .await?;
         spawn_keyword_batch(
             &mut in_flight,
             Arc::clone(&client),
@@ -268,7 +272,17 @@ async fn run_keyword_batches_concurrently(
         );
     }
 
-    while let Some(join_result) = in_flight.join_next().await {
+    loop {
+        let Some(join_result) = (match await_or_abort(in_flight.join_next()).await {
+            Ok(join_result) => join_result,
+            Err(err) => {
+                in_flight.abort_all();
+                progress.finish();
+                return Err(err);
+            }
+        }) else {
+            break;
+        };
         if let Err(err) = check_for_abort() {
             in_flight.abort_all();
             progress.finish();
@@ -295,7 +309,11 @@ async fn run_keyword_batches_concurrently(
             pending_batches.find(|batch| !completed_indexes.contains(&batch.batch_index))
         {
             check_for_abort()?;
-            wait_for_dispatch_slot(&mut next_dispatch_at, dispatch_spacing).await;
+            await_or_abort(wait_for_dispatch_slot(
+                &mut next_dispatch_at,
+                dispatch_spacing,
+            ))
+            .await?;
             spawn_keyword_batch(
                 &mut in_flight,
                 Arc::clone(&client),

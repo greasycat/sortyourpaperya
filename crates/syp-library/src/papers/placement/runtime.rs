@@ -30,7 +30,7 @@ use crate::{
         },
         taxonomy::CategoryTree,
     },
-    terminal::{ProgressTracker, check_for_abort, format_duration},
+    terminal::{ProgressTracker, await_or_abort, check_for_abort, format_duration},
     testsets::load_manifest_from_path,
 };
 
@@ -243,7 +243,11 @@ where
         .filter(|batch| !completed_indexes.contains(&batch.batch_index))
     {
         check_for_abort()?;
-        wait_for_dispatch_slot(&mut next_dispatch_at, dispatch_spacing).await;
+        await_or_abort(wait_for_dispatch_slot(
+            &mut next_dispatch_at,
+            dispatch_spacing,
+        ))
+        .await?;
         let started_at = Instant::now();
         let batch_span = format_paper_batch_span(&batch.papers);
         runtime.options.verbosity.stage_line(
@@ -253,30 +257,31 @@ where
                 batch.batch_index, runtime.total_batches, batch_span
             ),
         );
-        let (placements, batch_usage, evidence) = match engine::generate_placement_batch(
-            client.as_ref(),
-            batch,
-            &runtime,
-            embedding_runtime.as_ref(),
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(err) => {
-                runtime.options.verbosity.error_line(
-                    "PLACEMENTS",
-                    format!(
-                        "batch {}/{} failed after {} {}: {}",
-                        batch.batch_index,
-                        runtime.total_batches,
-                        format_duration(started_at.elapsed()),
-                        batch_span,
-                        err
-                    ),
-                );
-                return Err(err);
-            }
-        };
+        let (placements, batch_usage, evidence) =
+            match await_or_abort(engine::generate_placement_batch(
+                client.as_ref(),
+                batch,
+                &runtime,
+                embedding_runtime.as_ref(),
+            ))
+            .await?
+            {
+                Ok(result) => result,
+                Err(err) => {
+                    runtime.options.verbosity.error_line(
+                        "PLACEMENTS",
+                        format!(
+                            "batch {}/{} failed after {} {}: {}",
+                            batch.batch_index,
+                            runtime.total_batches,
+                            format_duration(started_at.elapsed()),
+                            batch_span,
+                            err
+                        ),
+                    );
+                    return Err(err);
+                }
+            };
         let elapsed = started_at.elapsed();
         runtime.options.verbosity.success_line(
             "PLACEMENTS",

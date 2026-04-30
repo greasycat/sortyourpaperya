@@ -31,7 +31,7 @@ use crate::{
         },
         extract::{ExtractorMode, extract_text_batch},
     },
-    terminal::{ProgressTracker, Verbosity, check_for_abort},
+    terminal::{ProgressTracker, Verbosity, await_or_abort, check_for_abort},
     testsets::{CuratedTestSet, load_manifest_from_path, materialized_pdf_path, shared_cache_root},
 };
 
@@ -527,16 +527,15 @@ async fn embed_reference_documents(
         ),
     );
     check_for_abort()?;
-    let sync = db
-        .sync_prepared_papers_with_progress(
-            &prepared_inputs,
-            &adapter,
-            &model_id,
-            EMBEDDING_BATCH_SIZE,
-            chunk_sync_progress_handler(verbosity, "embedding chunks"),
-        )
-        .await
-        .map_err(map_paperdb_error)?;
+    let sync = await_or_abort(db.sync_prepared_papers_with_progress(
+        &prepared_inputs,
+        &adapter,
+        &model_id,
+        EMBEDDING_BATCH_SIZE,
+        chunk_sync_progress_handler(verbosity, "embedding chunks"),
+    ))
+    .await?
+    .map_err(map_paperdb_error)?;
     let usage = usage_from_db_metrics(sync.metrics.as_ref());
     verbosity.stage_line(
         "reference-cluster",
@@ -676,9 +675,13 @@ async fn select_best_fast_umap_reduction(
                 umap_n_neighbors
             ),
         );
-        let reduced =
-            reduce_embeddings_with_fast_umap(vectors.clone(), umap_n_components, umap_n_neighbors)
-                .await?;
+        check_for_abort()?;
+        let reduced = await_or_abort(reduce_embeddings_with_fast_umap(
+            vectors.clone(),
+            umap_n_components,
+            umap_n_neighbors,
+        ))
+        .await??;
         let (ari, nmi) = evaluate_reduction_candidate(&reduced, truth, linkage, cluster_count);
         verbosity.stage_line(
             "reference-cluster",

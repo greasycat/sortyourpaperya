@@ -2,6 +2,7 @@ mod backend;
 pub mod report;
 
 use std::{
+    future::Future,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
@@ -200,6 +201,12 @@ impl ProgressTracker {
     }
 }
 
+impl Drop for ProgressTracker {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
 pub fn format_duration(duration: Duration) -> String {
     if duration.as_secs_f64() >= 1.0 {
         format!("{:.3}s", duration.as_secs_f64())
@@ -235,6 +242,20 @@ pub fn check_for_abort() -> Result<()> {
     }
 }
 
+pub async fn await_or_abort<F, T>(future: F) -> Result<T>
+where
+    F: Future<Output = T>,
+{
+    check_for_abort()?;
+    tokio::pin!(future);
+    loop {
+        tokio::select! {
+            output = &mut future => return Ok(output),
+            () = tokio::time::sleep(Duration::from_millis(100)) => check_for_abort()?,
+        }
+    }
+}
+
 fn next_progress_id() -> u64 {
     static NEXT_PROGRESS_ID: AtomicU64 = AtomicU64::new(1);
     NEXT_PROGRESS_ID.fetch_add(1, Ordering::Relaxed)
@@ -242,7 +263,21 @@ fn next_progress_id() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::Verbosity;
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+        thread::{self, ThreadId},
+        time::Duration,
+    };
+
+    use crate::{papers::taxonomy::CategoryTree, report::RunReport};
+
+    use super::{
+        InspectReviewPrompt, ProgressTracker, TerminalBackend, Verbosity, await_or_abort,
+        install_backend,
+    };
 
     #[test]
     fn stage_output_requires_verbose_mode() {
@@ -273,5 +308,107 @@ mod tests {
         let verbosity = Verbosity::new(true, true, false).stage_silenced();
         assert!(!verbosity.show_stage_output());
         assert!(verbosity.debug_enabled());
+    }
+
+    #[tokio::test]
+    async fn await_or_abort_returns_when_cancel_requested() {
+        let backend = Arc::new(TestBackend::new(true));
+        let _guard = install_backend(backend);
+
+        let err = await_or_abort(tokio::time::sleep(Duration::from_secs(60)))
+            .await
+            .expect_err("cancelled wait should stop before future completes");
+
+        assert!(err.to_string().contains("operation aborted by user"));
+    }
+
+    #[test]
+    fn progress_tracker_finishes_on_drop() {
+        let backend = Arc::new(TestBackend::new(false));
+        let finish_count = Arc::clone(&backend.finish_count);
+        let _guard = install_backend(backend);
+
+        {
+            let _progress = ProgressTracker::new(
+                Verbosity::new(false, false, false),
+                2,
+                "test progress",
+                true,
+            );
+        }
+
+        assert_eq!(finish_count.load(Ordering::Relaxed), 1);
+    }
+
+    struct TestBackend {
+        owner: ThreadId,
+        cancel_requested: AtomicBool,
+        finish_count: Arc<AtomicUsize>,
+    }
+
+    impl TestBackend {
+        fn new(cancel_requested: bool) -> Self {
+            Self {
+                owner: thread::current().id(),
+                cancel_requested: AtomicBool::new(cancel_requested),
+                finish_count: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+
+        fn is_owner(&self) -> bool {
+            thread::current().id() == self.owner
+        }
+    }
+
+    impl TerminalBackend for TestBackend {
+        fn stdout_is_terminal(&self) -> bool {
+            false
+        }
+
+        fn stderr_is_terminal(&self) -> bool {
+            false
+        }
+
+        fn supports_progress(&self) -> bool {
+            self.is_owner()
+        }
+
+        fn is_interactive(&self) -> bool {
+            false
+        }
+
+        fn write_stdout_line(&self, _line: &str) {}
+
+        fn write_stderr_line(&self, _line: &str) {}
+
+        fn start_progress(&self, _id: u64, _total: usize, _label: &str) {}
+
+        fn advance_progress(&self, _id: u64, _delta: usize) {}
+
+        fn finish_progress(&self, _id: u64) {
+            if self.is_owner() {
+                self.finish_count.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        fn show_report(&self, _report: &RunReport, _verbosity: Verbosity) {}
+
+        fn show_category_tree(&self, _categories: &[CategoryTree], _verbosity: Verbosity) {}
+
+        fn cancel_requested(&self) -> bool {
+            self.is_owner() && self.cancel_requested.load(Ordering::Relaxed)
+        }
+
+        fn prompt_inspect_review_action(
+            &self,
+            _categories: &[CategoryTree],
+            _verbosity: Verbosity,
+        ) -> super::Result<InspectReviewPrompt> {
+            Ok(InspectReviewPrompt::Cancel)
+        }
+
+        fn prompt_continue_improving(&self) -> super::Result<bool> {
+            Ok(false)
+        }
     }
 }

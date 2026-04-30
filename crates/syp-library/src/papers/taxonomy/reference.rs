@@ -19,7 +19,7 @@ use crate::{
             prepared_paper_input_from, prepared_reference_paper_input_from, usage_from_db_metrics,
         },
     },
-    terminal::Verbosity,
+    terminal::{Verbosity, await_or_abort},
     testsets::{CuratedTestSet, load_manifest_from_path},
 };
 
@@ -82,17 +82,16 @@ pub async fn collect_reference_evidence(
         inner: client.as_ref(),
     };
     let reference_set = build_reference_set_input(&manifest, &options.reference_manifest_path)?;
-    let index_result = db
-        .sync_prepared_reference_set_with_progress(
-            &reference_set,
-            &adapter,
-            &model_id,
-            false,
-            EMBEDDING_BATCH_SIZE,
-            chunk_sync_progress_handler(verbosity, "reference chunks"),
-        )
-        .await
-        .map_err(map_paperdb_error)?;
+    let index_result = await_or_abort(db.sync_prepared_reference_set_with_progress(
+        &reference_set,
+        &adapter,
+        &model_id,
+        false,
+        EMBEDDING_BATCH_SIZE,
+        chunk_sync_progress_handler(verbosity, "reference chunks"),
+    ))
+    .await?
+    .map_err(map_paperdb_error)?;
     usage.merge(&usage_from_db_metrics(index_result.metrics.as_ref()));
     if index_result.skipped {
         verbosity.stage_line(
@@ -116,16 +115,15 @@ pub async fn collect_reference_evidence(
         .iter()
         .map(prepared_paper_input_from)
         .collect::<Vec<_>>();
-    let paper_sync = db
-        .sync_prepared_papers_with_progress(
-            &paper_inputs,
-            &adapter,
-            &model_id,
-            EMBEDDING_BATCH_SIZE,
-            chunk_sync_progress_handler(verbosity, "paper chunks"),
-        )
-        .await
-        .map_err(map_paperdb_error)?;
+    let paper_sync = await_or_abort(db.sync_prepared_papers_with_progress(
+        &paper_inputs,
+        &adapter,
+        &model_id,
+        EMBEDDING_BATCH_SIZE,
+        chunk_sync_progress_handler(verbosity, "paper chunks"),
+    ))
+    .await?
+    .map_err(map_paperdb_error)?;
     usage.merge(&usage_from_db_metrics(paper_sync.metrics.as_ref()));
     verbosity.stage_line(
         "taxonomy",

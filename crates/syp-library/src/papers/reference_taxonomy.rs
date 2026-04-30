@@ -29,7 +29,7 @@ use crate::{
         taxonomy::CategoryTree,
     },
     report::RunReport,
-    terminal::{ProgressTracker, Verbosity, check_for_abort},
+    terminal::{ProgressTracker, Verbosity, await_or_abort, check_for_abort},
     testsets::{load_manifest_from_path, shared_cache_root},
 };
 
@@ -444,8 +444,13 @@ async fn extract_paper_keywords(
                 batch.len()
             ),
         );
-        let (records, batch_usage) =
-            request_paper_keywords(client, batch, max_keywords_per_paper, verbosity).await?;
+        let (records, batch_usage) = await_or_abort(request_paper_keywords(
+            client,
+            batch,
+            max_keywords_per_paper,
+            verbosity,
+        ))
+        .await??;
         usage.merge(&batch_usage);
         for record in records {
             by_paper_id.insert(record.paper_id.clone(), record);
@@ -792,7 +797,7 @@ async fn annotate_keyword_reference_taxonomy(
             .collect::<HashMap<_, _>>();
 
         let (keywords_by_node_id, batch_usage) =
-            request_node_keywords(client, tree_level, &batch, verbosity).await?;
+            await_or_abort(request_node_keywords(client, tree_level, &batch, verbosity)).await??;
         usage.merge(&batch_usage);
         apply_node_keywords(root, &keywords_by_node_id, &source_counts_by_node_id);
         progress.inc(1);

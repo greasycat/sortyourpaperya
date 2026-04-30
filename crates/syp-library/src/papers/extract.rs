@@ -16,7 +16,7 @@ use tokio::{sync::Semaphore, task::JoinSet};
 use crate::{
     error::AppError,
     papers::{PaperText, PdfCandidate, preprocess::preprocess_for_llm},
-    terminal::{ProgressTracker, Verbosity, check_for_abort},
+    terminal::{ProgressTracker, Verbosity, await_or_abort, check_for_abort},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -70,10 +70,8 @@ pub async fn extract_text_batch(
 
     for (index, candidate) in candidates.iter().cloned().enumerate() {
         check_for_abort()?;
-        let permit = semaphore
-            .clone()
-            .acquire_owned()
-            .await
+        let permit = await_or_abort(semaphore.clone().acquire_owned())
+            .await?
             .expect("pdf extract semaphore should not close");
         join_set.spawn(async move {
             let _permit = permit;
@@ -89,7 +87,7 @@ pub async fn extract_text_batch(
         });
     }
 
-    while let Some(join_result) = join_set.join_next().await {
+    while let Some(join_result) = await_or_abort(join_set.join_next()).await? {
         if let Err(err) = check_for_abort() {
             join_set.abort_all();
             progress.finish();
