@@ -1,7 +1,7 @@
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
-    prelude::{Frame, Line, Modifier, Span, Style},
-    widgets::{Block, Borders, Paragraph},
+    prelude::{Frame, Style},
+    widgets::{Block, Paragraph},
 };
 
 use crate::tui::{app::App, model::HomeAction, theme::ThemePalette};
@@ -57,33 +57,20 @@ fn render_home_overview_card(
             recommendation: None,
         },
     };
-    if !focused {
-        render_unselected_home_overview_card(frame, area, title, description, theme);
-        return;
-    }
-
-    let border_style = Style::default()
-        .fg(theme.info)
-        .bg(theme.panel_bg)
-        .add_modifier(Modifier::BOLD);
-    let block = Block::default()
-        .title(Span::styled(title, theme.panel_style()))
-        .borders(Borders::ALL)
-        .style(theme.panel_style())
-        .border_style(border_style);
-    let content = Paragraph::new(description.lines())
-        .alignment(Alignment::Right)
-        .style(theme.panel_style())
-        .block(block);
-    frame.render_widget(content, area);
+    let style = if focused {
+        theme.selected_style()
+    } else {
+        theme.panel_style()
+    };
+    render_home_overview_rows(frame, area, title, description, style);
 }
 
-fn render_unselected_home_overview_card(
+fn render_home_overview_rows(
     frame: &mut Frame,
     area: Rect,
     title: &str,
     description: HomeDescription,
-    theme: ThemePalette,
+    style: Style,
 ) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
@@ -94,17 +81,17 @@ fn render_unselected_home_overview_card(
             Constraint::Min(0),
         ])
         .split(area);
-    let title = Paragraph::new(title).style(theme.panel_style());
+    let title = Paragraph::new(title).style(style);
     let summary = Paragraph::new(description.summary)
         .alignment(Alignment::Right)
-        .style(theme.panel_style());
+        .style(style);
 
     frame.render_widget(title, rows[0]);
     frame.render_widget(summary, rows[1]);
     if let Some(recommendation) = description.recommendation {
         let recommendation = Paragraph::new(recommendation)
             .alignment(Alignment::Right)
-            .style(theme.panel_style());
+            .style(style);
         frame.render_widget(recommendation, rows[2]);
     }
 }
@@ -113,14 +100,4 @@ fn render_unselected_home_overview_card(
 struct HomeDescription {
     summary: &'static str,
     recommendation: Option<&'static str>,
-}
-
-impl HomeDescription {
-    fn lines(self) -> Vec<Line<'static>> {
-        let mut lines = vec![Line::from(self.summary)];
-        if let Some(recommendation) = self.recommendation {
-            lines.push(Line::from(recommendation));
-        }
-        lines
-    }
 }
