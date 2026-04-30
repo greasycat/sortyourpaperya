@@ -108,6 +108,16 @@ impl App {
                 KeyCode::Char(' ') if self.session_view.preview_tab_is_taxonomy() => {
                     self.session_view.toggle_preview_taxonomy();
                 }
+                KeyCode::Char('<') if self.session_view.preview_taxonomy_can_edit() => {
+                    self.session_view.edit_preview_taxonomy_level(
+                        crate::session::SessionTaxonomyEditKind::PromoteOneLevel,
+                    )?;
+                }
+                KeyCode::Char('>') if self.session_view.preview_taxonomy_can_edit() => {
+                    self.session_view.edit_preview_taxonomy_level(
+                        crate::session::SessionTaxonomyEditKind::DemoteOneLevel,
+                    )?;
+                }
                 KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
                     self.session_view.switch_preview_tab(1);
                 }

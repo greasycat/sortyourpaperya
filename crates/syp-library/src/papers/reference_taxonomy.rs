@@ -1,7 +1,7 @@
 //! Keyword-based taxonomy generation over the reference clustering pipeline.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -38,7 +38,7 @@ pub const DEFAULT_REFERENCE_TAXONOMY_MAX_KEYWORDS_PER_PAPER: usize = 12;
 pub const DEFAULT_REFERENCE_TAXONOMY_MAX_CHILD_KEYWORDS_PER_MERGE_NODE: usize = 40;
 const DEFAULT_OUTPUT_SUBDIR: &str = "rust-taxonomy";
 const PAPER_KEYWORDS_FILE: &str = "paper_keywords.json";
-const REFERENCE_TAXONOMY_JSON_FILE: &str = "taxonomy.json";
+pub const REFERENCE_TAXONOMY_JSON_FILE: &str = "taxonomy.json";
 const REFERENCE_TAXONOMY_MD_FILE: &str = "taxonomy.md";
 const MAX_JSON_ATTEMPTS: usize = 3;
 const MAX_SEMANTIC_ATTEMPTS: usize = 3;
@@ -153,6 +153,18 @@ pub struct ReferenceTaxonomyCategorizationReport {
     pub destination_root: PathBuf,
     pub run_report: RunReport,
     pub moved_files: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceTaxonomyTreeEditKind {
+    PromoteOneLevel,
+    DemoteOneLevel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceTaxonomyTreeEditOutcome {
+    pub changed: bool,
+    pub selected_path: Vec<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -328,6 +340,78 @@ pub async fn build_reference_taxonomy_categorization_from_papers(
     }
     result.moved_files = moved_files;
     Ok(result)
+}
+
+/// Rebuilds move actions from an already edited reference taxonomy tree.
+///
+/// # Errors
+/// Returns an error when the edited taxonomy no longer assigns exactly one
+/// visible destination to every saved paper.
+pub fn build_move_actions_from_edited_reference_taxonomy(
+    destination_root: &Path,
+    papers: &[PaperText],
+    tree: &ReferenceTaxonomyNode,
+) -> Result<Vec<crate::report::PlanAction>> {
+    let prepared_papers = prepared_papers_from_extracted(papers);
+    build_move_actions_from_reference_taxonomy(destination_root, &prepared_papers, papers, tree)
+}
+
+/// Applies one hierarchy-level edit to a rendered reference taxonomy tree path.
+///
+/// The path must be the same index path used by `preview_category_tree`, where
+/// the first index selects the rendered root category. Paths that point at
+/// synthetic representative-title leaves are ignored because those leaves are
+/// not real taxonomy nodes.
+pub fn edit_reference_taxonomy_tree(
+    root: &mut ReferenceTaxonomyNode,
+    selected_path: &[usize],
+    edit: ReferenceTaxonomyTreeEditKind,
+) -> ReferenceTaxonomyTreeEditOutcome {
+    let changed_path = match edit {
+        ReferenceTaxonomyTreeEditKind::PromoteOneLevel => {
+            promote_reference_taxonomy_node(root, selected_path)
+        }
+        ReferenceTaxonomyTreeEditKind::DemoteOneLevel => {
+            demote_reference_taxonomy_node(root, selected_path)
+        }
+    };
+
+    match changed_path {
+        Some(selected_path) => {
+            refresh_reference_taxonomy_tree(root);
+            ReferenceTaxonomyTreeEditOutcome {
+                changed: true,
+                selected_path,
+            }
+        }
+        None => ReferenceTaxonomyTreeEditOutcome {
+            changed: false,
+            selected_path: selected_path.to_vec(),
+        },
+    }
+}
+
+/// Writes the JSON, Markdown, and paper-keyword artifacts for an edited
+/// reference taxonomy report.
+///
+/// # Errors
+/// Returns an error when any artifact cannot be serialized or written.
+pub fn save_reference_taxonomy_artifacts(report: &ReferenceTaxonomyReport) -> Result<()> {
+    let paper_keywords_payload = json!({
+        "provider": report.taxonomy_provider,
+        "model": report.taxonomy_model,
+        "papers": report.paper_keywords,
+    });
+    fs::write(
+        &report.paper_keywords_path,
+        serde_json::to_string_pretty(&paper_keywords_payload).map_err(AppError::from)?,
+    )?;
+    fs::write(
+        &report.json_path,
+        serde_json::to_string_pretty(report).map_err(AppError::from)?,
+    )?;
+    fs::write(&report.markdown_path, render_report_markdown(report))?;
+    Ok(())
 }
 
 async fn build_reference_taxonomy_artifacts(
@@ -1183,21 +1267,7 @@ fn write_report_artifacts(report: &ReferenceTaxonomyReport, verbosity: Verbosity
             report.output_dir.display()
         ),
     );
-    let paper_keywords_payload = json!({
-        "provider": report.taxonomy_provider,
-        "model": report.taxonomy_model,
-        "papers": report.paper_keywords,
-    });
-    fs::write(
-        &report.paper_keywords_path,
-        serde_json::to_string_pretty(&paper_keywords_payload).map_err(AppError::from)?,
-    )?;
-    fs::write(
-        &report.json_path,
-        serde_json::to_string_pretty(report).map_err(AppError::from)?,
-    )?;
-    fs::write(&report.markdown_path, render_report_markdown(report))?;
-    Ok(())
+    save_reference_taxonomy_artifacts(report)
 }
 
 fn render_report_markdown(report: &ReferenceTaxonomyReport) -> String {
@@ -1336,6 +1406,30 @@ fn build_taxonomy_move_report(
     report
 }
 
+fn prepared_papers_from_extracted(papers: &[PaperText]) -> Vec<PreparedPaper> {
+    papers
+        .iter()
+        .map(|paper| PreparedPaper {
+            paper_id: paper.file_id.clone(),
+            title: title_from_paper_path(&paper.path),
+            category: "unlabeled".to_string(),
+            subcategory: "input".to_string(),
+            abstract_excerpt: paper.llm_ready_text.chars().take(1200).collect(),
+            file_id: paper.file_id.clone(),
+            path: paper.path.clone(),
+        })
+        .collect()
+}
+
+fn title_from_paper_path(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|name| name.to_str())
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or("paper")
+        .to_string()
+}
+
 fn build_move_actions_from_reference_taxonomy(
     output_root: &Path,
     prepared_papers: &[PreparedPaper],
@@ -1370,6 +1464,188 @@ fn build_move_actions_from_reference_taxonomy(
         .map(|(file_id, rel_path)| (*file_id, rel_path.as_str()))
         .collect::<Vec<_>>();
     build_move_plan_from_relative_targets(output_root, papers, &planner_targets)
+}
+
+fn promote_reference_taxonomy_node(
+    root: &mut ReferenceTaxonomyNode,
+    selected_path: &[usize],
+) -> Option<Vec<usize>> {
+    let tree_path = rendered_path_to_tree_path(selected_path)?;
+    if tree_path.len() < 2 {
+        return None;
+    }
+
+    let moved_ids = node_at_tree_path(root, &tree_path)?.paper_ids.clone();
+    let parent_path = tree_path[..tree_path.len() - 1].to_vec();
+    let parent_index = *parent_path.last()?;
+    let grandparent_path = parent_path[..parent_path.len() - 1].to_vec();
+    let moved = remove_node_at_tree_path(root, &tree_path)?;
+
+    remove_paper_ids_from_ancestor_path(root, &parent_path, &moved_ids);
+    let insertion_index = {
+        let siblings = children_mut_at_tree_path(root, &grandparent_path)
+            .expect("grandparent path should remain valid after child removal");
+        siblings.insert(parent_index + 1, moved);
+        parent_index + 1
+    };
+    add_paper_ids_to_ancestor_path(root, &grandparent_path, &moved_ids);
+
+    let mut moved_path = grandparent_path;
+    moved_path.push(insertion_index);
+    Some(tree_path_to_rendered_path(&moved_path))
+}
+
+fn demote_reference_taxonomy_node(
+    root: &mut ReferenceTaxonomyNode,
+    selected_path: &[usize],
+) -> Option<Vec<usize>> {
+    let tree_path = rendered_path_to_tree_path(selected_path)?;
+    let (&selected_index, parent_path) = tree_path.split_last()?;
+    if selected_index == 0 {
+        return None;
+    }
+
+    let parent_path = parent_path.to_vec();
+    let mut destination_parent_path = parent_path.clone();
+    destination_parent_path.push(selected_index - 1);
+    let moved_ids = node_at_tree_path(root, &tree_path)?.paper_ids.clone();
+    let moved = remove_node_at_tree_path(root, &tree_path)?;
+
+    remove_paper_ids_from_ancestor_path(root, &parent_path, &moved_ids);
+    let child_index = {
+        let destination = node_mut_at_tree_path(root, &destination_parent_path)
+            .expect("previous sibling path should remain valid after selected removal");
+        destination.children.push(moved);
+        destination.children.len() - 1
+    };
+    add_paper_ids_to_ancestor_path(root, &destination_parent_path, &moved_ids);
+
+    let mut moved_path = destination_parent_path;
+    moved_path.push(child_index);
+    Some(tree_path_to_rendered_path(&moved_path))
+}
+
+fn rendered_path_to_tree_path(selected_path: &[usize]) -> Option<Vec<usize>> {
+    if selected_path.first().copied()? != 0 {
+        return None;
+    }
+    Some(selected_path[1..].to_vec())
+}
+
+fn tree_path_to_rendered_path(tree_path: &[usize]) -> Vec<usize> {
+    let mut rendered_path = Vec::with_capacity(tree_path.len() + 1);
+    rendered_path.push(0);
+    rendered_path.extend(tree_path.iter().copied());
+    rendered_path
+}
+
+fn node_at_tree_path<'a>(
+    root: &'a ReferenceTaxonomyNode,
+    path: &[usize],
+) -> Option<&'a ReferenceTaxonomyNode> {
+    let mut node = root;
+    for index in path {
+        node = node.children.get(*index)?;
+    }
+    Some(node)
+}
+
+fn node_mut_at_tree_path<'a>(
+    root: &'a mut ReferenceTaxonomyNode,
+    path: &[usize],
+) -> Option<&'a mut ReferenceTaxonomyNode> {
+    let mut node = root;
+    for index in path {
+        node = node.children.get_mut(*index)?;
+    }
+    Some(node)
+}
+
+fn children_mut_at_tree_path<'a>(
+    root: &'a mut ReferenceTaxonomyNode,
+    parent_path: &[usize],
+) -> Option<&'a mut Vec<ReferenceTaxonomyNode>> {
+    node_mut_at_tree_path(root, parent_path).map(|node| &mut node.children)
+}
+
+fn remove_node_at_tree_path(
+    root: &mut ReferenceTaxonomyNode,
+    path: &[usize],
+) -> Option<ReferenceTaxonomyNode> {
+    let (&index, parent_path) = path.split_last()?;
+    let children = children_mut_at_tree_path(root, parent_path)?;
+    if index >= children.len() {
+        return None;
+    }
+    Some(children.remove(index))
+}
+
+fn remove_paper_ids_from_ancestor_path(
+    root: &mut ReferenceTaxonomyNode,
+    parent_path: &[usize],
+    paper_ids: &[String],
+) {
+    mutate_paper_ids_along_path(root, parent_path, paper_ids, false);
+}
+
+fn add_paper_ids_to_ancestor_path(
+    root: &mut ReferenceTaxonomyNode,
+    parent_path: &[usize],
+    paper_ids: &[String],
+) {
+    mutate_paper_ids_along_path(root, parent_path, paper_ids, true);
+}
+
+fn mutate_paper_ids_along_path(
+    root: &mut ReferenceTaxonomyNode,
+    parent_path: &[usize],
+    paper_ids: &[String],
+    add: bool,
+) {
+    mutate_node_paper_ids(root, paper_ids, add);
+    let mut node = root;
+    for index in parent_path {
+        let Some(child) = node.children.get_mut(*index) else {
+            return;
+        };
+        mutate_node_paper_ids(child, paper_ids, add);
+        node = child;
+    }
+}
+
+fn mutate_node_paper_ids(node: &mut ReferenceTaxonomyNode, paper_ids: &[String], add: bool) {
+    let mut merged = node.paper_ids.iter().cloned().collect::<BTreeSet<_>>();
+    if add {
+        merged.extend(paper_ids.iter().cloned());
+    } else {
+        for paper_id in paper_ids {
+            merged.remove(paper_id);
+        }
+    }
+    node.paper_ids = merged.into_iter().collect();
+}
+
+fn refresh_reference_taxonomy_tree(root: &mut ReferenceTaxonomyNode) {
+    refresh_reference_taxonomy_counts(root);
+    assign_tree_levels(root);
+}
+
+fn refresh_reference_taxonomy_counts(node: &mut ReferenceTaxonomyNode) {
+    node.paper_ids = node
+        .paper_ids
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    node.paper_count = node.paper_ids.len();
+    if node.paper_ids.is_empty() {
+        node.representative_titles.clear();
+    }
+
+    for child in &mut node.children {
+        refresh_reference_taxonomy_counts(child);
+    }
 }
 
 fn collect_visible_targets(
@@ -1823,9 +2099,11 @@ mod tests {
     use super::{
         EmbeddingComputationSummary, KeywordCount, NodeKeywordRequest, NodeKeywordResponseEntry,
         PaperKeywordRequest, PaperKeywordResponseEntry, PreparedPaper, ReferenceTaxonomyNode,
-        assign_tree_levels, build_move_actions_from_reference_taxonomy, extract_abstract_text,
-        normalize_keywords, render_report_markdown, validate_node_keyword_response,
-        validate_paper_keyword_response,
+        ReferenceTaxonomyTreeEditKind, assign_tree_levels,
+        build_move_actions_from_edited_reference_taxonomy,
+        build_move_actions_from_reference_taxonomy, edit_reference_taxonomy_tree,
+        extract_abstract_text, normalize_keywords, render_report_markdown,
+        validate_node_keyword_response, validate_paper_keyword_response,
     };
     use crate::{llm::LlmUsageSummary, papers::PaperText};
     use std::path::PathBuf;
@@ -2226,6 +2504,95 @@ mod tests {
         );
     }
 
+    #[test]
+    fn tree_edit_promotes_node_and_updates_aggregate_paper_ids() {
+        let mut tree = editable_reference_tree();
+
+        let outcome = edit_reference_taxonomy_tree(
+            &mut tree,
+            &[0, 0, 0],
+            ReferenceTaxonomyTreeEditKind::PromoteOneLevel,
+        );
+
+        assert!(outcome.changed);
+        assert_eq!(outcome.selected_path, vec![0, 1]);
+        assert_eq!(
+            tree.children
+                .iter()
+                .map(|node| node.node_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["merge-ai", "cluster-vision", "cluster-physics"]
+        );
+        assert_eq!(tree.children[0].paper_ids, vec!["paper-systems"]);
+        assert_eq!(tree.children[1].paper_ids, vec!["paper-vision"]);
+        assert_eq!(tree.paper_count, 3);
+        assert_eq!(tree.tree_level, 3);
+    }
+
+    #[test]
+    fn tree_edit_demotes_node_under_previous_sibling_and_rebuilds_actions() {
+        let dir = tempdir().expect("tempdir");
+        let mut tree = editable_reference_tree();
+        let papers = vec![
+            paper_text("paper-vision", dir.path().join("vision.pdf")),
+            paper_text("paper-systems", dir.path().join("systems.pdf")),
+            paper_text("paper-physics", dir.path().join("physics.pdf")),
+        ];
+
+        let outcome = edit_reference_taxonomy_tree(
+            &mut tree,
+            &[0, 1],
+            ReferenceTaxonomyTreeEditKind::DemoteOneLevel,
+        );
+        let actions = build_move_actions_from_edited_reference_taxonomy(
+            &dir.path().join("sorted"),
+            &papers,
+            &tree,
+        )
+        .expect("move actions should rebuild from edited taxonomy");
+
+        assert!(outcome.changed);
+        assert_eq!(outcome.selected_path, vec![0, 0, 2]);
+        assert_eq!(tree.children.len(), 1);
+        assert_eq!(tree.children[0].paper_ids.len(), 3);
+        assert_eq!(tree.children[0].children[2].node_id, "cluster-physics");
+        assert!(actions.iter().any(|action| {
+            action
+                .destination
+                .display()
+                .to_string()
+                .contains("machine-learning/physics/physics.pdf")
+        }));
+    }
+
+    #[test]
+    fn tree_edit_ignores_root_first_sibling_and_synthetic_title_paths() {
+        let mut tree = editable_reference_tree();
+        tree.children[0].children[0].representative_titles = vec!["Vision Paper".to_string()];
+
+        let root = edit_reference_taxonomy_tree(
+            &mut tree,
+            &[0],
+            ReferenceTaxonomyTreeEditKind::DemoteOneLevel,
+        );
+        let first = edit_reference_taxonomy_tree(
+            &mut tree,
+            &[0, 0],
+            ReferenceTaxonomyTreeEditKind::DemoteOneLevel,
+        );
+        let synthetic = edit_reference_taxonomy_tree(
+            &mut tree,
+            &[0, 0, 0, 0],
+            ReferenceTaxonomyTreeEditKind::DemoteOneLevel,
+        );
+
+        assert!(!root.changed);
+        assert!(!first.changed);
+        assert!(!synthetic.changed);
+        assert_eq!(tree.children.len(), 2);
+        assert_eq!(tree.children[0].children.len(), 2);
+    }
+
     fn prepared_paper(paper_id: &str, file_id: &str, path: PathBuf) -> PreparedPaper {
         PreparedPaper {
             paper_id: paper_id.to_string(),
@@ -2245,6 +2612,80 @@ mod tests {
             extracted_text: String::new(),
             llm_ready_text: String::new(),
             pages_read: 1,
+        }
+    }
+
+    fn editable_reference_tree() -> ReferenceTaxonomyNode {
+        ReferenceTaxonomyNode {
+            node_id: "root".to_string(),
+            node_type: "root".to_string(),
+            merge_height: 1.0,
+            tree_level: 3,
+            paper_count: 3,
+            paper_ids: vec![
+                "paper-physics".to_string(),
+                "paper-systems".to_string(),
+                "paper-vision".to_string(),
+            ],
+            representative_titles: Vec::new(),
+            flat_cluster_label: None,
+            taxonomy_keywords: vec!["root".to_string()],
+            keyword_source_counts: Vec::new(),
+            children: vec![
+                ReferenceTaxonomyNode {
+                    node_id: "merge-ai".to_string(),
+                    node_type: "merge".to_string(),
+                    merge_height: 0.5,
+                    tree_level: 2,
+                    paper_count: 2,
+                    paper_ids: vec!["paper-systems".to_string(), "paper-vision".to_string()],
+                    representative_titles: Vec::new(),
+                    flat_cluster_label: None,
+                    taxonomy_keywords: vec!["machine learning".to_string()],
+                    keyword_source_counts: Vec::new(),
+                    children: vec![
+                        ReferenceTaxonomyNode {
+                            node_id: "cluster-vision".to_string(),
+                            node_type: "cluster".to_string(),
+                            merge_height: 0.0,
+                            tree_level: 1,
+                            paper_count: 1,
+                            paper_ids: vec!["paper-vision".to_string()],
+                            representative_titles: Vec::new(),
+                            flat_cluster_label: Some(1),
+                            taxonomy_keywords: vec!["vision".to_string()],
+                            keyword_source_counts: Vec::new(),
+                            children: Vec::new(),
+                        },
+                        ReferenceTaxonomyNode {
+                            node_id: "cluster-systems".to_string(),
+                            node_type: "cluster".to_string(),
+                            merge_height: 0.0,
+                            tree_level: 1,
+                            paper_count: 1,
+                            paper_ids: vec!["paper-systems".to_string()],
+                            representative_titles: Vec::new(),
+                            flat_cluster_label: Some(2),
+                            taxonomy_keywords: vec!["systems".to_string()],
+                            keyword_source_counts: Vec::new(),
+                            children: Vec::new(),
+                        },
+                    ],
+                },
+                ReferenceTaxonomyNode {
+                    node_id: "cluster-physics".to_string(),
+                    node_type: "cluster".to_string(),
+                    merge_height: 0.0,
+                    tree_level: 1,
+                    paper_count: 1,
+                    paper_ids: vec!["paper-physics".to_string()],
+                    representative_titles: Vec::new(),
+                    flat_cluster_label: Some(3),
+                    taxonomy_keywords: vec!["physics".to_string()],
+                    keyword_source_counts: Vec::new(),
+                    children: Vec::new(),
+                },
+            ],
         }
     }
 }

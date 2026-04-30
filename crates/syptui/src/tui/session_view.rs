@@ -15,7 +15,7 @@ use ratatui::{
 use crate::{
     session::{
         RunStage, RunSummary, RunWorkspace, SessionDetails, SessionStatusSummary,
-        SessionTaxonomyPreview,
+        SessionTaxonomyEditKind, SessionTaxonomyPreview, edit_session_taxonomy,
     },
     terminal::{Verbosity, report::render_report_lines},
 };
@@ -323,6 +323,40 @@ impl SessionView {
 
     pub(super) fn preview_tab_is_taxonomy(&self) -> bool {
         matches!(self.preview_tab, SessionPreviewTab::Taxonomy)
+    }
+
+    pub(super) fn preview_taxonomy_can_edit(&self) -> bool {
+        self.preview_popup_open
+            && matches!(self.preview_tab, SessionPreviewTab::Taxonomy)
+            && self.selected_details.as_ref().is_some_and(|details| {
+                details.taxonomy.is_none() && details.taxonomy_preview.is_some()
+            })
+    }
+
+    pub(super) fn edit_preview_taxonomy_level(
+        &mut self,
+        edit: SessionTaxonomyEditKind,
+    ) -> crate::error::Result<()> {
+        if !self.preview_taxonomy_can_edit() {
+            return Ok(());
+        }
+
+        let Some(run) = self.selected_run() else {
+            return Ok(());
+        };
+        let selected_path = self
+            .preview_taxonomy_tree_state
+            .borrow()
+            .selected()
+            .to_vec();
+        let outcome = edit_session_taxonomy(&run, selected_path, edit)?;
+        if !outcome.changed {
+            return Ok(());
+        }
+
+        self.load_selected_details();
+        self.select_preview_taxonomy_path(&outcome.selected_path);
+        Ok(())
     }
 
     pub(super) fn selected_run_id(&self) -> Option<String> {
@@ -801,6 +835,12 @@ impl SessionView {
             &mut self.preview_taxonomy_tree_state.borrow_mut(),
             &tree.categories,
         );
+    }
+
+    fn select_preview_taxonomy_path(&self, path: &[usize]) {
+        let mut state = self.preview_taxonomy_tree_state.borrow_mut();
+        let _ = state.select(path.to_vec());
+        state.scroll_selected_into_view();
     }
 
     fn overview_preview_lines(&self, details: &SessionDetails) -> Vec<String> {

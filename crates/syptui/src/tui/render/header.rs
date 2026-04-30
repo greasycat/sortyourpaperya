@@ -107,15 +107,28 @@ impl App {
             ],
             Screen::Sessions => {
                 if self.session_view.preview_popup_is_open() {
-                    &[
-                        ("1-3", "tab"),
-                        ("Tab/h/l", "switch"),
-                        ("↑/↓ or j/k", "nav"),
-                        ("Space", "toggle"),
-                        ("PgUp/PgDn", "page"),
-                        ("Enter/Esc", "close"),
-                        ("t", "theme"),
-                    ]
+                    if self.session_view.preview_taxonomy_can_edit() {
+                        &[
+                            ("1-3", "tab"),
+                            ("Tab/h/l", "switch"),
+                            ("↑/↓ or j/k", "nav"),
+                            ("Space", "toggle"),
+                            ("</>", "level"),
+                            ("PgUp/PgDn", "page"),
+                            ("Enter/Esc", "close"),
+                            ("t", "theme"),
+                        ]
+                    } else {
+                        &[
+                            ("1-3", "tab"),
+                            ("Tab/h/l", "switch"),
+                            ("↑/↓ or j/k", "nav"),
+                            ("Space", "toggle"),
+                            ("PgUp/PgDn", "page"),
+                            ("Enter/Esc", "close"),
+                            ("t", "theme"),
+                        ]
+                    }
                 } else {
                     &[
                         ("1-5", "filter"),

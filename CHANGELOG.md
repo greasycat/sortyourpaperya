@@ -1,3 +1,4 @@
+- Let saved embedding-assisted taxonomy previews edit real taxonomy nodes with `<`/`>`, persisting the revised tree and regenerated apply plan.
 - Add `<`/`>` taxonomy-review shortcuts in `syptui` to promote or demote selected taxonomy entries within editable review phases.
 - Restore `syptui` embedding-assisted categorization to the Rust UMAP plus agglomerative keyword-taxonomy pipeline while keeping the normal input-folder scan, dedupe, size-filter, and extraction stages.
 - Route `syptui` embedding-assisted categorization through the normal run form so it scans and extracts PDFs from an input folder instead of launching from a reference manifest TOML.

@@ -367,6 +367,7 @@ fn sessions_preview_popup_shows_saved_reference_taxonomy_for_embedding_runs() {
             .iter()
             .any(|line| line.contains("Cluster 1: graph learning [1 paper]"))
     );
+    assert!(lines.iter().any(|line| line.contains("level")));
     assert!(!lines.iter().any(|line| line.contains("review taxonomy")));
 }
 
