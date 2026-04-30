@@ -129,7 +129,30 @@ fn home_overview_cards_do_not_show_borders() {
     assert!(!lines[selected_title_y].contains('┐'));
     assert!(!lines[embedding_title_y].contains('┌'));
     assert!(!lines[embedding_title_y].contains('┐'));
-    assert!(!lines[embedding_description_y].contains('│'));
+    assert!(!lines[embedding_description_y].contains('├'));
+    assert!(!lines[embedding_description_y].contains('┤'));
+}
+
+#[test]
+fn home_overview_cards_are_contained_by_outer_border() {
+    let mut app = test_app();
+    app.screen = Screen::Home;
+
+    let lines = render_lines(&app, 120, 28);
+    let (_, title_y) = find_text_position(&lines, "Categorize (pure llm-based)")
+        .expect("card title should render");
+
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains('┌') && line.contains('┐'))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains('└') && line.contains('┘'))
+    );
+    assert!(lines[title_y].contains('│'));
 }
 
 #[test]
@@ -143,7 +166,7 @@ fn home_overview_card_title_is_left_aligned_and_description_is_right_aligned() {
     let (description_x, _) = find_text_position(&lines, "Run taxonomy and placement")
         .expect("card description should render");
 
-    assert_eq!(title_x, 2);
+    assert_eq!(title_x, 3);
     assert!(description_x > 58);
 }
 

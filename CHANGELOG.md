@@ -1,3 +1,4 @@
+- Add a single containing border around the `syptui` start-screen cards while keeping each individual card borderless.
 - Let `syptui` session filters move horizontally with `h`/`l` and Left/Right so the filter tabs match the rest of the keyboard navigation model.
 - Add horizontal padding to `syptui` start-screen entries so selected rows and descriptions no longer sit flush against the edges.
 - Match the `syptui` start-screen selected entry to run-configuration selection colors instead of relying on a selected-card border.

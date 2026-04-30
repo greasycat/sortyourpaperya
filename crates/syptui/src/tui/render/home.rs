@@ -12,7 +12,10 @@ impl App {
     pub(super) fn draw_home(&self, frame: &mut Frame, area: Rect) {
         frame.render_widget(Block::default().style(self.theme.panel_style()), area);
         let actions = self.home_actions();
-        self.draw_home_overview(frame, area, &actions);
+        let container = self.theme.block("");
+        let content_area = container.inner(area);
+        frame.render_widget(container, area);
+        self.draw_home_overview(frame, content_area, &actions);
     }
 
     fn draw_home_overview(&self, frame: &mut Frame, area: Rect, actions: &[HomeAction]) {
