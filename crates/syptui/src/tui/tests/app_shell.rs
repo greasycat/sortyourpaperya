@@ -143,8 +143,8 @@ fn home_overview_card_title_is_left_aligned_and_description_is_right_aligned() {
     let (description_x, _) = find_text_position(&lines, "Run taxonomy and placement")
         .expect("card description should render");
 
-    assert!(title_x < 5);
-    assert!(description_x > 60);
+    assert_eq!(title_x, 2);
+    assert!(description_x > 58);
 }
 
 #[test]

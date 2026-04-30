@@ -6,6 +6,8 @@ use ratatui::{
 
 use crate::tui::{app::App, model::HomeAction, theme::ThemePalette};
 
+const HOME_CARD_HORIZONTAL_PADDING: u16 = 2;
+
 impl App {
     pub(super) fn draw_home(&self, frame: &mut Frame, area: Rect) {
         frame.render_widget(Block::default().style(self.theme.panel_style()), area);
@@ -72,6 +74,7 @@ fn render_home_overview_rows(
     description: HomeDescription,
     style: Style,
 ) {
+    let content_area = padded_home_card_area(area);
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -80,7 +83,7 @@ fn render_home_overview_rows(
             Constraint::Length(1),
             Constraint::Min(0),
         ])
-        .split(area);
+        .split(content_area);
     let title = Paragraph::new(title).style(style);
     let summary = Paragraph::new(description.summary)
         .alignment(Alignment::Right)
@@ -93,6 +96,17 @@ fn render_home_overview_rows(
             .alignment(Alignment::Right)
             .style(style);
         frame.render_widget(recommendation, rows[2]);
+    }
+}
+
+fn padded_home_card_area(area: Rect) -> Rect {
+    Rect {
+        x: area.x.saturating_add(HOME_CARD_HORIZONTAL_PADDING),
+        y: area.y,
+        width: area
+            .width
+            .saturating_sub(HOME_CARD_HORIZONTAL_PADDING.saturating_mul(2)),
+        height: area.height,
     }
 }
 

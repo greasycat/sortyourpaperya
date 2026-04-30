@@ -1,3 +1,4 @@
+- Add horizontal padding to `syptui` start-screen entries so selected rows and descriptions no longer sit flush against the edges.
 - Match the `syptui` start-screen selected entry to run-configuration selection colors instead of relying on a selected-card border.
 - Remove the `syptui` Extract Text start-screen action and its now-unreachable TUI preview form so home focuses on categorization, sessions, and quit.
 - Add start-screen recommendations that LLM-only categorization fits limited paper sets while embedding-assisted categorization fits collections over 20 papers.
