@@ -122,6 +122,15 @@ impl App {
         }
     }
 
+    pub(super) fn can_apply_completed_preview(&self) -> bool {
+        matches!(self.operation.state, OperationState::Success)
+            && self.operation.apply_run_id.is_some()
+            && self
+                .last_report
+                .as_ref()
+                .is_some_and(|report| report.dry_run && !report.actions.is_empty())
+    }
+
     pub(super) fn debug_input_notice_message(&self) -> Option<String> {
         self.debug_input
             .as_ref()
@@ -213,6 +222,7 @@ impl App {
             self.taxonomy_review = None;
             let preferred_tab = outcome.preferred_tab;
             let completion_screen = outcome.completion_screen;
+            let apply_run_id = outcome.apply_run_id;
             self.operation.title = outcome.title;
             self.operation.state = if outcome.success {
                 OperationState::Success
@@ -221,6 +231,7 @@ impl App {
             };
             self.operation.summary = outcome.summary;
             self.operation.detail = outcome.detail;
+            self.operation.apply_run_id = apply_run_id;
             if let Some(preferred_tab) = preferred_tab {
                 self.operation.active_tab = preferred_tab;
             }
@@ -500,6 +511,7 @@ impl App {
             stage_started_at: None,
             stage_timings: Vec::new(),
             origin,
+            apply_run_id: None,
         };
         self.logs.clear();
         self.progress.clear();

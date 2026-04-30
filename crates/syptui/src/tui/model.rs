@@ -159,6 +159,7 @@ pub(super) struct OperationView {
     pub(super) stage_started_at: Option<Instant>,
     pub(super) stage_timings: Vec<StageTiming>,
     pub(super) origin: Screen,
+    pub(super) apply_run_id: Option<String>,
 }
 
 impl Default for OperationView {
@@ -180,6 +181,7 @@ impl Default for OperationView {
             stage_started_at: None,
             stage_timings: Vec::new(),
             origin: Screen::Home,
+            apply_run_id: None,
         }
     }
 }
@@ -222,6 +224,7 @@ pub(super) struct OperationOutcome {
     pub(super) detail: OperationDetail,
     pub(super) preferred_tab: Option<OperationTab>,
     pub(super) completion_screen: Option<Screen>,
+    pub(super) apply_run_id: Option<String>,
 }
 
 impl OperationOutcome {
@@ -233,6 +236,7 @@ impl OperationOutcome {
             detail,
             preferred_tab: None,
             completion_screen: None,
+            apply_run_id: None,
         }
     }
 
@@ -244,6 +248,7 @@ impl OperationOutcome {
             detail,
             preferred_tab: None,
             completion_screen: None,
+            apply_run_id: None,
         }
     }
 
@@ -254,6 +259,11 @@ impl OperationOutcome {
 
     pub(super) fn with_completion_screen(mut self, screen: Screen) -> Self {
         self.completion_screen = Some(screen);
+        self
+    }
+
+    pub(super) fn with_apply_run_id(mut self, run_id: impl Into<String>) -> Self {
+        self.apply_run_id = Some(run_id.into());
         self
     }
 }
@@ -367,6 +377,7 @@ pub(super) enum ConfirmAction {
     ClearAll,
     AcceptTaxonomyBaseline,
     AcceptTaxonomyCandidate,
+    ApplyPreviewRun(String),
 }
 
 pub(super) enum Overlay {

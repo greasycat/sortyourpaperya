@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::{
     error::{AppError, Result},
     papers::reference_taxonomy::preview_category_tree,
+    report::RunReport,
     session::workspace::RunStage as WorkspaceRunStage,
     session::{RunWorkspace, stage_sequence},
     terminal::InspectReviewPrompt,
@@ -391,11 +392,14 @@ impl App {
             } else {
                 crate::run(config).await
             } {
-                Ok(_) => OperationOutcome::success(
-                    &panel_title,
-                    "categorization completed".to_string(),
-                    OperationDetail::None,
-                ),
+                Ok(report) => {
+                    let outcome = OperationOutcome::success(
+                        &panel_title,
+                        "categorization completed".to_string(),
+                        OperationDetail::None,
+                    );
+                    with_latest_apply_run_id_if_preview(outcome, &report)
+                }
                 Err(err) => {
                     OperationOutcome::failure(&panel_title, err.to_string(), OperationDetail::None)
                 }
@@ -447,7 +451,7 @@ impl App {
                         &result.run_report,
                         crate::terminal::Verbosity::new(false, false, false),
                     );
-                    OperationOutcome::success(
+                    let outcome = OperationOutcome::success(
                         &panel_title,
                         format!(
                             "{} {} planned action(s) for {} paper(s) rooted at {}",
@@ -460,7 +464,8 @@ impl App {
                             &result.reference_taxonomy.tree,
                         )]),
                     )
-                    .with_preferred_tab(OperationTab::Taxonomy)
+                    .with_preferred_tab(OperationTab::Taxonomy);
+                    with_latest_apply_run_id_if_preview(outcome, &result.run_report)
                 }
                 Err(err) => {
                     OperationOutcome::failure(&panel_title, err.to_string(), OperationDetail::None)
@@ -488,6 +493,18 @@ impl App {
             KeyCode::PageUp => self.scroll_active_operation_tab(-10),
             KeyCode::Char('g') => self.jump_active_operation_tab(false),
             KeyCode::Char('G') => self.jump_active_operation_tab(true),
+            KeyCode::Char('a') => {
+                if self.can_apply_completed_preview()
+                    && let Some(run_id) = self.operation.apply_run_id.clone()
+                {
+                    self.overlay = Some(Overlay::Confirm {
+                        title: "Apply Preview".to_string(),
+                        message: "Apply the planned moves from this completed preview run?"
+                            .to_string(),
+                        action: ConfirmAction::ApplyPreviewRun(run_id),
+                    });
+                }
+            }
             KeyCode::Char('s') => {
                 if !matches!(self.operation.state, OperationState::Running) {
                     self.session_view.refresh()?;
@@ -895,6 +912,10 @@ impl App {
                     self.finish_taxonomy_review();
                 }
             }
+            ConfirmAction::ApplyPreviewRun(run_id) => {
+                self.guard_follow_up_enter = true;
+                self.start_resume_session_operation(run_id, true);
+            }
         }
         Ok(())
     }
@@ -939,14 +960,17 @@ impl App {
     fn start_resume_session_operation(&mut self, run_id: String, apply: bool) {
         self.start_async_operation("Resume Session", move |tx| async move {
             match crate::resume_run(Some(run_id.clone()), apply, 0, false).await {
-                Ok(_) => tx.send(OperationOutcome::success(
-                    "Resume Session",
-                    format!(
-                        "resumed {run_id} in {} mode",
-                        if apply { "apply" } else { "preview" }
-                    ),
-                    OperationDetail::None,
-                )),
+                Ok(report) => {
+                    let outcome = OperationOutcome::success(
+                        "Resume Session",
+                        format!(
+                            "resumed {run_id} in {} mode",
+                            if apply { "apply" } else { "preview" }
+                        ),
+                        OperationDetail::None,
+                    );
+                    tx.send(with_apply_run_id_if_preview(outcome, &report, &run_id))
+                }
                 Err(err) => tx.send(OperationOutcome::failure(
                     "Resume Session",
                     err.to_string(),
@@ -965,15 +989,18 @@ impl App {
     ) {
         self.start_async_operation("Rerun Session", move |tx| async move {
             match crate::rerun_run(Some(run_id.clone()), Some(stage), apply, 0, false).await {
-                Ok(_) => tx.send(OperationOutcome::success(
-                    "Rerun Session",
-                    format!(
-                        "reran {run_id} from {} in {} mode",
-                        rerun_stage_name(stage),
-                        if apply { "apply" } else { "preview" }
-                    ),
-                    OperationDetail::None,
-                )),
+                Ok(report) => {
+                    let outcome = OperationOutcome::success(
+                        "Rerun Session",
+                        format!(
+                            "reran {run_id} from {} in {} mode",
+                            rerun_stage_name(stage),
+                            if apply { "apply" } else { "preview" }
+                        ),
+                        OperationDetail::None,
+                    );
+                    tx.send(with_apply_run_id_if_preview(outcome, &report, &run_id))
+                }
                 Err(err) => tx.send(OperationOutcome::failure(
                     "Rerun Session",
                     err.to_string(),
@@ -1024,6 +1051,36 @@ impl App {
         let cwd = env::current_dir()?;
         Ok(list_relative_directories(&cwd, buffer))
     }
+}
+
+fn with_latest_apply_run_id_if_preview(
+    outcome: OperationOutcome,
+    report: &RunReport,
+) -> OperationOutcome {
+    if !is_applyable_preview_report(report) {
+        return outcome;
+    }
+
+    match RunWorkspace::open_latest() {
+        Ok(workspace) => outcome.with_apply_run_id(workspace.run_id().to_string()),
+        Err(_) => outcome,
+    }
+}
+
+fn with_apply_run_id_if_preview(
+    outcome: OperationOutcome,
+    report: &RunReport,
+    run_id: &str,
+) -> OperationOutcome {
+    if is_applyable_preview_report(report) {
+        outcome.with_apply_run_id(run_id.to_string())
+    } else {
+        outcome
+    }
+}
+
+fn is_applyable_preview_report(report: &RunReport) -> bool {
+    report.dry_run && !report.actions.is_empty()
 }
 
 #[cfg(test)]

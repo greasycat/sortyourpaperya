@@ -57,6 +57,7 @@ fn test_app() -> App {
             state: OperationState::Idle,
             summary: "waiting for work".to_string(),
             detail: OperationDetail::None,
+            apply_run_id: None,
             ..OperationView::default()
         },
         logs: VecDeque::new(),

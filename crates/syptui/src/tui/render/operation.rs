@@ -93,7 +93,11 @@ impl App {
             return;
         }
 
-        let top_height = inner.height.min(3);
+        let top_height = inner.height.min(if self.can_apply_completed_preview() {
+            4
+        } else {
+            3
+        });
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Length(top_height), Constraint::Min(0)])
@@ -109,7 +113,7 @@ impl App {
         } else {
             self.operation.stage_message.clone()
         };
-        let summary_lines = vec![
+        let mut summary_lines = vec![
             Line::from(vec![
                 Span::styled(
                     "stage ",
@@ -127,6 +131,12 @@ impl App {
                 self.operation.alerts.len()
             )),
         ];
+        if self.can_apply_completed_preview() {
+            summary_lines.push(stylized_body_line(
+                "press `a` to apply this completed preview",
+                self.theme,
+            ));
+        }
         frame.render_widget(
             Paragraph::new(summary_lines)
                 .style(self.theme.panel_style())
@@ -294,13 +304,19 @@ impl App {
                 ),
                 "`Esc` asks for confirmation before aborting the current operation.".to_string(),
             ],
-            OperationState::Success => vec![
-                format!(
+            OperationState::Success => {
+                let mut lines = vec![format!(
                     "Next actions: `3` {}, `4` Planned Actions, `s` Sessions.",
                     self.operation.detail.tab_label()
-                ),
-                "`Esc` returns to the screen that launched this operation.".to_string(),
-            ],
+                )];
+                if self.can_apply_completed_preview() {
+                    lines.push(
+                        "Press `a` to apply the planned moves from this preview.".to_string(),
+                    );
+                }
+                lines.push("`Esc` returns to the screen that launched this operation.".to_string());
+                lines
+            }
             OperationState::Failure => vec![
                 "Use `2` Logs for details and `s` Sessions for follow-up.".to_string(),
                 "`Esc` returns after the operation becomes idle.".to_string(),

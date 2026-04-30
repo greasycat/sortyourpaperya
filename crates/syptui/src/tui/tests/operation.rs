@@ -145,6 +145,66 @@ fn operation_screen_renders_tabs_and_success_actions() {
 }
 
 #[test]
+fn operation_success_preview_shows_apply_tip_with_colored_key() {
+    let mut app = test_app();
+    app.operation.state = OperationState::Success;
+    app.operation.summary = "preview completed".to_string();
+    app.operation.apply_run_id = Some("run-preview".to_string());
+    let mut report = RunReport::new(true);
+    report.actions.push(PlanAction {
+        source: "/tmp/source.pdf".into(),
+        destination: "/tmp/output/source.pdf".into(),
+        action: FileAction::Move,
+    });
+    app.last_report = Some(report);
+
+    let lines = render_lines(&app, 100, 24);
+
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("press a to apply this completed preview"))
+    );
+    assert!(row_contains_symbol_with_style(
+        &app,
+        100,
+        24,
+        "press a to apply this completed preview",
+        "a",
+        app.theme.accent,
+        app.theme.panel_bg,
+    ));
+}
+
+#[test]
+fn operation_apply_key_requires_confirmation_for_completed_preview() {
+    let mut app = test_app();
+    app.screen = Screen::Operation;
+    app.operation.state = OperationState::Success;
+    app.operation.apply_run_id = Some("run-preview".to_string());
+    let mut report = RunReport::new(true);
+    report.actions.push(PlanAction {
+        source: "/tmp/source.pdf".into(),
+        destination: "/tmp/output/source.pdf".into(),
+        action: FileAction::Move,
+    });
+    app.last_report = Some(report);
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)))
+        .expect("apply key should be handled");
+
+    assert!(matches!(
+        app.overlay,
+        Some(Overlay::Confirm {
+            action: super::model::ConfirmAction::ApplyPreviewRun(ref run_id),
+            ..
+        }) if run_id == "run-preview"
+    ));
+}
+
+#[test]
 fn stage_status_and_alert_events_feed_summary_panels() {
     let mut app = test_app();
     let (backend_tx, backend_rx) = mpsc::channel();
