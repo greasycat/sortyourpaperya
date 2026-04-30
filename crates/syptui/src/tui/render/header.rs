@@ -113,7 +113,8 @@ impl App {
                     &[
                         ("1-3", "tab"),
                         ("Tab/h/l", "switch"),
-                        ("↑/↓ or j/k", "scroll"),
+                        ("↑/↓ or j/k", "nav"),
+                        ("Space", "toggle"),
                         ("PgUp/PgDn", "page"),
                         ("Enter/Esc", "close"),
                         ("t", "theme"),

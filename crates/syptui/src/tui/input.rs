@@ -163,6 +163,23 @@ impl App {
             match key.code {
                 KeyCode::Char('t') => self.cycle_theme(),
                 KeyCode::Esc | KeyCode::Enter => self.session_view.close_preview_popup(),
+                KeyCode::Down | KeyCode::Char('j')
+                    if self.session_view.preview_tab_is_taxonomy() =>
+                {
+                    self.session_view.scroll_preview(1);
+                }
+                KeyCode::Up | KeyCode::Char('k') if self.session_view.preview_tab_is_taxonomy() => {
+                    self.session_view.scroll_preview(-1);
+                }
+                KeyCode::Right if self.session_view.preview_tab_is_taxonomy() => {
+                    self.session_view.expand_preview_taxonomy();
+                }
+                KeyCode::Left if self.session_view.preview_tab_is_taxonomy() => {
+                    self.session_view.collapse_preview_taxonomy();
+                }
+                KeyCode::Char(' ') if self.session_view.preview_tab_is_taxonomy() => {
+                    self.session_view.toggle_preview_taxonomy();
+                }
                 KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
                     self.session_view.switch_preview_tab(1);
                 }

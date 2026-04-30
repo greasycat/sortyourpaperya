@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
@@ -151,6 +151,7 @@ pub(super) struct SessionView {
     preview_tab: SessionPreviewTab,
     preview_scroll: u16,
     preview_visible_rows: Cell<u16>,
+    preview_taxonomy_tree_state: RefCell<TaxonomyTreeState>,
     selected_details: Option<SessionDetails>,
     selected_error: Option<String>,
 }
@@ -202,16 +203,36 @@ impl SessionView {
         };
         self.preview_tab = SessionPreviewTab::from_index(target);
         self.preview_scroll = 0;
+        self.reset_preview_taxonomy_tree_state();
     }
 
     pub(super) fn set_preview_tab_for_key(&mut self, key: char) {
         if let Some(tab) = SessionPreviewTab::from_key(key) {
             self.preview_tab = tab;
             self.preview_scroll = 0;
+            self.reset_preview_taxonomy_tree_state();
         }
     }
 
     pub(super) fn scroll_preview(&mut self, delta: isize) {
+        if matches!(self.preview_tab, SessionPreviewTab::Taxonomy)
+            && self.taxonomy_preview().is_some()
+        {
+            if delta < 0 {
+                for _ in 0..delta.unsigned_abs() {
+                    let _ = self.preview_taxonomy_tree_state.borrow_mut().key_up();
+                }
+            } else {
+                for _ in 0..delta as usize {
+                    let _ = self.preview_taxonomy_tree_state.borrow_mut().key_down();
+                }
+            }
+            self.preview_taxonomy_tree_state
+                .borrow_mut()
+                .scroll_selected_into_view();
+            return;
+        }
+
         let max_scroll = match self.preview_tab {
             SessionPreviewTab::Report => self.preview_report_scroll_max(),
             SessionPreviewTab::Overview | SessionPreviewTab::Taxonomy => u16::MAX,
@@ -220,12 +241,59 @@ impl SessionView {
             (self.preview_scroll as isize + delta).clamp(0, max_scroll as isize) as u16;
     }
 
+    pub(super) fn expand_preview_taxonomy(&mut self) {
+        if !matches!(self.preview_tab, SessionPreviewTab::Taxonomy)
+            || self.taxonomy_preview().is_none()
+        {
+            return;
+        }
+
+        if self.preview_taxonomy_tree_state.borrow_mut().key_right() {
+            self.preview_taxonomy_tree_state
+                .borrow_mut()
+                .scroll_selected_into_view();
+        }
+    }
+
+    pub(super) fn collapse_preview_taxonomy(&mut self) {
+        if !matches!(self.preview_tab, SessionPreviewTab::Taxonomy)
+            || self.taxonomy_preview().is_none()
+        {
+            return;
+        }
+
+        if self.preview_taxonomy_tree_state.borrow_mut().key_left() {
+            self.preview_taxonomy_tree_state
+                .borrow_mut()
+                .scroll_selected_into_view();
+        }
+    }
+
+    pub(super) fn toggle_preview_taxonomy(&mut self) {
+        if !matches!(self.preview_tab, SessionPreviewTab::Taxonomy)
+            || self.taxonomy_preview().is_none()
+        {
+            return;
+        }
+
+        if self
+            .preview_taxonomy_tree_state
+            .borrow_mut()
+            .toggle_selected()
+        {
+            self.preview_taxonomy_tree_state
+                .borrow_mut()
+                .scroll_selected_into_view();
+        }
+    }
+
     pub(super) fn open_preview_popup(&mut self) {
         if self.visible_runs.is_empty() {
             return;
         }
         self.preview_popup_open = true;
         self.preview_scroll = 0;
+        self.reset_preview_taxonomy_tree_state();
     }
 
     pub(super) fn close_preview_popup(&mut self) {
@@ -235,6 +303,10 @@ impl SessionView {
 
     pub(super) fn preview_popup_is_open(&self) -> bool {
         self.preview_popup_open
+    }
+
+    pub(super) fn preview_tab_is_taxonomy(&self) -> bool {
+        matches!(self.preview_tab, SessionPreviewTab::Taxonomy)
     }
 
     pub(super) fn selected_run_id(&self) -> Option<String> {
@@ -295,6 +367,7 @@ impl SessionView {
         self.selected_details = Some(details);
         self.selected_error = None;
         self.preview_scroll = 0;
+        self.reset_preview_taxonomy_tree_state();
     }
 
     #[cfg(test)]
@@ -352,6 +425,7 @@ impl SessionView {
     fn load_selected_details(&mut self) {
         self.selected_details = None;
         self.selected_error = None;
+        self.reset_preview_taxonomy_tree_state();
         let Some(run) = self.visible_runs.get(self.selected) else {
             return;
         };
@@ -359,6 +433,7 @@ impl SessionView {
         match RunWorkspace::inspect_run(run) {
             Ok(details) => {
                 self.selected_details = Some(details);
+                self.reset_preview_taxonomy_tree_state();
             }
             Err(err) => self.selected_error = Some(err.to_string()),
         }
@@ -498,8 +573,7 @@ impl SessionView {
         match self.preview_tab {
             SessionPreviewTab::Taxonomy => {
                 if let Some(tree) = self.taxonomy_preview() {
-                    let mut tree_state = TaxonomyTreeState::default();
-                    reset_state_for_categories(&mut tree_state, &tree.categories);
+                    let mut tree_state = self.preview_taxonomy_tree_state.borrow_mut();
                     render_category_tree(
                         frame,
                         chunks[1],
@@ -700,6 +774,17 @@ impl SessionView {
         self.selected_details
             .as_ref()
             .and_then(|details| details.taxonomy_preview.as_ref())
+    }
+
+    fn reset_preview_taxonomy_tree_state(&self) {
+        let Some(tree) = self.taxonomy_preview() else {
+            *self.preview_taxonomy_tree_state.borrow_mut() = TaxonomyTreeState::default();
+            return;
+        };
+        reset_state_for_categories(
+            &mut self.preview_taxonomy_tree_state.borrow_mut(),
+            &tree.categories,
+        );
     }
 
     fn overview_preview_lines(&self, details: &SessionDetails) -> Vec<String> {

@@ -316,6 +316,94 @@ fn sessions_preview_popup_shows_saved_reference_taxonomy_for_embedding_runs() {
 }
 
 #[test]
+fn sessions_preview_taxonomy_tree_supports_keyboard_navigation_and_toggle() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    let run = sample_session_run("run-taxonomy", Some(RunStage::Completed));
+    app.session_view.replace_runs_for_tests(vec![run.clone()]);
+    app.session_view
+        .set_status_for_tests(&run.run_id, sample_session_status(true, false, false));
+    app.session_view
+        .set_selected_details_for_tests(SessionDetails {
+            run,
+            config: SessionConfigSummary {
+                dry_run: true,
+                llm_provider: "gemini".to_string(),
+                llm_model: "gemini-3-flash-preview".to_string(),
+            },
+            status: sample_session_status(true, false, false),
+            report: Some(RunReport::new(true)),
+            taxonomy: None,
+            taxonomy_preview: Some(SessionTaxonomyPreview {
+                categories: vec![CategoryTree {
+                    name: "Root: machine learning [3 papers]".to_string(),
+                    children: vec![CategoryTree {
+                        name: "Cluster 1: graph learning [1 paper]".to_string(),
+                        children: vec![CategoryTree {
+                            name: "Paper A".to_string(),
+                            children: vec![],
+                        }],
+                    }],
+                }],
+            }),
+            available_stage_artifacts: vec![RunStage::BuildPlan],
+        });
+    let runtime = test_runtime();
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)))
+        .expect("enter should open the preview popup");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE)))
+        .expect("3 should switch to taxonomy preview");
+    let expanded_lines = render_lines(&app, 140, 32);
+    assert!(expanded_lines.iter().any(|line| line.contains("Paper A")));
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)))
+        .expect("space should collapse the selected taxonomy node");
+    let collapsed_root_lines = render_lines(&app, 140, 32);
+    assert!(
+        collapsed_root_lines
+            .iter()
+            .any(|line| line.contains("Root: machine learning [3 papers]"))
+    );
+    assert!(
+        !collapsed_root_lines
+            .iter()
+            .any(|line| line.contains("Cluster 1: graph learning [1 paper]"))
+    );
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)))
+        .expect("right should expand the selected taxonomy node");
+    let reopened_lines = render_lines(&app, 140, 32);
+    assert!(
+        reopened_lines
+            .iter()
+            .any(|line| line.contains("Cluster 1: graph learning [1 paper]"))
+    );
+
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)))
+        .expect("j should move to the next taxonomy node");
+    runtime
+        .block_on(app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE)))
+        .expect("left should collapse the selected taxonomy node");
+    let collapsed_child_lines = render_lines(&app, 140, 32);
+    assert!(
+        collapsed_child_lines
+            .iter()
+            .any(|line| line.contains("Cluster 1: graph learning [1 paper]"))
+    );
+    assert!(
+        !collapsed_child_lines
+            .iter()
+            .any(|line| line.contains("Paper A"))
+    );
+}
+
+#[test]
 fn sessions_screen_shows_view_reference_taxonomy_hint_for_embedding_runs() {
     let mut app = test_app();
     app.screen = Screen::Sessions;
