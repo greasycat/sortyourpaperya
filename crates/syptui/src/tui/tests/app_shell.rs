@@ -85,6 +85,22 @@ fn home_overview_selected_card_uses_cyan_border() {
 }
 
 #[test]
+fn home_overview_unselected_cards_do_not_show_borders() {
+    let mut app = test_app();
+    app.screen = Screen::Home;
+
+    let lines = render_lines(&app, 120, 28);
+    let (_, embedding_title_y) = find_text_position(&lines, "Categorize (embedding assisted)")
+        .expect("unselected card title should render");
+    let (_, embedding_description_y) = find_text_position(&lines, "Build taxonomy from embeddings")
+        .expect("unselected card description should render");
+
+    assert!(!lines[embedding_title_y].contains('┌'));
+    assert!(!lines[embedding_title_y].contains('┐'));
+    assert!(!lines[embedding_description_y].contains('│'));
+}
+
+#[test]
 fn home_overview_card_title_is_left_aligned_and_description_is_right_aligned() {
     let mut app = test_app();
     app.screen = Screen::Home;

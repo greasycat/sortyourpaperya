@@ -47,14 +47,15 @@ fn render_home_overview_card(
         HomeAction::Sessions => "Resume, rerun, inspect, remove, or clear saved runs.",
         HomeAction::Quit => "Exit after confirmation.",
     };
-    let border_style = if focused {
-        Style::default()
-            .fg(theme.info)
-            .bg(theme.panel_bg)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        theme.border_style()
-    };
+    if !focused {
+        render_unselected_home_overview_card(frame, area, title, description, theme);
+        return;
+    }
+
+    let border_style = Style::default()
+        .fg(theme.info)
+        .bg(theme.panel_bg)
+        .add_modifier(Modifier::BOLD);
     let block = Block::default()
         .title(Span::styled(title, theme.panel_style()))
         .borders(Borders::ALL)
@@ -65,4 +66,28 @@ fn render_home_overview_card(
         .style(theme.panel_style())
         .block(block);
     frame.render_widget(content, area);
+}
+
+fn render_unselected_home_overview_card(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    description: &str,
+    theme: ThemePalette,
+) {
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(0),
+        ])
+        .split(area);
+    let title = Paragraph::new(title).style(theme.panel_style());
+    let description = Paragraph::new(description)
+        .alignment(Alignment::Right)
+        .style(theme.panel_style());
+
+    frame.render_widget(title, rows[0]);
+    frame.render_widget(description, rows[1]);
 }
