@@ -1,3 +1,4 @@
+- Keep `syptui` start-screen card titles left-aligned while preserving right-aligned descriptions.
 - Right-align the `syptui` start-screen card titles and descriptions so the card text reads from the right edge.
 - Remove the standalone `Overview` subtitle from the `syptui` start screen so description cards begin immediately below the header.
 - Remove the `syptui` start-screen Actions panel so the overview cards own the full body, with the selected card now using the cyan info border.

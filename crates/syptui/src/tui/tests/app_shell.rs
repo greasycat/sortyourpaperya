@@ -85,7 +85,7 @@ fn home_overview_selected_card_uses_cyan_border() {
 }
 
 #[test]
-fn home_overview_card_text_is_right_aligned() {
+fn home_overview_card_title_is_left_aligned_and_description_is_right_aligned() {
     let mut app = test_app();
     app.screen = Screen::Home;
 
@@ -95,7 +95,7 @@ fn home_overview_card_text_is_right_aligned() {
     let (description_x, _) = find_text_position(&lines, "Run taxonomy and placement")
         .expect("card description should render");
 
-    assert!(title_x > 80);
+    assert!(title_x < 5);
     assert!(description_x > 60);
 }
 

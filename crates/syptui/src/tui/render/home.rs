@@ -57,7 +57,6 @@ fn render_home_overview_card(
     };
     let block = Block::default()
         .title(title)
-        .title_alignment(Alignment::Right)
         .borders(Borders::ALL)
         .style(theme.panel_style())
         .border_style(border_style);
