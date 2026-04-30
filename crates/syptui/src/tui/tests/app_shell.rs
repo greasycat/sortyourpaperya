@@ -84,11 +84,27 @@ fn key_hints_render_in_header_not_bottom_panel() {
     let lines = render_lines(&app, 80, 24);
     let header_line = lines
         .iter()
-        .find(|line| line.contains("Home") && line.contains("[idle]"))
+        .find(|line| line.contains("Home") && line.contains("↑/↓: move"))
         .expect("header line should exist");
 
     assert!(header_line.contains("↑/↓: move"));
+    assert!(!header_line.contains("[idle]"));
     assert!(!lines.iter().skip(3).any(|line| line.contains("↑/↓: move")));
+}
+
+#[test]
+fn non_operation_headers_do_not_show_operation_status_badge() {
+    let mut app = test_app();
+    app.screen = Screen::Sessions;
+    app.operation.state = OperationState::Failure;
+
+    let lines = render_lines(&app, 100, 24);
+    let header_line = lines
+        .iter()
+        .find(|line| line.contains("Sessions"))
+        .expect("sessions header should exist");
+
+    assert!(!header_line.contains("[failure]"));
 }
 
 #[test]

@@ -36,17 +36,18 @@ impl App {
             return;
         }
 
-        let title_line = Line::from(vec![
-            Span::raw(format!(" {title}")),
-            Span::raw(" "),
-            Span::styled(
+        let mut title_spans = vec![Span::raw(format!(" {title}"))];
+        if matches!(self.screen, Screen::Operation) {
+            title_spans.push(Span::raw(" "));
+            title_spans.push(Span::styled(
                 format!("[{}]", self.operation.state.label()),
                 Style::default()
                     .fg(self.theme.status_color(self.operation.state))
                     .bg(self.theme.panel_bg)
                     .add_modifier(Modifier::BOLD),
-            ),
-        ]);
+            ));
+        }
+        let title_line = Line::from(title_spans);
 
         if inner.height > 1 {
             let rows = Layout::default()
@@ -63,7 +64,12 @@ impl App {
             return;
         }
 
-        let left_width = (title.chars().count() + self.operation.state.label().chars().count() + 8)
+        let status_width = if matches!(self.screen, Screen::Operation) {
+            self.operation.state.label().chars().count() + 3
+        } else {
+            0
+        };
+        let left_width = (title.chars().count() + status_width + 2)
             .min(inner.width.saturating_sub(1) as usize) as u16;
         let chunks = Layout::default()
             .direction(Direction::Horizontal)
