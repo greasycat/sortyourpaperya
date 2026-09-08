@@ -119,6 +119,18 @@ def _configure(verbose: bool = typer.Option(False, "--verbose", "-v")) -> None:
         logging.DEBUG if verbose else logging.INFO
     )
 
+    # pypdf logs a line per oddity it *recovered from* -- "Ignoring wrong
+    # pointing object 6 0", sixteen of them for one lightly malformed file. Its
+    # own documentation says that channel means "an issue was handled by
+    # pypdf", so by the time we see one the read has already succeeded; a read
+    # that genuinely fails raises, and `extract` reports that with the message.
+    # So the line is never the thing to act on, and there are enough of them to
+    # scroll a `retag` prompt off the screen and to corrupt the `pick` display
+    # mid-draw. Errors still come through, and `-v` brings all of it back.
+    logging.getLogger("pypdf").setLevel(
+        logging.DEBUG if verbose else logging.ERROR
+    )
+
 
 @app.command()
 def ingest(

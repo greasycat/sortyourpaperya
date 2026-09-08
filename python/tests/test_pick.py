@@ -7,6 +7,8 @@ nothing, so there is nothing in it a test would want to reach.
 
 from __future__ import annotations
 
+import os
+
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -732,6 +734,44 @@ def test_the_waiting_screen_says_how_to_get_out() -> None:
 
     assert "asking the model  2/20  4s" in text
     assert "ctrl-c" in text, "a wait with no way out is a hang with a clock on it"
+
+
+def test_nothing_logs_onto_the_screen_while_the_picker_owns_it() -> None:
+    """A log line in a live display does not scroll past -- it stays there."""
+    import logging
+    import sys
+
+    root = logging.getLogger()
+    console = logging.StreamHandler(sys.stderr)
+    to_a_file = logging.StreamHandler(open(os.devnull, "w"))
+    root.addHandler(console)
+    root.addHandler(to_a_file)
+    try:
+        with pick._owning_the_terminal():
+            assert console not in root.handlers, "still writing onto the tree"
+            # The watcher's log goes somewhere the picker does not own, and the
+            # picker is not a reason to stop it.
+            assert to_a_file in root.handlers
+        assert console in root.handlers, "the handler was not put back"
+    finally:
+        root.removeHandler(console)
+        root.removeHandler(to_a_file)
+
+
+def test_the_handlers_go_back_even_when_the_picker_fails() -> None:
+    import logging
+    import sys
+
+    root = logging.getLogger()
+    console = logging.StreamHandler(sys.stderr)
+    root.addHandler(console)
+    try:
+        with pytest.raises(RuntimeError):
+            with pick._owning_the_terminal():
+                raise RuntimeError("the screen fell over")
+        assert console in root.handlers
+    finally:
+        root.removeHandler(console)
 
 
 # ---- fzf -------------------------------------------------------------------

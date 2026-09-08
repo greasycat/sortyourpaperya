@@ -12,6 +12,8 @@ its key bindings from there, so nothing in the drawing half changes.
 
 from __future__ import annotations
 
+import contextlib
+import logging
 import os
 import shutil
 import subprocess
@@ -838,6 +840,36 @@ def fzf_round(
         print()
 
 
+@contextlib.contextmanager
+def _owning_the_terminal():
+    """Keep log records off the screen while the picker is drawing on it.
+
+    A log line written into a live display does not scroll past -- it lands in
+    the middle of the tree and stays there, because the next redraw paints over
+    where it thinks the screen is rather than where it now is. pypdf reading a
+    lightly malformed file was the loudest example, and is quieted at the
+    source in `cli`; this is the rule underneath it, which holds for whatever
+    logs next.
+
+    Only handlers pointed at the terminal are taken off. A rotating file
+    handler -- how the watcher logs -- writes somewhere this does not own, and
+    the picker is not a reason to stop it.
+    """
+    root = logging.getLogger()
+    hidden = [
+        handler
+        for handler in root.handlers
+        if isinstance(handler, logging.StreamHandler)
+        and getattr(handler, "stream", None) in (sys.stdout, sys.stderr)
+    ]
+    for handler in hidden:
+        root.removeHandler(handler)
+    try:
+        yield
+    finally:
+        for handler in hidden:
+            root.addHandler(handler)
+
 def run(
     load: Callable[[], list[Node]],
     on_apply: Callable[[Operation, Sequence[Paper], str, "Node | None"], str],
@@ -879,7 +911,9 @@ def run(
     # still ends this the way it ends everything else.
     tty.setcbreak(fd)
     try:
-        with Live(console=console, auto_refresh=False, transient=True) as live:
+        with _owning_the_terminal(), Live(
+            console=console, auto_refresh=False, transient=True
+        ) as live:
 
             def show(renderable) -> None:
                 live.update(renderable, refresh=True)

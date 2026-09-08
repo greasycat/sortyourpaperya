@@ -1592,3 +1592,49 @@ def test_pick_hands_on_apply_something_to_say_it_is_working_with(library) -> Non
     assert len(inspect.signature(picker.run).parameters) == 2
     source = inspect.getsource(picker.run)
     assert "_waiting(text)" in source, "nothing redraws while an operation runs"
+
+
+def test_pypdf_chatter_about_files_it_recovered_from_is_not_shown(capsys) -> None:
+    """Sixteen of these scroll a prompt away and corrupt the picker mid-draw.
+
+    pypdf's own docs say that channel means "an issue was handled by pypdf", so
+    by the time one appears the read has succeeded. A read that genuinely fails
+    raises, and `extract` reports it with the message.
+    """
+    from sortyourpaperya.cli import _configure
+
+    _configure(verbose=False)
+    logging.getLogger("pypdf._reader").warning(
+        "Ignoring wrong pointing object 6 0 (offset 0)"
+    )
+
+    assert "Ignoring wrong pointing" not in capsys.readouterr().err
+
+
+def test_a_pypdf_error_is_still_shown(capsys) -> None:
+    """Quieted, not gagged: what it could not recover from still comes through."""
+    from sortyourpaperya.cli import _configure
+
+    _configure(verbose=False)
+    logging.getLogger("pypdf._reader").error("could not be read at all")
+
+    assert "could not be read at all" in capsys.readouterr().err
+
+
+def test_verbose_brings_the_pdf_chatter_back(capsys) -> None:
+    from sortyourpaperya.cli import _configure
+
+    _configure(verbose=True)
+    logging.getLogger("pypdf._reader").warning("Ignoring wrong pointing object 6 0")
+
+    assert "Ignoring wrong pointing" in capsys.readouterr().err
+
+
+def test_our_own_lines_are_unaffected(capsys) -> None:
+    """The quieting is aimed at one library, not at logging."""
+    from sortyourpaperya.cli import _configure
+
+    _configure(verbose=False)
+    logging.getLogger("sortyourpaperya.test").info("filed something")
+
+    assert "filed something" in capsys.readouterr().err
