@@ -36,12 +36,15 @@ async def suggest(
     existing_categories: Sequence[str] = (),
     rejected: Sequence[str] = (),
     guidance: str = "",
+    suggested: str = "",
 ) -> CategorySuggestion:
     """Ask where `paper` belongs, avoiding anything in `rejected`.
 
     `guidance` is what the person watching said about this document — where
-    they think it goes, or what the model keeps missing about it. One request.
-    Raises `LlmError` if the model cannot be reached or says nothing usable.
+    they think it goes, or what the model keeps missing about it. `suggested`
+    is a path they typed instead of a sentence, and is weighed more lightly:
+    see `build_category_prompt`. One request. Raises `LlmError` if the model
+    cannot be reached or says nothing usable.
     """
     return await client.suggest_category(
         PaperText(
@@ -54,6 +57,7 @@ async def suggest(
         existing_categories=existing_categories,
         rejected=rejected,
         guidance=guidance,
+        suggested=suggested,
     )
 
 

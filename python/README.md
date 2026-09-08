@@ -288,15 +288,28 @@ as the library grows.
 ## When a document is filed wrongly
 
 ```bash
-sortyourpaperya retag <id> "Cognitive Science/Computational Modelling"   # you decide
-sortyourpaperya retag <id>                                               # ask the model
+sortyourpaperya retag <id> "Cognitive Science/Computational Modelling"   # your suggestion
+sortyourpaperya retag <id>                                               # no suggestion
+sortyourpaperya retag <id> "Cognitive Science/Modelling" --exact         # written as typed
 ```
 
 Steering is what makes a second utility bill join the first, and it is also how
 a document ends up somewhere wrong: a paper on computational cognitive science
 joins `Psychology/Research Methods` because the library holds two
-research-methods documents and nothing closer. With a category, `retag` applies
-it. Without one it asks the model where the document belongs:
+research-methods documents and nothing closer.
+
+**A category you type is a suggestion, not the answer.** The model is asked
+where the document belongs and told what you proposed, so it can deepen the path
+or return the one the library already uses for that — which is what stops a
+re-tag opening `Systems/Database Systems` beside the `Systems/Databases` already
+there. You know roughly where the document goes; the model is the one that has
+read every path in use. Leave the category off and it chooses freely.
+
+`--exact` writes what you typed and asks nothing. It costs no request and opens
+no prompt, so it is the form a script or an agent can use, and the one that
+still works with no key, no network, or a spent budget.
+
+Either way it asks before writing:
 
 ```
 78c64b3b8ef6  Trial-by-trial learning of successor representations in human behavior
@@ -304,6 +317,7 @@ it. Without one it asks the model where the document belongs:
 
 suggestion 1: Cognitive Science / Computational Modelling
   keywords:   successor representations, temporal difference learning, …
+  proposed:   Cognitive Science/Modelling
 
 [a]ccept, [s]teer, [r]egenerate, [c]ancel [a]:
 ```
@@ -785,8 +799,8 @@ sortyourpaperya read <id> --pages 1-5             # ...a range of it
 sortyourpaperya attr <id>                         # free key/value pairs kept on a document
 sortyourpaperya attr <id> doi 10.1000/xyz         # ...set one; --unset forgets it
 sortyourpaperya sql "SELECT ..."                  # the database directly, reading only
-sortyourpaperya retag <id> "Systems/Databases"    # re-tag: renames the folder, moves the link
-sortyourpaperya retag <id>                        # ...or ask the model, and confirm
+sortyourpaperya retag <id> "Systems/Databases"    # ask the model, taking that as your suggestion
+sortyourpaperya retag <id> "Systems/Databases" --exact   # ...or write it as typed, asking nothing
 sortyourpaperya note kahn                         # id or words: any command taking a document
 sortyourpaperya note <id>                         # open this document's notes ($EDITOR)
 sortyourpaperya note <id> reading-log             # ...a note by name; .md unless you say .json
@@ -1056,18 +1070,36 @@ opens a category and `h` closes it, and **space selects -- on a category,
 everything beneath it**, which is the point: twenty-two keystrokes become one.
 `q` or Escape leaves without doing anything.
 
-Four things can be done to what is selected:
+Five things can be done to what is selected:
 
 | Key | Does | Asks first |
 |-----|------|------------|
 | `o` | open each selected document in whatever the desktop uses for it | no |
 | `O` | open with a command you type, the path piped in (`xargs -r zathura`); on a category, opens that branch's folder in `tree/` instead | the command |
-| `r` | move everything selected to a category you type | the category |
+| `r` | ask the model where each one belongs, taking what you type as a suggestion | the suggestion, then the request count |
+| `R` | move everything selected to exactly the category you type | the category |
 | `d` | delete what is selected | a confirmation naming what will go |
 
-`r` asks for nothing more than the category, because typing one is already the
-decision and a shelf moved by mistake is put back by typing the old one. `d`
-asks, and its question names what will go and counts the rest rather than
+`R` asks for nothing more than the category, because typing one is already the
+decision and a shelf moved by mistake is put back by typing the old one. It
+costs nothing and asks nobody, which is why it stays the one that writes what
+you meant.
+
+`r` makes the same bargain `sortyourpaperya retag` does: what you type is where
+you think it goes, and the model — which has read every path already in use —
+deepens it or returns the existing path that means the same. Leave it blank and
+it chooses freely. It confirms first, because it is one request per document and
+that is the one thing here a keystroke cannot undo; afterwards it names where
+each document went, since with `r` that is the answer rather than a receipt.
+
+Nothing is confirmed per document, unlike the command. `pick` applies down a
+selection, and a four-way question per document is not a review — it is a key
+people learn to press without reading. Every request is made before the write
+lock is taken, so a selection of twenty does not hold it across twenty round
+trips; a document whose request failed is one line in the result, not the screen
+coming down with the rest of the work unstarted.
+
+`d` asks, and its question names what will go and counts the rest rather than
 scrolling -- a question you have to scroll is one people stop reading.
 
 `O` is the only one that does something different when the cursor rests on a

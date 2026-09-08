@@ -86,6 +86,7 @@ class LlmClient(Protocol):
         existing_categories: Sequence[str] = (),
         rejected: Sequence[str] = (),
         guidance: str = "",
+        suggested: str = "",
     ) -> CategorySuggestion: ...
 
 
@@ -163,6 +164,7 @@ def build_category_prompt(
     existing_categories: Sequence[str] = (),
     rejected: Sequence[str] = (),
     guidance: str = "",
+    suggested: str = "",
 ) -> str:
     """Build the prompt for re-asking where one document belongs.
 
@@ -180,6 +182,13 @@ def build_category_prompt(
     about the hardware, not the software", "file it near the tax papers". It is
     the only input here that comes from someone who has read the document, so
     it outranks every rule it touches.
+
+    `suggested` is a path they typed rather than a sentence they wrote, and is
+    weaker on purpose. Someone naming `Systems/Databases` knows roughly where
+    the document goes and not what the library already calls that — so the
+    model is asked to deepen it, or to match the existing path that means the
+    same thing, which is the whole reason a typed path is worth asking about
+    rather than simply writing down.
     """
     sections = [
         "Say where this document belongs, and what it is about.",
@@ -211,6 +220,17 @@ def build_category_prompt(
             f"this document: {json.dumps(list(rejected))}. Do not return any of "
             "them, or a trivial rewording of one. Reconsider what the document "
             "is about rather than renaming the same idea"
+        )
+
+    if suggested:
+        # Before `guidance`, and worded weaker than it: a typed path is where
+        # the person thinks it goes, where a sentence is something they know
+        # about the document that the model cannot see.
+        sections.append(
+            f"- The person filing this document proposes `{suggested}`. Treat it "
+            "as a starting point: return it, deepen it, or return the path "
+            "already in use that means the same thing. Return something else "
+            "only if the document is plainly not about that"
         )
 
     if guidance:
@@ -485,6 +505,7 @@ class OpenAiClient:
         existing_categories: Sequence[str] = (),
         rejected: Sequence[str] = (),
         guidance: str = "",
+        suggested: str = "",
     ) -> CategorySuggestion:
         """Re-ask where one document belongs.
 
@@ -504,7 +525,12 @@ class OpenAiClient:
                     {
                         "role": "user",
                         "content": build_category_prompt(
-                            paper, current, existing_categories, rejected, guidance
+                            paper,
+                            current,
+                            existing_categories,
+                            rejected,
+                            guidance,
+                            suggested,
                         ),
                     },
                 ],

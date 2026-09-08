@@ -564,14 +564,14 @@ def test_a_category_with_no_folder_says_so(tmp_path: Path, monkeypatch) -> None:
 # ---- retagging -------------------------------------------------------------
 
 
-def test_retag_moves_every_selected_document_to_the_typed_category(
+def test_retag_exactly_moves_every_selected_document_to_the_typed_category(
     tmp_path: Path,
 ) -> None:
     """One category, asked for once, applied down the selection in turn."""
     library = Library(tmp_path / "lib")
     kept, chosen = _fill(library)
 
-    outcome = pick.apply(pick.RETAG, library, chosen, "Medicine/Radiology")
+    outcome = pick.apply(pick.RETAG_EXACTLY, library, chosen, "Medicine/Radiology")
     assert len(outcome.done) == 2 and not outcome.failed
     moved = {p.file_id: p.tags for p in library.db.all_papers()}
     assert moved["one"] == ["Medicine", "Radiology"]
@@ -579,28 +579,136 @@ def test_retag_moves_every_selected_document_to_the_typed_category(
     assert moved[kept.file_id] == ["Medicine"]  # untouched: it was not selected
 
 
-def test_retag_sanitizes_what_was_typed(tmp_path: Path) -> None:
+def test_retag_exactly_sanitizes_what_was_typed(tmp_path: Path) -> None:
     # The same treatment a model's answer gets, so a shelf typed by hand and one
     # suggested cannot become two spellings of the same place.
     library = Library(tmp_path / "lib")
     _, chosen = _fill(library)
-    pick.apply(pick.RETAG, library, chosen[:1], "  Psychology / Vision  ")
+    pick.apply(pick.RETAG_EXACTLY, library, chosen[:1], "  Psychology / Vision  ")
     assert library.db.get("one").tags == ["Psychology", "Vision"]
 
 
 def test_a_line_with_no_usable_tags_moves_nothing(tmp_path: Path) -> None:
     library = Library(tmp_path / "lib")
     _, chosen = _fill(library)
-    outcome = pick.apply(pick.RETAG, library, chosen, "///")
+    outcome = pick.apply(pick.RETAG_EXACTLY, library, chosen, "///")
     assert not outcome.done and len(outcome.failed) == 2
     assert "no usable tags" in outcome.failed[0][1]
     assert library.db.get("one").tags == ["Psychology"]
 
 
-def test_retag_asks_for_a_category_and_takes_the_write_seam() -> None:
-    assert pick.RETAG.prompt is not None
-    assert pick.RETAG.confirm is None  # typing the category is the decision
-    assert pick.RETAG.writes is True
+def test_retag_exactly_asks_for_a_category_and_takes_the_write_seam() -> None:
+    assert pick.RETAG_EXACTLY.prompt is not None
+    assert pick.RETAG_EXACTLY.confirm is None  # typing the category is the decision
+    assert pick.RETAG_EXACTLY.writes is True
+
+
+# ---- r asks the model, R writes what you typed -------------------------------
+
+
+def test_r_asks_the_model_and_R_writes_what_was_typed() -> None:
+    """Two keys, because they are two different bargains."""
+    assert pick.RETAG.key == "r" and pick.RETAG.needs_model
+    assert pick.RETAG_EXACTLY.key == "R" and not pick.RETAG_EXACTLY.needs_model
+    # Only the one that spends asks first.
+    assert pick.RETAG.confirm is not None
+    assert pick.RETAG_EXACTLY.confirm is None
+    assert pick.operation_for("r") is pick.RETAG
+    assert pick.operation_for("R") is pick.RETAG_EXACTLY
+
+
+def test_the_typed_line_reaches_the_model_as_a_suggestion(tmp_path: Path) -> None:
+    library = Library(tmp_path / "lib")
+    _, chosen = _fill(library)
+    asked = []
+
+    def suggest(paper, proposed):
+        asked.append((paper.file_id, proposed))
+        return "Systems/Databases/Query Planning"
+
+    outcome = pick.apply(
+        pick.RETAG, library, chosen, "Systems/Databases", suggest=suggest
+    )
+
+    assert [proposed for _, proposed in asked] == ["Systems/Databases"] * 2
+    assert not outcome.failed
+    for paper in chosen:
+        assert library.db.get(paper.file_id).tags == [
+            "Systems",
+            "Databases",
+            "Query Planning",
+        ], "the model's answer is what is written, not the suggestion"
+
+
+def test_a_blank_line_lets_the_model_choose_freely(tmp_path: Path) -> None:
+    library = Library(tmp_path / "lib")
+    _, chosen = _fill(library)
+    seen = []
+
+    pick.apply(
+        pick.RETAG, library, chosen, "", suggest=lambda p, proposed: seen.append(proposed) or "AI/Vision"
+    )
+
+    assert seen == ["", ""]
+
+
+def test_where_each_one_went_is_reported_because_you_did_not_choose_it(
+    tmp_path: Path,
+) -> None:
+    library = Library(tmp_path / "lib")
+    _, chosen = _fill(library)
+
+    outcome = pick.apply(
+        pick.RETAG, library, chosen, "", suggest=lambda p, a: "AI/Vision"
+    )
+
+    assert "-> AI / Vision" in outcome.describe(pick.RETAG)
+    # Where you typed the destination, listing it back is noise.
+    plain = pick.apply(pick.RETAG_EXACTLY, library, chosen, "AI/Vision")
+    assert "->" not in plain.describe(pick.RETAG_EXACTLY)
+
+
+def test_one_document_the_model_refused_does_not_strand_the_rest(
+    tmp_path: Path,
+) -> None:
+    """A rate limit is one line, not the screen coming down mid-selection."""
+    from sortyourpaperya.library import LibraryError
+
+    library = Library(tmp_path / "lib")
+    _, chosen = _fill(library)
+    refused = chosen[1].file_id
+
+    def suggest(paper, _proposed):
+        if paper.file_id == refused:
+            raise LibraryError("rate limited")
+        return "AI/Vision"
+
+    outcome = pick.apply(pick.RETAG, library, chosen, "", suggest=suggest)
+
+    assert len(outcome.done) == 1 and len(outcome.failed) == 1
+    assert "rate limited" in outcome.describe(pick.RETAG)
+
+
+def test_an_answer_that_is_not_a_category_moves_nothing(tmp_path: Path) -> None:
+    library = Library(tmp_path / "lib")
+    _, chosen = _fill(library)
+    before = library.db.get(chosen[0].file_id).tags
+
+    outcome = pick.apply(pick.RETAG, library, chosen, "", suggest=lambda p, a: "///")
+
+    assert len(outcome.failed) == 2
+    assert library.db.get(chosen[0].file_id).tags == before
+
+
+def test_asking_for_the_model_without_one_is_refused_loudly(tmp_path: Path) -> None:
+    """Better than every document failing with the same confusing reason."""
+    from sortyourpaperya.library import LibraryError
+
+    library = Library(tmp_path / "lib")
+    _, chosen = _fill(library)
+
+    with pytest.raises(LibraryError, match="needs the model"):
+        pick.apply(pick.RETAG, library, chosen, "")
 
 
 # ---- fzf -------------------------------------------------------------------

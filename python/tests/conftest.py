@@ -23,6 +23,7 @@ class SuggestionCall:
     existing_categories: list[str]
     rejected: list[str]
     guidance: str
+    suggested: str = ""
 
 
 class FakeLlmClient:
@@ -81,6 +82,7 @@ class FakeLlmClient:
         existing_categories: Sequence[str] = (),
         rejected: Sequence[str] = (),
         guidance: str = "",
+        suggested: str = "",
     ) -> CategorySuggestion:
         """Answer a re-ask, never repeating one that was turned down.
 
@@ -95,6 +97,7 @@ class FakeLlmClient:
                 existing_categories=list(existing_categories),
                 rejected=list(rejected),
                 guidance=guidance,
+                suggested=suggested,
             )
         )
         offered = [c for c in self.categories if c not in set(rejected)]

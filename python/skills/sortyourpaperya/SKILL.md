@@ -250,19 +250,24 @@ survives and keeps working, but stops leading anywhere.
 ## Re-file a document
 
 ```bash
-sortyourpaperya retag 5112ee75ddcf "Medicine/Radiology"
+sortyourpaperya retag 5112ee75ddcf "Medicine/Radiology" --exact
 ```
 
 Only when the user asks, or when they agree a document is filed wrongly. It
-renames the document's folder and moves its link; nothing is copied and no
-model is called. Run `sortyourpaperya categories` first, so a re-tag joins an existing
-branch instead of opening a near-duplicate of one.
+renames the document's folder and moves its link; nothing is copied. Run
+`sortyourpaperya categories` first, so a re-tag joins an existing branch instead
+of opening a near-duplicate of one.
 
-**Always pass the category.** `sortyourpaperya retag <id>` with no category asks the model
-where the document belongs and then waits at a prompt for a person to accept or
-reject it — a prompt you cannot answer, on a command that spends money each time
-round. Decide the category yourself and pass it, or tell the user to run the
-bare form themselves.
+**Always pass `--exact`.** Without it, a category you type is treated as a
+*suggestion*: the model is asked where the document belongs, and it then waits
+at a prompt for a person to accept or reject the answer — a prompt you cannot
+answer, on a command that spends a request each round. `--exact` writes what you
+typed, asks nothing, and costs nothing, which makes it the only form that works
+from a script.
+
+So decide the category yourself and pass it with `--exact`, or tell the user to
+run it without and choose for themselves. If you want the model's opinion rather
+than your own, that is the user's call to make, not yours to spend.
 
 ## Ask the database anything else
 

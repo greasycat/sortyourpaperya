@@ -455,14 +455,14 @@ def test_a_failing_model_does_not_leave_the_document_half_moved(library) -> None
         assert after.db.get("78c64b3b8ef6").tags == ["Psychology", "Research Methods"]
 
 
-def test_retag_with_a_category_never_asks_the_model(library) -> None:
-    """The manual path is unchanged, and free."""
+def test_retag_exact_never_asks_the_model(library) -> None:
+    """The form a script can use: no request, no prompt, no key needed."""
     from sortyourpaperya.library import Library
 
     root = _misfiled(library)
     fake = FakeLlmClient()
 
-    result = _retag(root, fake, "78c64b3b8ef6", "Cognitive Science/Computation")
+    result = _retag(root, fake, "78c64b3b8ef6", "Cognitive Science/Computation", "--exact")
 
     assert result.exit_code == 0, result.output
     assert fake.suggestions == []
@@ -544,7 +544,7 @@ def test_a_word_is_enough_to_name_a_document(library) -> None:
 
     root = _two_papers(library)
 
-    result = _invoke(root, "retag", "kahn", "Cognitive Science/Computation")
+    result = _invoke(root, "retag", "kahn", "Cognitive Science/Computation", "--exact")
 
     assert result.exit_code == 0, result.output
     with Library(root) as after:
@@ -633,7 +633,7 @@ def test_an_exact_id_is_never_searched_for(library) -> None:
         other = lib.db.get("aa11bb22cc33")
         lib.db.upsert(Paper(**{**other.__dict__, "keywords": ["78c64b3b8ef6"]}))
 
-    result = _invoke(root, "retag", "78c64b3b8ef6", "Cognitive Science/Computation")
+    result = _invoke(root, "retag", "78c64b3b8ef6", "Cognitive Science/Computation", "--exact")
 
     assert result.exit_code == 0, result.output
     with Library(root) as after:
@@ -682,7 +682,9 @@ def test_fzf_picks_among_the_matches(library, monkeypatch) -> None:
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
 
-    result = _invoke(root, "retag", "learning", "Cognitive Science/Computation")
+    result = _invoke(
+        root, "retag", "learning", "Cognitive Science/Computation", "--exact"
+    )
 
     assert result.exit_code == 0, result.output
     assert shown["argv"][0] == "fzf"
@@ -1469,3 +1471,63 @@ def test_a_page_of_records_reads_the_bibliographies_once(library, monkeypatch) -
 
     assert result.exit_code == 0, result.output
     assert len(reads) == 1
+
+
+# ---- a typed category is a suggestion, not the answer ------------------------
+
+
+def test_a_typed_category_is_given_to_the_model_as_a_suggestion(library) -> None:
+    """You know roughly where it goes; the model has read every path in use."""
+    root = _misfiled(library)
+    fake = FakeLlmClient()
+
+    result = _retag(root, fake, "78c64b3b8ef6", "Systems/Databases", input="a\n")
+
+    assert result.exit_code == 0, result.output
+    (asked,) = fake.suggestions
+    assert asked.suggested == "Systems/Databases"
+    # And it is a suggestion, not an instruction: what the model returned wins.
+    from sortyourpaperya.library import Library as _Lib
+    with _Lib(root) as after:
+        assert after.db.get("78c64b3b8ef6").tags != ["Systems", "Databases"]
+
+
+def test_the_suggestion_rides_every_round_not_only_the_first(library) -> None:
+    """A re-ask that forgot it would wander off the thing you asked about."""
+    root = _misfiled(library)
+    fake = FakeLlmClient()
+
+    # Turn the first two down, accept the third.
+    result = _retag(root, fake, "78c64b3b8ef6", "Systems/Databases", input="r\nr\na\n")
+
+    assert result.exit_code == 0, result.output
+    assert len(fake.suggestions) == 3
+    assert all(call.suggested == "Systems/Databases" for call in fake.suggestions)
+
+
+def test_what_you_proposed_is_shown_beside_what_it_answered(library) -> None:
+    """So a suggestion that ignored you is visibly that, not a mystery."""
+    root = _misfiled(library)
+
+    result = _retag(root, FakeLlmClient(), "78c64b3b8ef6", "Systems/Databases", input="c\n")
+
+    assert "proposed:   Systems/Databases" in result.stdout
+
+
+def test_retag_with_no_category_still_lets_the_model_choose_freely(library) -> None:
+    root = _misfiled(library)
+    fake = FakeLlmClient()
+
+    result = _retag(root, fake, "78c64b3b8ef6", input="a\n")
+
+    assert result.exit_code == 0, result.output
+    assert fake.suggestions[0].suggested == ""
+
+
+def test_exact_without_a_category_is_a_usage_error(library) -> None:
+    root = _misfiled(library)
+
+    result = _retag(root, FakeLlmClient(), "78c64b3b8ef6", "--exact")
+
+    assert result.exit_code == 2
+    assert "--exact needs the category" in result.stderr

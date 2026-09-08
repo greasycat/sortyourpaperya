@@ -221,6 +221,13 @@ class Operation:
     # out a filing pass, for a path it could have worked out itself.
     writes: bool = True
 
+    # Whether `run` wants a fourth argument: a `suggest(paper, proposed)` that
+    # returns a category. The caller supplies it, because how a request is
+    # built, keyed, and paid for is not something this module should know --
+    # and because building a client eagerly would stop `pick` opening at all on
+    # a machine with no key, for the sake of a key most sessions never use.
+    needs_model: bool = False
+
 
 def _names(papers: Sequence[Paper]) -> str:
     """The documents a question is about, named until naming them stops helping."""
@@ -341,8 +348,8 @@ OPEN_WITH = Operation(
     writes=False,
 )
 
-def _retag(library: Library, paper: Paper, answer: str) -> None:
-    """Move one document to the category typed at the prompt.
+def _retag_exactly(library: Library, paper: Paper, answer: str) -> None:
+    """Move one document to the category typed at the prompt, as typed.
 
     Sanitized the same way a model's answer is, so a category typed by hand and
     one suggested by the model cannot become two spellings of the same shelf.
@@ -353,19 +360,57 @@ def _retag(library: Library, paper: Paper, answer: str) -> None:
     library.retag(paper.file_id, tags)
 
 
+def _retag_by_model(library: Library, paper: Paper, answer: str, suggest) -> str:
+    """Ask the model where one document belongs, and move it there.
+
+    What was typed is a suggestion rather than the answer -- the same bargain
+    `sortyourpaperya retag` makes: you know roughly where it goes, and the model
+    is the one that has read every path already in use, so it can deepen what
+    you proposed or return the existing path that means the same. Blank is a
+    fair answer too, and lets it choose freely.
+
+    Unlike the command, nothing is confirmed per document. `pick` applies down a
+    selection, and a four-way question per document is not a review -- it is a
+    key people learn to press without reading. The safeguard is the same one
+    `r` has always had: a shelf moved by mistake is put back by moving it again.
+    """
+    tags = split_category(suggest(paper, answer))
+    if not tags:
+        raise LibraryError("the model returned nothing that reads as a category")
+    library.retag(paper.file_id, tags)
+    # Returned so the line afterwards says where each one went. Typing a
+    # category tells you that already; being told is the whole point here.
+    return " / ".join(tags)
+
+
 RETAG = Operation(
     key="r",
     label="retag",
+    prompt="where do you think it goes (blank to let it choose): ",
+    # One request per document, so the count is worth showing before it is
+    # spent -- the one thing here that cannot be undone by pressing a key again.
+    confirm=lambda papers: (
+        f"ask the model about {len(papers)} document(s)? "
+        f"that is {len(papers)} request(s):\n{_names(papers)}"
+    ),
+    run=_retag_by_model,
+    needs_model=True,
+)
+
+RETAG_EXACTLY = Operation(
+    key="R",
+    label="retag exactly",
     prompt="new category (A/B/C): ",
     # Asked once and applied down the selection, one document at a time. No
     # confirmation: typing a category is already the decision, and a shelf moved
-    # by mistake is put back by typing the old one.
-    run=_retag,
+    # by mistake is put back by typing the old one. Costs nothing and asks
+    # nobody, which is why it stays the one that writes what you meant.
+    run=_retag_exactly,
 )
 
 # The registry. A new operation is an entry here and nothing else: the screen
 # takes its key bindings and its footer from this tuple.
-OPERATIONS: tuple[Operation, ...] = (OPEN, OPEN_WITH, RETAG, DELETE)
+OPERATIONS: tuple[Operation, ...] = (OPEN, OPEN_WITH, RETAG, RETAG_EXACTLY, DELETE)
 
 
 def operation_for(key: str) -> Operation | None:
@@ -384,10 +429,19 @@ class Outcome:
     failed: list[tuple[str, str]] = field(default_factory=list)
 
     def describe(self, operation: Operation) -> str:
+        # Where each one went, but only when the person did not choose it. `R`
+        # moved them where you typed, and listing that back is noise; `r` moved
+        # them where the model said, and that is the answer you asked for.
+        told = (
+            "".join(f"\n  {name}" for name in self.done)
+            if operation.needs_model
+            else ""
+        )
         if not self.failed:
-            return f"{operation.label}: {len(self.done)} document(s)"
+            return f"{operation.label}: {len(self.done)} document(s)" + told
         return (
             f"{operation.label}: {len(self.done)} done, {len(self.failed)} failed"
+            + told
             + "".join(f"\n  ! {name}: {why}" for name, why in self.failed)
         )
 
@@ -432,15 +486,28 @@ def apply(
     papers: Sequence[Paper],
     answer: str = "",
     category: Node | None = None,
+    suggest: "Callable[[Paper, str], str] | None" = None,
 ) -> Outcome:
     """Run one operation over the selection, surviving a document that refuses.
 
     One failure must not strand the rest: the person asked for all of them, and
     stopping halfway leaves a state nobody chose. With a `category`, the aim is
     that one folder rather than the documents.
+
+    `suggest` is handed to an operation that declares `needs_model`. It is the
+    caller's because building a request -- and paying for it -- is not this
+    module's business; an operation that wants one and is given none says so
+    per document rather than taking the screen down.
     """
     if category is not None and operation.on_category is not None:
         jobs = [(category.label, lambda: operation.on_category(library, category))]
+    elif operation.needs_model:
+        if suggest is None:
+            raise LibraryError(f"{operation.label} needs the model, and none was given")
+        jobs = [
+            (label(paper), lambda paper=paper: operation.run(library, paper, answer, suggest))
+            for paper in papers
+        ]
     else:
         jobs = [
             (label(paper), lambda paper=paper: operation.run(library, paper, answer))
@@ -450,8 +517,10 @@ def apply(
     outcome = Outcome()
     for name, job in jobs:
         try:
-            job()
-            outcome.done.append(name)
+            went = job()
+            # An operation that says where a document ended up is quoted, since
+            # with `r` that is the answer and not merely a receipt.
+            outcome.done.append(f"{name} -> {went}" if went else name)
         except (LibraryError, OSError) as err:
             outcome.failed.append((name, str(err)))
     return outcome

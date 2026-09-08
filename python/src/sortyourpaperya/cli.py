@@ -469,20 +469,38 @@ def _pick_with_fzf(matches: list[Paper], needle: str) -> Paper | None:
 def retag(
     file_id: str = typer.Argument(..., help="Document id, or words from its title, authors, or keywords."),
     category: str = typer.Argument(
-        None, help="New category path, e.g. 'AI/Transformers'. Omit to ask the model."
+        None,
+        help="Where you think it goes, e.g. 'AI/Transformers'. The model is "
+        "asked, taking this as your suggestion. Omit to let it choose freely.",
     ),
     library_dir: Path = typer.Option(None, "--library", "-o", help="Library folder."),
     model: str = typer.Option(None, "--model", "-m"),
+    exact: bool = typer.Option(
+        False, "--exact", help="Write the category as typed, without asking the model."
+    ),
 ) -> None:
     """Give a document new tags, renaming its folder and moving its link.
 
-    With a category, it is applied. Without one the model is asked where the
-    document belongs and nothing is written until you accept — which is the way
-    back from a label that steering got wrong. Each round you may say what the
-    model is missing, and it answers again knowing it.
+    A category you type is a *suggestion*, not the answer: the model is asked
+    where the document belongs and told what you proposed, so it can deepen the
+    path or return the one the library already uses for that. That is what stops
+    a re-tag opening `Systems/Database Systems` beside the `Systems/Databases`
+    already there — you know roughly where the document goes, and the model is
+    the one that has read every path in use.
+
+    Nothing is written until you accept. Each round you may say what the model
+    is missing, and it answers again knowing it.
+
+    `--exact` writes what you typed and asks nothing. It costs no request and
+    opens no prompt, so it is the form a script or an agent can use, and the one
+    that still works with no key, no network, or a spent budget.
     """
-    if category is None:
-        _retag_by_asking(file_id, library_dir, model)
+    if exact and category is None:
+        typer.echo("error: --exact needs the category to write", err=True)
+        raise typer.Exit(code=2)
+
+    if not exact:
+        _retag_by_asking(file_id, library_dir, model, suggested=category or "")
         return
 
     settings = _settings(None, library_dir)
@@ -506,8 +524,18 @@ def _apply_retag(
     typer.echo(f"{paper.store_name}  [{' / '.join(paper.tags)}]")
 
 
-def _retag_by_asking(file_id: str, library_dir: Path | None, model: str | None) -> None:
+def _retag_by_asking(
+    file_id: str,
+    library_dir: Path | None,
+    model: str | None,
+    *,
+    suggested: str = "",
+) -> None:
     """Ask the model where a document belongs, until the answer is accepted.
+
+    `suggested` is the path the person typed, if they typed one. It rides every
+    round rather than only the first: a re-ask that forgot it would wander off
+    the thing they asked about by the second answer.
 
     Every suggestion is one request, so the loop is deliberately hand-driven:
     nothing is asked for, and nothing is spent, without someone saying so.
@@ -545,6 +573,7 @@ def _retag_by_asking(file_id: str, library_dir: Path | None, model: str | None) 
                         existing_categories=steering,
                         rejected=rejected,
                         guidance=guidance,
+                        suggested=suggested,
                     )
                 )
             except LlmError as err:
@@ -566,9 +595,13 @@ def _retag_by_asking(file_id: str, library_dir: Path | None, model: str | None) 
             )
             if suggestion.keywords:
                 typer.echo(f"  keywords:   {', '.join(suggestion.keywords)}")
-            if guidance:
+            if suggested:
                 # Named alongside the answer it produced, so a suggestion that
-                # ignored what you said is visibly that rather than a mystery.
+                # ignored what you proposed is visibly that rather than a
+                # mystery -- including when the model deepened it, which is the
+                # answer worth reading twice.
+                typer.echo(f"  proposed:   {suggested}")
+            if guidance:
                 typer.echo(f"  asked for:  {guidance}")
 
             choice, direction = _ask_what_to_do()
@@ -1404,8 +1437,9 @@ def pick(
     space selects -- on a category, everything beneath it. o opens what is
     selected in whatever the desktop uses for it, O opens it with a command you
     type (the path is piped in) or, on a category, opens that branch's folder,
-    r moves everything selected to a category you type, and d deletes what is
-    selected, after asking. q leaves without doing anything.
+    r asks the model where everything selected belongs, taking what you type as
+    a suggestion, R moves it to exactly the category you type, and d deletes
+    what is selected, after asking. q leaves without doing anything.
 
     z swaps the tree for fzf, which is the same operations over a flat list you
     type at rather than walk -- what you want when you know the document's name
@@ -1429,14 +1463,79 @@ def pick(
             papers = library.db.search(query) if query else library.db.all_papers()
             return picker.build_tree(papers)
 
+    # Built on the first keystroke that needs it and not before: most sessions
+    # never ask the model anything, and a client built up front would stop
+    # `pick` opening at all on a machine with no key.
+    asking: dict[str, object] = {}
+
+    def _ask_where(paper, store_path, steering, proposed: str) -> str:
+        if "client" not in asking:
+            _, asking["client"] = _build(None, library_dir, None, None, None, None)
+        return asyncio.run(
+            recategorize.suggest(
+                asking["client"],
+                paper,
+                store_path,
+                page_cutoff=settings.page_cutoff,
+                existing_categories=steering,
+                suggested=proposed,
+            )
+        ).category
+
+    def _proposals(chosen, proposed: str) -> dict[str, tuple[bool, str]]:
+        """Where the model would put each document, asked before anything is held.
+
+        Every request happens here, outside the write seam. `pick` takes that
+        seam through the watcher, and a selection of twenty would otherwise hold
+        it across twenty network round trips -- which is the thing that stops a
+        filing pass, and then fails it after thirty seconds.
+
+        A document whose request failed keeps its reason instead of an answer,
+        so it is reported as the one line it is rather than taking down the
+        nineteen that worked.
+        """
+        with _reading(settings.output_dir) as library:
+            steering = library.existing_categories(MAX_STEERING_CATEGORIES)
+            paths = {paper.file_id: library.store_path(paper) for paper in chosen}
+
+        answers: dict[str, tuple[bool, str]] = {}
+        for paper in chosen:
+            try:
+                answers[paper.file_id] = (
+                    True,
+                    _ask_where(paper, paths[paper.file_id], steering, proposed),
+                )
+            except (LlmError, ConfigError, typer.Exit) as err:
+                answers[paper.file_id] = (
+                    False,
+                    str(err) or "no API key; `sypy login` sets one",
+                )
+        return answers
+
     def on_apply(operation, chosen, answer, category) -> str:
         # A change goes through the write seam, so the watcher performs it while
         # it holds the lock -- the same route `remove` takes on its own. An
         # operation that only reads takes the reading one instead, so opening a
         # document does not queue behind a filing pass.
+        asked = (
+            _proposals(chosen, answer)
+            if operation.needs_model and category is None
+            else {}
+        )
+
+        def suggest(paper, _proposed: str) -> str:
+            ok, said = asked[paper.file_id]
+            if not ok:
+                # Crosses as what `apply` catches, so it is one document that
+                # did not move rather than the screen coming down.
+                raise LibraryError(said)
+            return said
+
         seam = _writing if operation.writes else _reading
         with seam(settings.output_dir) as library:
-            outcome = picker.apply(operation, library, chosen, answer, category)
+            outcome = picker.apply(
+                operation, library, chosen, answer, category, suggest=suggest
+            )
             return outcome.describe(operation)
 
     if fzf and not picker.fzf_ready():
