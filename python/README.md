@@ -309,6 +309,11 @@ read every path in use. Leave the category off and it chooses freely.
 no prompt, so it is the form a script or an agent can use, and the one that
 still works with no key, no network, or a spent budget.
 
+A request takes seconds, so `retag` shows a clock while it waits —
+`asking the model  4s`, redrawn in place and rubbed out before the answer
+prints. It goes to stderr and only when there is a terminal to draw on, so a
+pipeline reads clean output and a log file does not collect one line per tick.
+
 Either way it asks before writing:
 
 ```
@@ -1091,6 +1096,14 @@ deepens it or returns the existing path that means the same. Leave it blank and
 it chooses freely. It confirms first, because it is one request per document and
 that is the one thing here a keystroke cannot undo; afterwards it names where
 each document went, since with `r` that is the answer rather than a receipt.
+
+While it asks, the screen says so and counts — `asking the model  3/20  12s` —
+because the wait lands immediately after a confirmation, which is the worst
+possible moment for a screen to stop moving: you have just agreed to spend
+something and are now watching nothing happen. The clock is drawn by the picker
+itself and the request is what runs on a thread, since `rich` allows only one
+live display and a spinner that has to own the terminal is no use to a screen
+that already does.
 
 Nothing is confirmed per document, unlike the command. `pick` applies down a
 selection, and a four-way question per document is not a review — it is a key

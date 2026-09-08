@@ -46,7 +46,7 @@ import subprocess
 
 from .library import FilingMode, Library, LibraryError
 from .llm import LazyOpenAiClient, LlmError, OpenAiClient
-from . import protocol, recategorize, semantic
+from . import protocol, recategorize, semantic, waiting
 from .naming import split_category
 from .registry import RegistryError, WatchEntry, load_registry, registry_path
 from .watch import watch as watch_loop
@@ -564,22 +564,32 @@ def _retag_by_asking(
         guidance = ""
         while True:
             try:
-                suggestion = asyncio.run(
-                    recategorize.suggest(
-                        client,
-                        paper,
-                        store_path,
-                        page_cutoff=settings.page_cutoff,
-                        existing_categories=steering,
-                        rejected=rejected,
-                        guidance=guidance,
-                        suggested=suggested,
-                    )
+                # Said while it is happening, not after: a request takes
+                # seconds, and a terminal that has not moved for seconds is
+                # indistinguishable from one that has hung. To stderr, and
+                # rubbed out afterwards, so nothing here reaches a caller
+                # reading stdout.
+                suggestion = waiting.wait_for(
+                    lambda: asyncio.run(
+                        recategorize.suggest(
+                            client,
+                            paper,
+                            store_path,
+                            page_cutoff=settings.page_cutoff,
+                            existing_categories=steering,
+                            rejected=rejected,
+                            guidance=guidance,
+                            suggested=suggested,
+                        )
+                    ),
+                    _ticking("asking the model"),
                 )
             except LlmError as err:
+                _done_ticking()
                 typer.echo(f"error: {err}", err=True)
                 raise typer.Exit(code=1) from err
 
+            _done_ticking()
             tags = split_category(suggestion.category)
             if not tags:
                 typer.echo(
@@ -617,6 +627,37 @@ def _retag_by_asking(
             if direction:
                 guidance = direction
             rejected.append(suggestion.category)
+
+
+def _ticking(what: str):
+    """A one-line clock on stderr, rubbed out when the wait ends.
+
+    Only when there is a terminal to draw on. Redrawn in place with a carriage
+    return, which is why it must not go to stdout: a caller reading `retag`'s
+    output should not have to strip a progress line out of it, and a log file
+    should not collect one line per tick.
+    """
+    if not sys.stderr.isatty():
+        return lambda _seconds: None
+
+    width = {"n": 0}
+
+    def tick(seconds: float) -> None:
+        text = f"{what}  {waiting.elapsed(seconds)}"
+        # Pad to whatever the longest line so far was, so a shorter one does
+        # not leave the tail of a longer one behind it.
+        width["n"] = max(width["n"], len(text))
+        sys.stderr.write("\r" + text.ljust(width["n"]))
+        sys.stderr.flush()
+
+    return tick
+
+
+def _done_ticking() -> None:
+    """Clear the clock's line, so what is printed next starts clean."""
+    if sys.stderr.isatty():
+        sys.stderr.write("\r\033[2K")
+        sys.stderr.flush()
 
 
 def _ask_what_to_do() -> tuple[str, str]:
@@ -1482,7 +1523,7 @@ def pick(
             )
         ).category
 
-    def _proposals(chosen, proposed: str) -> dict[str, tuple[bool, str]]:
+    def _proposals(chosen, proposed: str, progress) -> dict[str, tuple[bool, str]]:
         """Where the model would put each document, asked before anything is held.
 
         Every request happens here, outside the write seam. `pick` takes that
@@ -1493,17 +1534,30 @@ def pick(
         A document whose request failed keeps its reason instead of an answer,
         so it is reported as the one line it is rather than taking down the
         nineteen that worked.
+
+        `progress` is called while each request is in flight, counting both the
+        documents and the seconds. A request takes seconds and a screen that has
+        not moved for seconds reads as one that has hung -- most of all here,
+        just after someone agreed to spend this.
         """
         with _reading(settings.output_dir) as library:
             steering = library.existing_categories(MAX_STEERING_CATEGORIES)
             paths = {paper.file_id: library.store_path(paper) for paper in chosen}
 
         answers: dict[str, tuple[bool, str]] = {}
-        for paper in chosen:
+        for number, paper in enumerate(chosen, start=1):
+            where = f"{number}/{len(chosen)}"
             try:
                 answers[paper.file_id] = (
                     True,
-                    _ask_where(paper, paths[paper.file_id], steering, proposed),
+                    waiting.wait_for(
+                        lambda paper=paper: _ask_where(
+                            paper, paths[paper.file_id], steering, proposed
+                        ),
+                        lambda seconds, where=where: progress(
+                            f"asking the model  {where}  {waiting.elapsed(seconds)}"
+                        ),
+                    ),
                 )
             except (LlmError, ConfigError, typer.Exit) as err:
                 answers[paper.file_id] = (
@@ -1512,13 +1566,13 @@ def pick(
                 )
         return answers
 
-    def on_apply(operation, chosen, answer, category) -> str:
+    def on_apply(operation, chosen, answer, category, progress) -> str:
         # A change goes through the write seam, so the watcher performs it while
         # it holds the lock -- the same route `remove` takes on its own. An
         # operation that only reads takes the reading one instead, so opening a
         # document does not queue behind a filing pass.
         asked = (
-            _proposals(chosen, answer)
+            _proposals(chosen, answer, progress)
             if operation.needs_model and category is None
             else {}
         )

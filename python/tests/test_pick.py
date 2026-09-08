@@ -711,6 +711,29 @@ def test_asking_for_the_model_without_one_is_refused_loudly(tmp_path: Path) -> N
         pick.apply(pick.RETAG, library, chosen, "")
 
 
+def test_a_screen_is_drawn_while_the_model_is_being_asked(tmp_path: Path) -> None:
+    """A confirmation followed by a still screen reads as one that has hung."""
+    library = Library(tmp_path / "lib")
+    _, chosen = _fill(library)
+    drawn: list[str] = []
+
+    def suggest(paper, _proposed):
+        # Standing in for the request: the caller draws around it, not inside.
+        drawn.append(f"asking about {paper.file_id}")
+        return "AI/Vision"
+
+    pick.apply(pick.RETAG, library, chosen, "", suggest=suggest)
+
+    assert len(drawn) == len(chosen), "the screen said nothing per document"
+
+
+def test_the_waiting_screen_says_how_to_get_out() -> None:
+    text = pick._waiting("asking the model  2/20  4s").plain
+
+    assert "asking the model  2/20  4s" in text
+    assert "ctrl-c" in text, "a wait with no way out is a hang with a clock on it"
+
+
 # ---- fzf -------------------------------------------------------------------
 
 

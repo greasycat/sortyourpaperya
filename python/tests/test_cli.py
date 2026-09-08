@@ -1531,3 +1531,64 @@ def test_exact_without_a_category_is_a_usage_error(library) -> None:
 
     assert result.exit_code == 2
     assert "--exact needs the category" in result.stderr
+
+
+# ---- saying that a slow thing is still going ---------------------------------
+
+
+def test_the_clock_draws_on_stderr_and_rubs_itself_out(monkeypatch, capsys) -> None:
+    """stdout is what a caller reads; a progress line must never land in it."""
+    from sortyourpaperya import cli
+
+    monkeypatch.setattr(cli.sys.stderr, "isatty", lambda: True)
+
+    tick = cli._ticking("asking the model")
+    tick(0.0)
+    tick(7.0)
+    cli._done_ticking()
+
+    out, err = capsys.readouterr()
+    assert out == "", "the clock reached stdout"
+    assert "asking the model  0s" in err and "asking the model  7s" in err
+    assert err.count("\r") >= 3, "each draw replaces the last, rather than stacking"
+    assert err.endswith("\033[2K"), "the line is cleared before anything else prints"
+
+
+def test_a_shorter_line_does_not_leave_the_tail_of_a_longer_one(
+    monkeypatch, capsys
+) -> None:
+    from sortyourpaperya import cli
+
+    monkeypatch.setattr(cli.sys.stderr, "isatty", lambda: True)
+
+    tick = cli._ticking("asking")
+    tick(600.0)  # "asking  10m00s"
+    tick(1.0)  # "asking  1s" -- shorter
+    err = capsys.readouterr().err
+
+    assert err.endswith("asking  1s    "), f"not padded over the longer line: {err!r}"
+
+
+def test_nothing_is_drawn_where_there_is_no_terminal(monkeypatch, capsys) -> None:
+    """A log file should not collect one line per tick."""
+    from sortyourpaperya import cli
+
+    monkeypatch.setattr(cli.sys.stderr, "isatty", lambda: False)
+
+    cli._ticking("asking the model")(3.0)
+    cli._done_ticking()
+
+    out, err = capsys.readouterr()
+    assert out == "" and err == ""
+
+
+def test_pick_hands_on_apply_something_to_say_it_is_working_with(library) -> None:
+    """The wait happens after a confirmation, the worst moment to freeze."""
+    import inspect
+
+    from sortyourpaperya import pick as picker
+
+    # `run` is the seam: whatever it promises `on_apply`, cli must accept.
+    assert len(inspect.signature(picker.run).parameters) == 2
+    source = inspect.getsource(picker.run)
+    assert "_waiting(text)" in source, "nothing redraws while an operation runs"

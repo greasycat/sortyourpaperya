@@ -667,6 +667,20 @@ def _question(text: str):
     return out
 
 
+def _waiting(text: str):
+    """What is on screen while something slow is happening.
+
+    It replaces the question that was just answered rather than drawing beside
+    it: the question is settled, and what matters now is that the answer is
+    being acted on and has not stalled.
+    """
+    from rich.text import Text
+
+    out = Text(text, style="bold yellow")
+    out.append("\n\nctrl-c stops", style="dim")
+    return out
+
+
 def _line(prompt: str, typed: str):
     from rich.text import Text
 
@@ -784,7 +798,9 @@ def _fzf_select(papers: Sequence[Paper]) -> list[Paper]:
 
 def fzf_round(
     load: Callable[[], list[Node]],
-    on_apply: Callable[[Operation, Sequence[Paper], str, "Node | None"], str],
+    on_apply: Callable[
+        [Operation, Sequence[Paper], str, "Node | None", Callable[[str], None]], str
+    ],
 ) -> None:
     """Choose in fzf, then do one thing to what was chosen.
 
@@ -836,6 +852,13 @@ def run(
     applying needs a library, and how the library is reached -- directly, or
     through the watcher holding the write lock -- is the caller's business, not
     this screen's.
+
+    `on_apply` is handed a fifth argument to say what it is doing while it is
+    doing it. Anything that waits on the network waits after a confirmation,
+    which is the worst possible moment for a screen to stop moving: the person
+    has just agreed to spend something and is now watching nothing happen.
+    Drawing stays here because `rich` allows only one live display, so the work
+    is what moves to a thread -- see `waiting`.
 
     The tree is reloaded after every operation. A delete leaves what it removed
     on screen otherwise, and any operation a later release adds may change what
@@ -890,7 +913,13 @@ def run(
                 ) -> str:
                     nonlocal applied
                     applied = True
-                    return on_apply(op, papers, answer, category)
+                    return on_apply(
+                        op,
+                        papers,
+                        answer,
+                        category,
+                        lambda text: show(_waiting(text)),
+                    )
 
                 here = screen.under_cursor()
                 message = act(
