@@ -844,12 +844,42 @@ def fzf_round(
                 operation,
                 chosen,
                 lambda question: input(f"{question}\ny to confirm: ").strip() == "y",
-                on_apply,
+                _with_plain_progress(on_apply),
                 request=lambda prompt: input(prompt),
             )
         )
     except (EOFError, KeyboardInterrupt):  # ctrl-d or ctrl-c at a prompt: a no
         print()
+
+
+def _with_plain_progress(on_apply):
+    """`on_apply` as `act` calls it, with a progress line that is gone after."""
+
+    def do(op, papers, answer, category):
+        try:
+            return on_apply(op, papers, answer, category, _plain_progress)
+        finally:
+            _plain_progress(None)
+
+    return do
+
+
+def _plain_progress(text: str | None) -> None:
+    """Say what a slow operation is doing, on a terminal with no screen of ours.
+
+    The fzf round has handed the terminal back, so there is no live display to
+    redraw: one line on stderr, rewritten in place, and rubbed out (`None`)
+    before anything else prints. Off a terminal it draws nothing, so a log file
+    does not collect a line per tick.
+    """
+    if not sys.stderr.isatty():
+        return
+    if text is None:
+        sys.stderr.write("\r\033[2K")
+        sys.stderr.flush()
+        return
+    sys.stderr.write("\r\033[2K" + text)
+    sys.stderr.flush()
 
 
 @contextlib.contextmanager
@@ -884,7 +914,9 @@ def _owning_the_terminal():
 
 def run(
     load: Callable[[], list[Node]],
-    on_apply: Callable[[Operation, Sequence[Paper], str, "Node | None"], str],
+    on_apply: Callable[
+        [Operation, Sequence[Paper], str, "Node | None", Callable[[str], None]], str
+    ],
 ) -> str | None:
     """Show the tree until asked to stop. Returns "fzf" when asked for fzf.
 

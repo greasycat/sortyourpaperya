@@ -830,8 +830,11 @@ def test_fzf_round_runs_the_operation_on_what_was_chosen(
     monkeypatch.setattr(pick, "_fzf_select", lambda _: papers[:1])
     monkeypatch.setattr("builtins.input", lambda prompt="": pick.OPEN.key)
 
-    def on_apply(operation, chosen, answer, category):
+    def on_apply(operation, chosen, answer, category, progress):
+        # The same five arguments the tree hands it: cli's `on_apply` needs the
+        # fifth, and a four-argument fake here once hid that fzf left it off.
         done["call"] = (operation, list(chosen), category)
+        progress("working")
         return "opened"
 
     pick.fzf_round(lambda: roots, on_apply)

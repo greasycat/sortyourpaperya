@@ -1704,3 +1704,25 @@ def test_bib_reading_agent_replaces_a_broken_list(library) -> None:
     stray = _invoke(root, "bib", "reading", "--from", "x.json")
     assert stray.exit_code == 2
     assert "needs --agent" in stray.stderr
+
+
+def test_pick_fzf_runs_an_operation_through_the_real_on_apply(
+    library, monkeypatch
+) -> None:
+    """The fzf round once called cli's `on_apply` one argument short and crashed."""
+    from sortyourpaperya import cli
+    from sortyourpaperya import pick as picker
+
+    root = _two_papers(library)
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    monkeypatch.setattr(picker, "fzf_ready", lambda: True)
+    monkeypatch.setattr(picker, "_fzf_select", lambda papers: papers[:1])
+    opened: list = []
+    monkeypatch.setattr(
+        picker, "_spawn", lambda command, path=None, **kw: opened.append(path)
+    )
+
+    result = _invoke(root, "pick", "--fzf", input=f"{picker.OPEN.key}\n")
+
+    assert result.exit_code == 0, result.output
+    assert len(opened) == 1
