@@ -178,6 +178,8 @@ async def watch(
             # the only part worth waking up for, so each one is named.
             for path, reason in report.failed:
                 log.warning("could not file %s: %s", path.name, reason)
+            for resemblance in report.similar:
+                log.warning("%s; `sypy dedupe` to review", resemblance.describe())
             for path in report.skipped_oversized:
                 log.warning(
                     "skipped %s: larger than the %d MB limit",

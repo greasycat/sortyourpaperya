@@ -125,7 +125,7 @@ def test_a_schema_older_than_this_build_is_left_to_the_caller(
     def stale(self):
         raise duckdb.CatalogException("Table with name model_answers does not exist!")
 
-    monkeypatch.setattr(PaperDb, "count", stale)
+    monkeypatch.setattr(PaperDb, "schema_current", stale)
     with client.reading(library) as lib:
         assert lib is None
 
@@ -279,3 +279,43 @@ def test_a_bulk_delete_goes_through_the_watcher(library: Path, _short_runtime_di
 
     with client.reading(library) as lib:
         assert lib.db.get("abc123") is None
+
+
+def test_fingerprints_are_written_and_compared_through_the_watcher(
+    library: Path, _short_runtime_dir: str
+) -> None:
+    """`dupes` writes fingerprints and reads pairs while a pass holds the lock."""
+    from sortyourpaperya import dupes
+
+    prints = list(range(0, 400, 4))
+    holder = _holder(library, _short_runtime_dir, serve=True)
+    try:
+        with client.writing(library) as lib:
+            assert lib.db.unfingerprinted(dupes.FINGERPRINT_VERSION) == ["h"]
+            lib.db.replace_fingerprints([("h", prints)], dupes.FINGERPRINT_VERSION)
+            assert lib.db.unfingerprinted(dupes.FINGERPRINT_VERSION) == []
+            assert lib.db.similar_pairs(0.8, dupes.FINGERPRINT_VERSION, 1, 50) == []
+            (row,) = lib.db.overlapping({"new": prints}, dupes.FINGERPRINT_VERSION, 50)["new"]
+            assert row[0] == "abc123" and row[2] == len(prints)
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_a_schema_one_migration_short_is_migrated_before_it_is_read(library: Path) -> None:
+    """`papers` answering is not the same as every table being there.
+
+    A library made before fingerprints existed still has `papers`, so probing it
+    alone let the first `dupes` read fail on the table the schema lacked.
+    """
+    import duckdb
+
+    conn = duckdb.connect(str(library / "papers.duckdb"))
+    conn.execute("DELETE FROM schema_version WHERE name = '0007_content_fingerprints'")
+    conn.execute("DROP TABLE content_fingerprints")
+    conn.close()
+
+    with client.reading(library) as lib:
+        assert lib is None, "a stale schema was handed to a read-only reader"
+    with Library(library) as lib:
+        assert lib.db.unfingerprinted(1) == ["h"]

@@ -46,7 +46,7 @@ import subprocess
 
 from .library import FilingMode, Library, LibraryError
 from .llm import LazyOpenAiClient, LlmError, OpenAiClient
-from . import protocol, recategorize, semantic, waiting
+from . import dupes, protocol, recategorize, semantic, waiting
 from .naming import split_category
 from .registry import RegistryError, WatchEntry, load_registry, registry_path
 from .watch import watch as watch_loop
@@ -245,6 +245,10 @@ def _report_ingest(report, mode) -> None:
         typer.echo(f"  {filing.describe()}")
     for path, reason in report.failed:
         typer.echo(f"  ! {path.name}: {reason}", err=True)
+    for resemblance in report.similar:
+        typer.echo(f"  ~ {resemblance.describe()}")
+    if report.similar and mode.writes:
+        typer.echo("  `sypy dedupe` walks through what overlaps and removes the copy you do not keep")
     if not mode.writes and report.planned:
         typer.echo("\nnothing was written; re-run with --mode copy or --mode move")
 
@@ -1553,6 +1557,245 @@ def remove(
         typer.echo(f"removed {paper.file_id}")
 
 
+def _overlap_option(default: float = dupes.DEFAULT_MIN_OVERLAP):
+    return typer.Option(
+        round(default * 100),
+        "--min",
+        min=1,
+        max=100,
+        help="Smallest overlap to report, as a percentage of the smaller document.",
+    )
+
+
+def _overlapping_pairs(root: Path, min_percent: float) -> tuple[list[dupes.Pair], dupes.Backfill]:
+    """Fingerprint what has not been, then find every pair over `min_percent`.
+
+    Reading the documents is the slow part and holds nothing: the list of what
+    needs reading comes from one read, the fingerprints go back in one write --
+    through the watcher when it holds the lock -- and the comparison is one more
+    read. A library already fingerprinted costs only the last.
+    """
+    with _reading(root) as library:
+        missing = set(library.db.unfingerprinted(dupes.FINGERPRINT_VERSION))
+        todo = [p for p in library.db.all_papers() if p.content_hash in missing]
+        paths = {p.file_id: library.store_path(p) for p in todo}
+        banked = {
+            content_hash: answer.page_text or ""
+            for content_hash, answer in library.db.model_answers(
+                [p.content_hash for p in todo], max_age_ms=None
+            ).items()
+        }
+
+    backfill = dupes.Backfill()
+    if todo:
+        with _index_bar("fingerprinting") as show:
+            backfill = dupes.take_fingerprints(
+                todo, lambda paper: paths[paper.file_id], banked, show
+            )
+    if backfill.taken:
+        with _writing(root) as library:
+            for batch in dupes.batches(backfill.taken):
+                library.db.replace_fingerprints(batch, dupes.FINGERPRINT_VERSION)
+
+    with _reading(root) as library:
+        rows = library.db.similar_pairs(
+            min_percent / 100,
+            dupes.FINGERPRINT_VERSION,
+            dupes.MIN_SHINGLES,
+            dupes.COMMON_IN,
+        )
+        papers = library.db.all_papers()
+    return dupes.pairs(papers, rows), backfill
+
+
+def _report_backfill(backfill: dupes.Backfill) -> None:
+    """On stderr, so `--json` on stdout stays one document."""
+    if backfill.taken:
+        typer.echo(f"fingerprinted {len(backfill.taken)} document(s)", err=True)
+    if backfill.empty:
+        typer.echo(f"  {backfill.empty} had no text to compare", err=True)
+    # One line per reason rather than per document: a library's scans with no
+    # reading are the same three every run, and a screenful of them buries
+    # what the run found.
+    by_reason: dict[str, list[str]] = {}
+    for file_id, reason in backfill.skipped:
+        by_reason.setdefault(reason, []).append(file_id)
+    for reason, ids in by_reason.items():
+        shown = ", ".join(ids[:5]) + (f" and {len(ids) - 5} more" if len(ids) > 5 else "")
+        typer.echo(f"  not compared ({reason}): {shown}", err=True)
+
+
+@app.command("dupes")
+def list_dupes(
+    library_dir: Path = typer.Option(None, "--library", "-o", help="Library folder."),
+    min_percent: float = _overlap_option(),
+    as_json: bool = typer.Option(
+        False, "--json", help="Print records instead of a table, for a program to read."
+    ),
+) -> None:
+    """List documents whose text overlaps: the same paper in different files.
+
+    Identical files are already refused at ingest. This finds the rest -- the
+    preprint and the journal version, a copy with a download stamp on each page
+    -- by comparing the words. Overlap is the share of the smaller document that
+    the larger one also holds, so a preprint inside its journal version scores
+    near 100%. The first run reads every document; later runs read only what is
+    new. Changes nothing but those fingerprints: `sypy dedupe` removes copies.
+    """
+    settings = _settings(None, library_dir)
+    found, backfill = _overlapping_pairs(settings.output_dir, min_percent)
+    _report_backfill(backfill)
+
+    if as_json:
+        with _reading(settings.output_dir) as library:
+            def side(paper: Paper, covered: float) -> dict:
+                return {
+                    "file_id": paper.file_id,
+                    "title": paper.title,
+                    "year": paper.year,
+                    "authors": paper.authors,
+                    "category": "/".join(paper.tags),
+                    "path": str(library.store_path(paper)),
+                    "notes": len(library.notes(paper)),
+                    # How much of this document the other one also holds.
+                    "covered": round(covered, 4),
+                }
+
+            records = [
+                {
+                    "overlap": round(pair.overlap, 4),
+                    "identical": pair.identical,
+                    "a": side(pair.a, pair.a_in_b),
+                    "b": side(pair.b, pair.b_in_a),
+                }
+                for pair in found
+            ]
+        typer.echo(json.dumps(records, indent=2))
+        return
+
+    if not found:
+        typer.echo(f"nothing overlaps by {min_percent:g}% or more")
+        return
+    for pair in found:
+        typer.echo(_describe_pair(pair))
+    typer.echo(f"\n{len(found)} pair(s); `sypy dedupe` to choose which to keep")
+
+
+def _describe_pair(pair: dupes.Pair) -> str:
+    how = (
+        "identical files"
+        if pair.identical
+        else f"{pair.a_in_b:.0%} of the first is in the second, {pair.b_in_a:.0%} the other way"
+    )
+    return (
+        f"{pair.overlap:4.0%}  {pair.a.file_id}  {_label(pair.a)}{_year(pair.a)}\n"
+        f"      {pair.b.file_id}  {_label(pair.b)}{_year(pair.b)}\n"
+        f"      ({how})"
+    )
+
+
+def _year(paper: Paper) -> str:
+    return f" ({paper.year})" if paper.year else ""
+
+
+@app.command()
+def dedupe(
+    library_dir: Path = typer.Option(None, "--library", "-o", help="Library folder."),
+    min_percent: float = _overlap_option(),
+) -> None:
+    """Walk through overlapping documents and keep one of each pair.
+
+    Each pair is shown side by side -- category, size, when it was filed, its
+    notes, and what cites it -- and you choose which to keep; the other is
+    removed as `sypy remove` would. Notes kept beside the removed copy are moved
+    to the kept one first, so choosing a copy never costs what was written about
+    it. Interactive only: which of two copies is the right one is not a call to
+    make unattended. A script reads `sypy dupes --json` and runs `sypy remove
+    --yes` on what it decides.
+    """
+    if not _interactive():
+        typer.echo(
+            "error: `dedupe` asks which copy to keep, and there is no terminal here. "
+            "Use `sypy dupes --json` and `sypy remove <id> --yes`.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+    settings = _settings(None, library_dir)
+    root = settings.output_dir
+    found, backfill = _overlapping_pairs(root, min_percent)
+    _report_backfill(backfill)
+    if not found:
+        typer.echo(f"nothing overlaps by {min_percent:g}% or more")
+        return
+
+    gone: set[str] = set()
+    removed = kept_pairs = 0
+    for number, pair in enumerate(found, start=1):
+        if pair.a.file_id in gone or pair.b.file_id in gone:
+            continue
+        typer.echo(f"\n[{number}/{len(found)}] {pair.overlap:.0%} overlap")
+        with _reading(root) as library:
+            typer.echo(_describe_side("1", pair.a, pair.a_in_b, library))
+            typer.echo(_describe_side("2", pair.b, pair.b_in_a, library))
+        answer = typer.prompt(
+            "keep [1], keep [2], [b]oth, [q]uit", default="b", show_default=False
+        ).strip().lower()
+        if answer == "q":
+            break
+        if answer not in ("1", "2"):
+            kept_pairs += 1
+            continue
+        keep, drop = (pair.a, pair.b) if answer == "1" else (pair.b, pair.a)
+        with _writing(root) as library:
+            moved = _move_notes(library, drop, keep)
+            library.remove(drop.file_id)
+        gone.add(drop.file_id)
+        removed += 1
+        typer.echo(
+            f"removed {drop.file_id}, kept {keep.file_id}"
+            + (f"; moved {len(moved)} note(s) across" if moved else "")
+        )
+    typer.echo(f"\nremoved {removed}; kept both of {kept_pairs} pair(s)")
+
+
+def _describe_side(number: str, paper: Paper, covered: float, library) -> str:
+    when = (
+        datetime.fromtimestamp(paper.created_at_ms / 1000).strftime("%Y-%m-%d")
+        if paper.created_at_ms
+        else "?"
+    )
+    size = f"{paper.size_bytes / 1_000_000:.1f} MB" if paper.size_bytes else "?"
+    lines = [
+        f"  [{number}] {paper.file_id}  {_label(paper)}{_year(paper)}",
+        f"      {'/'.join(paper.tags) or 'no category'} · {size} · filed {when}"
+        f" · {covered:.0%} of it is in the other",
+    ]
+    note_names = [note.name for note in library.notes(paper)]
+    if note_names:
+        lines.append(f"      notes: {', '.join(note_names)}")
+    for citation in bibs.citations_of(library.root, paper.file_id):
+        lines.append(f"      cited by {citation.bib_slug} as {citation.key}")
+    return "\n".join(lines)
+
+
+def _move_notes(library, source: Paper, target: Paper) -> list[Path]:
+    """Move `source`'s notes beside `target`, renaming any name already taken.
+
+    Before the removal, which deletes `source`'s whole folder: a note is the one
+    thing in it that cannot be filed again from the original.
+    """
+    moved: list[Path] = []
+    destination = library.document_dir(target)
+    for note in library.notes(source):
+        landing = destination / note.name
+        if landing.exists():
+            landing = destination / f"{note.stem}-from-{source.file_id}{note.suffix}"
+        shutil.move(str(note), str(landing))
+        moved.append(landing)
+    return moved
+
+
 @app.command()
 def cited(
     file_id: str = typer.Argument(..., help="Document id, or words from its title, authors, or keywords."),
@@ -2404,7 +2647,7 @@ def index(
 
 
 @contextlib.contextmanager
-def _index_bar():
+def _index_bar(label: str = "indexing"):
     """A progress bar on stderr, and the function that moves it.
 
     Stderr, so stdout keeps only the summary a script would read. Off a
@@ -2425,7 +2668,7 @@ def _index_bar():
 
     bar = Progress(
         SpinnerColumn(),
-        TextColumn("[bold]indexing"),
+        TextColumn(f"[bold]{label}"),
         BarColumn(),
         MofNCompleteColumn(),
         TimeElapsedColumn(),

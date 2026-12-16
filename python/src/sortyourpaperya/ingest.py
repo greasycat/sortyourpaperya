@@ -9,6 +9,7 @@ open, and the database is visited in three short bursts between:
 2. **read**: which are already held, how the library is organised, and what
    the model has already been paid to say about these contents
 3. parse only the new ones                  no database
+   **read**: does the library hold the same words in another file?
 4. call the model, for whatever is left unanswered
    **write**: bank the answers, before any file is touched
 5. copy the files                           no database
@@ -51,6 +52,7 @@ from .config import (
     Settings,
     label_cache_max_age_ms,
 )
+from . import dupes
 from .db import ModelAnswer, Paper
 from .discovery import discover_pdfs, file_id as content_hash_of
 from .extract import ExtractionError, PaperText, extract_paper_text
@@ -73,6 +75,11 @@ class IngestReport:
     # Documents labelled from an answer already paid for rather than a request.
     reused_answers: int = 0
     failed: list[tuple[Path, str]] = field(default_factory=list)
+    # New documents whose text the library seems to hold already, in another
+    # file. Filed all the same -- a preprint and its journal version may both be
+    # wanted -- and said, so `sypy dedupe` is one command away rather than a
+    # discovery months later.
+    similar: list[dupes.Resemblance] = field(default_factory=list)
     # What reconciling the store against the database found on the way in.
     rescan: RescanReport | None = None
 
@@ -141,6 +148,13 @@ async def ingest_folder(
 
     papers = [paper for paper, _ in prepared]
     hashes = {paper.file_id: digest for paper, digest in prepared}
+
+    # Phase 3b -- the same words in another file. Fingerprinting reads the whole
+    # document, so it happens here with no database held; the comparison is one
+    # short read.
+    prints = _fingerprint(prepared)
+    report.similar = _resemblances(library, prepared, prints)
+    library.release()
 
     # Phase 4 — the model calls, for whatever has not already been answered.
     # No database.
@@ -224,6 +238,14 @@ async def ingest_folder(
 
     # Phase 6 — the write burst: every document of the pass in one visit.
     library.record([paper for paper, _, _ in placed])
+    library.db.replace_fingerprints(
+        [
+            (paper.content_hash, prints[paper.content_hash])
+            for paper, _, _ in placed
+            if paper.content_hash in prints
+        ],
+        dupes.FINGERPRINT_VERSION,
+    )
     library.release()
 
     # Phase 7 — link them into the tree. No database.
@@ -249,6 +271,73 @@ async def ingest_folder(
         )
 
     return report
+
+
+def _fingerprint(prepared: list[tuple[PaperText, str]]) -> dict[str, list[int]]:
+    """Each new document's fingerprint, by content hash. No database.
+
+    A scan's comes from what the model read off its pages, the text it is being
+    labelled from; anything else is read whole, since the first page that
+    labelling reads is a title page that a preprint and a journal version do not
+    share. A file that will not read whole is left out -- it is still filed, and
+    `dupes` will try it again.
+    """
+    prints: dict[str, list[int]] = {}
+    for paper, digest in prepared:
+        if paper.from_page_images:
+            prints[digest] = dupes.shingles(paper.text)
+            continue
+        try:
+            found = dupes.fingerprint_file(paper.path)
+        except ExtractionError as err:
+            log.debug("could not fingerprint %s: %s", paper.path.name, err)
+            continue
+        prints[digest] = found or []
+    return prints
+
+
+def _resemblances(
+    library: Library,
+    prepared: list[tuple[PaperText, str]],
+    prints: dict[str, list[int]],
+) -> list[dupes.Resemblance]:
+    """New documents whose words the library, or this pass, already holds.
+
+    Against the library through the database; against the rest of the pass in
+    memory, since none of it is filed yet. Neither stops a filing -- only
+    identical bytes do that -- because which of two overlapping documents to
+    keep is not something to decide on someone's behalf.
+    """
+    threshold = dupes.DEFAULT_MIN_OVERLAP
+    probes = {d: p for d, p in prints.items() if dupes.comparable(p)}
+    if not probes:
+        return []
+    try:
+        filed = library.db.overlapping(
+            probes, dupes.FINGERPRINT_VERSION, dupes.COMMON_IN
+        )
+    except duckdb.Error as err:
+        # A warning is not worth failing a pass over.
+        log.warning("could not compare with the library: %s", err)
+        filed = {}
+
+    found: list[dupes.Resemblance] = []
+    paths = {digest: paper.path for paper, digest in prepared}
+    for digest, rows in filed.items():
+        for file_id, title, shared, total in rows:
+            score = dupes.overlap(shared, len(probes[digest]), total)
+            if score >= threshold and total >= dupes.MIN_SHINGLES:
+                found.append(
+                    dupes.Resemblance(paths[digest], file_id, None, score, title)
+                )
+    digests = list(probes)
+    for i, a in enumerate(digests):
+        for b in digests[i + 1 :]:
+            shared = len(set(probes[a]) & set(probes[b]))
+            score = dupes.overlap(shared, len(probes[a]), len(probes[b]))
+            if score >= threshold:
+                found.append(dupes.Resemblance(paths[b], None, paths[a], score))
+    return found
 
 
 def _describe_paper(

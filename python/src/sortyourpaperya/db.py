@@ -144,6 +144,27 @@ _MIGRATIONS: list[tuple[str, str]] = [
         );
         """,
     ),
+    (
+        # What `dupes` compares: a sample of each document's word runs, hashed
+        # (see `dupes`). Keyed by content hash rather than id, so a fingerprint
+        # follows the bytes -- a file edited in place is a new hash and is taken
+        # again, and the same file filed again finds its fingerprint waiting.
+        # `shingles` is how many were kept; 0 for a document with no words.
+        "0007_content_fingerprints",
+        """
+        CREATE TABLE IF NOT EXISTS content_fingerprints (
+            content_hash  TEXT PRIMARY KEY,
+            version       INTEGER NOT NULL,
+            shingles      INTEGER NOT NULL,
+            created_at_ms BIGINT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS content_shingles (
+            content_hash TEXT NOT NULL,
+            shingle      BIGINT NOT NULL
+        );
+        """,
+    ),
 ]
 
 
@@ -466,6 +487,14 @@ class PaperDb:
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
+
+    def schema_current(self) -> bool:
+        """Whether every migration this build knows has been applied."""
+        applied = {
+            row[0]
+            for row in self._conn.execute("SELECT name FROM schema_version").fetchall()
+        }
+        return all(name in applied for name, _ in _MIGRATIONS)
 
     def backup_to(self, destination: Path) -> Path:
         """Write a standalone copy of the database to `destination`.
@@ -811,6 +840,138 @@ class PaperDb:
             """,
             [model],
         ).fetchone()[0]
+
+    def unfingerprinted(self, version: int) -> list[str]:
+        """Content hashes of filed documents with no fingerprint of `version`."""
+        return [
+            row[0]
+            for row in self._conn.execute(
+                """
+                SELECT DISTINCT p.content_hash FROM papers p
+                LEFT JOIN content_fingerprints f
+                    ON f.content_hash = p.content_hash AND f.version = ?
+                WHERE f.content_hash IS NULL
+                """,
+                [version],
+            ).fetchall()
+        ]
+
+    def replace_fingerprints(
+        self, entries: Sequence[tuple[str, Sequence[int]]], version: int
+    ) -> None:
+        """Store each `(content_hash, shingles)`, replacing what that hash had.
+
+        Fingerprints of content no document has any more go in the same burst:
+        they are kept by hash, so a document removed or edited leaves its old
+        one behind, and nothing else would ever clear it.
+        """
+        with self._transaction():
+            for content_hash, prints in entries:
+                for table in ("content_shingles", "content_fingerprints"):
+                    self._conn.execute(
+                        f"DELETE FROM {table} WHERE content_hash = ?",  # noqa: S608
+                        [content_hash],
+                    )
+                if prints:
+                    # As JSON text, cast in SQL, for the reason `replace_text_chunks`
+                    # gives: a bound list is converted one element at a time.
+                    self._conn.execute(
+                        "INSERT INTO content_shingles "
+                        "SELECT ?, unnest(?::BIGINT[])",
+                        [content_hash, json.dumps(list(prints))],
+                    )
+                self._conn.execute(
+                    "INSERT INTO content_fingerprints VALUES (?, ?, ?, ?)",
+                    [content_hash, version, len(prints), now_ms()],
+                )
+            for table in ("content_shingles", "content_fingerprints"):
+                self._conn.execute(
+                    f"DELETE FROM {table} "  # noqa: S608
+                    "WHERE content_hash NOT IN (SELECT content_hash FROM papers)"
+                )
+
+    def overlapping(
+        self, probes: dict[str, Sequence[int]], version: int, common_in: int
+    ) -> dict[str, list[tuple[str, str | None, int, int]]]:
+        """For each probe fingerprint, the filed documents sharing any of it.
+
+        Answers `{key: [(file_id, title, shared, their_total), ...]}`. What
+        ingest asks of documents it has read but not yet filed, so nothing about
+        them needs to be stored to ask it. Runs common to more than `common_in`
+        documents are left out of the count, as `similar_pairs` leaves them out.
+        """
+        found: dict[str, list[tuple[str, str | None, int, int]]] = {}
+        for key, prints in probes.items():
+            if not prints:
+                continue
+            rows = self._conn.execute(
+                """
+                WITH probe AS (SELECT unnest(?::BIGINT[]) AS shingle),
+                common AS (
+                    SELECT shingle FROM content_shingles
+                    WHERE shingle IN (SELECT shingle FROM probe)
+                    GROUP BY shingle HAVING count(*) > ?
+                )
+                SELECT p.file_id, coalesce(p.title, p.original_name),
+                       count(*) AS shared, f.shingles
+                FROM content_shingles s
+                JOIN content_fingerprints f
+                    ON f.content_hash = s.content_hash AND f.version = ?
+                JOIN papers p ON p.content_hash = s.content_hash
+                WHERE s.shingle IN (SELECT shingle FROM probe)
+                  AND s.shingle NOT IN (SELECT shingle FROM common)
+                  AND s.content_hash <> ?
+                GROUP BY ALL
+                ORDER BY shared DESC
+                """,
+                [json.dumps(list(prints)), common_in, version, key],
+            ).fetchall()
+            found[key] = [tuple(row) for row in rows]
+        return found
+
+    def similar_pairs(
+        self, min_overlap: float, version: int, min_shingles: int, common_in: int
+    ) -> list[tuple[str, str, int, int, int]]:
+        """Every two filed contents whose fingerprints overlap by `min_overlap`.
+
+        Rows are `(hash_a, hash_b, shared, a_total, b_total)`, most overlapping
+        first, where overlap is `shared` over the smaller total. One join over
+        the whole library: each run is matched only with the documents that also
+        hold it, so the work grows with how much the library repeats itself, not
+        with the square of its size. A run held by more than `common_in`
+        documents is boilerplate and is not matched at all -- it would pair every
+        paper from one publisher with every other.
+        """
+        rows = self._conn.execute(
+            """
+            WITH f AS (
+                SELECT content_hash, shingles FROM content_fingerprints
+                WHERE version = ? AND shingles >= ?
+                  AND content_hash IN (SELECT content_hash FROM papers)
+            ),
+            s AS (
+                SELECT s.content_hash, s.shingle FROM content_shingles s
+                JOIN f USING (content_hash)
+            ),
+            k AS (
+                SELECT * FROM s WHERE shingle IN (
+                    SELECT shingle FROM s GROUP BY shingle
+                    HAVING count(*) BETWEEN 2 AND ?
+                )
+            )
+            SELECT a.content_hash, b.content_hash, count(*) AS shared,
+                   fa.shingles, fb.shingles
+            FROM k a
+            JOIN k b ON a.shingle = b.shingle AND a.content_hash < b.content_hash
+            JOIN f fa ON fa.content_hash = a.content_hash
+            JOIN f fb ON fb.content_hash = b.content_hash
+            GROUP BY a.content_hash, b.content_hash, fa.shingles, fb.shingles
+            HAVING count(*) >= ? * least(fa.shingles, fb.shingles)
+            ORDER BY count(*) / least(fa.shingles, fb.shingles) DESC
+            """,
+            [version, min_shingles, common_in, min_overlap],
+        ).fetchall()
+        return [tuple(row) for row in rows]
 
     def delete(self, file_id: str) -> None:
         """Forget a document entirely."""
