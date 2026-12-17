@@ -91,6 +91,7 @@ def _registry() -> dict[str, type]:
     type because a frame said so.
     """
     from .db import ModelAnswer, Paper
+    from .dupes import Resemblance
     from .ingest import IngestReport
     from .library import BackupReport, PlannedFiling, RescanReport
     from .semantic import IndexReport, SearchHit
@@ -106,6 +107,7 @@ def _registry() -> dict[str, type]:
             IngestReport,
             IndexReport,
             SearchHit,
+            Resemblance,
         )
     }
 

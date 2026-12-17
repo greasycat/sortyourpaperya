@@ -301,6 +301,26 @@ So decide the category yourself and pass it with `--exact`, or tell the user to
 run it without and choose for themselves. If you want the model's opinion rather
 than your own, that is the user's call to make, not yours to spend.
 
+## Find the same paper filed twice
+
+```bash
+sortyourpaperya dupes --json
+```
+
+Pairs of documents whose text overlaps by 80% or more (`--min` changes the bar),
+each with both sides' `file_id`, title, category, `path`, note count, and
+`covered` -- how much of that side the other one also holds. `overlap` is the
+larger of the two. Near 100% both ways is a copy; high one way and low the other
+is one document inside another (a preprint inside a journal version, an
+attachment inside a form), which is not necessarily a duplicate.
+
+It changes nothing but the fingerprints it keeps, and the first run on a library
+reads every document, which takes a minute or so. Removing a copy is the user's
+decision: show them the pairs, and run `sortyourpaperya remove <id> --yes` only
+on the one they say to drop. Moving notes across first is yours to do if the
+dropped copy has any -- `remove` deletes them with it. Never run
+`sortyourpaperya dedupe`: it waits at a prompt.
+
 ## Ask the database anything else
 
 ```bash
@@ -343,7 +363,7 @@ and when a pass is holding it, asks the watcher instead.
   user names is `sortyourpaperya ingest --input <file>.pdf --mode copy` — that
   is one request paid for, where naming its folder would file everything else
   sitting in it too.
-- **`sypy pick` draws an interactive screen and waits for keystrokes.** Never run
+- **`sypy pick` and `sypy dedupe` draw an interactive screen or prompt and wait for keystrokes.** Never run
   it: there is nobody at the keyboard, and it will sit there until it is killed.
   It refuses when there is no terminal, which is what you will get, but do not
   reach for it. Everything it does has a scriptable form -- `find` and `list` to

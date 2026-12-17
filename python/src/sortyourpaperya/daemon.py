@@ -86,6 +86,9 @@ READ_METHODS = frozenset(
         "select",
         "model_answers",
         "count_model_answers",
+        "unfingerprinted",
+        "overlapping",
+        "similar_pairs",
     }
 )
 
@@ -146,7 +149,9 @@ WRITE_METHODS = frozenset(
     }
 )
 
-DB_WRITE_METHODS = frozenset({"set_attribute", "unset_attribute", "forget_model_answers"})
+DB_WRITE_METHODS = frozenset(
+    {"set_attribute", "unset_attribute", "forget_model_answers", "replace_fingerprints"}
+)
 
 
 @op("write")

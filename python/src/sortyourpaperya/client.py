@@ -264,8 +264,11 @@ def reading(library_root: Path):
     library = Library(library_root, read_only=True, fail_on_lock=True)
     try:
         # Touched here so a held lock surfaces now, rather than from inside
-        # whatever the caller was part-way through doing with the handle.
-        library.db.count()
+        # whatever the caller was part-way through doing with the handle. And
+        # asked whether every migration is in: a schema one table short still
+        # answers `papers`, then fails on the first read of the table it lacks.
+        if not library.db.schema_current():
+            raise duckdb.CatalogException("schema older than this build")
     except duckdb.Error:
         # A schema older than this build: migrations are DDL, which a read-only
         # connection cannot run. Hand it back to the read-write path, which

@@ -758,6 +758,50 @@ the hash from its bytes; title, authors, and year do not, because they only ever
 lived in the database. Re-ingesting does **not** heal an orphan — ids are minted
 fresh, so it just files a second copy.
 
+## The same paper in two files
+
+The content hash stops the same *file* being filed twice. It cannot see the
+preprint and the journal version, a copy with a download stamp on every page, or
+the paper that came once from a colleague and once from the publisher — different
+bytes, the same words. `dupes` looks at the words:
+
+```bash
+sortyourpaperya dupes               # pairs overlapping by 80% or more
+sortyourpaperya dupes --min 95      # ...a stricter bar
+sortyourpaperya dupes --json        # ...as records, with each side's path and notes
+sortyourpaperya dedupe              # choose which of each pair to keep
+```
+
+Each document's text is cut into overlapping five-word runs, the runs are hashed,
+and a fixed quarter of the hashes is kept: those divisible by four, so a run two
+documents share is kept in both or in neither. Overlap is the share of the
+*smaller* document's runs that the larger one also holds, so a preprint wholly
+inside its journal version scores near 100% even though the journal version has
+pages the preprint does not; both directions are shown, and a low reverse figure
+is the sign of containment rather than a copy — a syllabus attached inside a
+request form, say. Runs held by more than fifty documents are a licence line or a
+publisher's footer and are not counted.
+
+Fingerprints are kept in the database by content hash, so a document is read once.
+The first `dupes` on an existing library reads every document — the first hundred
+pages of each, across every core: about 45 seconds for 650 documents — and every
+run after reads only what is new. Ingest fingerprints what it files, and says
+when a new document looks like one the library already holds (or another in the
+same pass); it files it anyway, since a preprint and its journal version may both
+be wanted, and the watcher logs the same line.
+
+`dedupe` shows each pair side by side — category, size, when it was filed, its
+notes, and what cites it — and asks which to keep. The other is removed as
+`remove` would remove it, except that its notes are first moved beside the kept
+copy (renamed `<note>-from-<id>` if the name is taken), and a bibliography citing
+it is pointed at the kept copy under the same key — or, if it already cites the
+kept copy, keeps the old key as a hand entry. It is interactive only;
+a script reads `dupes --json` and runs `remove <id> --yes` on what it decides.
+
+A scan has no text of its own; its fingerprint comes from what the model read
+off its pages at ingest, and a scan with no such reading is listed as not
+compared.
+
 ## Editing a stored file
 
 Annotating or re-saving a file in the store keeps its name but changes its
@@ -846,6 +890,8 @@ sortyourpaperya bib reading --lib thesis          # its reading list; --agent wr
 sortyourpaperya bib list                          # every bibliography in the library
 sortyourpaperya cited <id>                        # which bibliographies cite a document
 sortyourpaperya remove <id>                       # delete link, folder, and record (asks first)
+sortyourpaperya dupes                             # documents whose text overlaps; --min 90, --json
+sortyourpaperya dedupe                            # ...walk through them and keep one of each pair
 sortyourpaperya scan                              # refresh hashes of files edited in place
 sortyourpaperya fsck [--adopt]                    # check the store and database agree
 sortyourpaperya tree                              # rebuild the symlink tree from the database
