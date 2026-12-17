@@ -1579,12 +1579,15 @@ def _overlapping_pairs(root: Path, min_percent: float) -> tuple[list[dupes.Pair]
         missing = set(library.db.unfingerprinted(dupes.FINGERPRINT_VERSION))
         todo = [p for p in library.db.all_papers() if p.content_hash in missing]
         paths = {p.file_id: library.store_path(p) for p in todo}
-        banked = {
-            content_hash: answer.page_text or ""
-            for content_hash, answer in library.db.model_answers(
-                [p.content_hash for p in todo], max_age_ms=None
-            ).items()
-        }
+
+    def banked(content_hash: str) -> str:
+        # One scan at a time: every scan's pages in one routed reply would pass
+        # the socket's frame limit on a library with many of them.
+        with _reading(root) as library:
+            answer = library.db.model_answers([content_hash], max_age_ms=None).get(
+                content_hash
+            )
+        return (answer.page_text or "") if answer else ""
 
     def save(taken: list[tuple[str, list[int]]]) -> None:
         with _writing(root) as library:
@@ -1709,8 +1712,8 @@ def dedupe(
     Each pair is shown side by side -- category, size, when it was filed, its
     notes, and what cites it -- and you choose which to keep; the other is
     removed as `sypy remove` would. Notes kept beside the removed copy are moved
-    to the kept one first, so choosing a copy never costs what was written about
-    it. Interactive only: which of two copies is the right one is not a call to
+    to the kept one first, and bibliographies citing it are pointed at the kept
+    one, so choosing a copy never costs what was written about it. Interactive only: which of two copies is the right one is not a call to
     make unattended. A script reads `sypy dupes --json` and runs `sypy remove
     --yes` on what it decides.
     """
@@ -1759,8 +1762,9 @@ def dedupe(
                     )
                     continue
                 moved = _move_notes(library, drop, keep)
+                repointed = bibs.repoint(library.root, drop.file_id, keep.file_id)
                 library.remove(drop.file_id)
-        except (LibraryError, OSError) as err:
+        except (LibraryError, BibError, OSError) as err:
             typer.echo(f"error: could not remove {drop.file_id}: {err}", err=True)
             continue
         gone.add(drop.file_id)
@@ -1769,6 +1773,13 @@ def dedupe(
             f"removed {drop.file_id}, kept {keep.file_id}"
             + (f"; moved {len(moved)} note(s) across" if moved else "")
         )
+        for citation, to_keep in repointed:
+            typer.echo(
+                f"  {citation.bib_slug}: {citation.key} now cites {keep.file_id}"
+                if to_keep
+                else f"  {citation.bib_slug}: {citation.key} kept as a hand entry "
+                "(the kept copy is already cited there)"
+            )
     typer.echo(f"\nremoved {removed}; kept both of {kept_pairs} pair(s)")
 
 

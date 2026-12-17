@@ -306,6 +306,40 @@ def citations_of(library_root: Path, file_id: str) -> list[Citation]:
     return citations(library_root).get(file_id, [])
 
 
+def repoint(library_root: Path, old: str, new: str) -> list[tuple[Citation, bool]]:
+    """Make every bibliography citing document `old` cite `new` instead.
+
+    For when two files were the same paper and one is going. The key stays, so
+    a manuscript citing it still compiles. Where the bibliography already cites
+    `new` under another key, the old entry keeps its fields but loses its
+    `file_id` -- one document is cited once per bibliography -- and becomes a
+    hand entry. Each change is returned with whether it now cites `new`.
+
+    Raises:
+        BibError: if a bibliography cannot be written.
+    """
+    changed: list[tuple[Citation, bool]] = []
+    for bibliography in all_bibs(library_root):
+        source = bibliography.source_for(old)
+        if source is None:
+            continue
+        to_new = bibliography.source_for(new) is None
+        source.file_id = new if to_new else None
+        bibliography.save()
+        changed.append(
+            (
+                Citation(
+                    bib_id=bibliography.id,
+                    bib_slug=bibliography.slug,
+                    bib_name=bibliography.name,
+                    key=source.key,
+                ),
+                to_new,
+            )
+        )
+    return changed
+
+
 def link_into(bibliography: Bibliography, directory: Path) -> Path:
     """Link the bibliography's folder into `directory`, under its slug.
 

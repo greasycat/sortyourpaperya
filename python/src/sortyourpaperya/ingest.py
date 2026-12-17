@@ -156,6 +156,7 @@ async def ingest_folder(
     prints = await asyncio.to_thread(_fingerprint, prepared)
     report.similar = _resemblances(library, prepared, prints)
     library.release()
+    report.similar += await asyncio.to_thread(_within_pass, prepared, prints)
 
     # Phase 4 — the model calls, for whatever has not already been answered.
     # No database.
@@ -239,14 +240,20 @@ async def ingest_folder(
 
     # Phase 6 — the write burst: every document of the pass in one visit.
     library.record([paper for paper, _, _ in placed])
-    library.db.replace_fingerprints(
-        [
-            (paper.content_hash, prints[paper.content_hash])
-            for paper, _, _ in placed
-            if paper.content_hash in prints
-        ],
-        dupes.FINGERPRINT_VERSION,
-    )
+    try:
+        library.db.replace_fingerprints(
+            [
+                (paper.content_hash, prints[paper.content_hash])
+                for paper, _, _ in placed
+                if paper.content_hash in prints
+            ],
+            dupes.FINGERPRINT_VERSION,
+        )
+    except duckdb.Error as err:
+        # The documents are filed and recorded; only the comparison data is
+        # missing, and `dupes` takes what is missing. Not worth leaving them
+        # unlinked over.
+        log.warning("could not store fingerprints: %s", err)
     library.release()
 
     # Phase 7 — link them into the tree. No database.
@@ -302,10 +309,10 @@ def _resemblances(
     prepared: list[tuple[PaperText, str]],
     prints: dict[str, list[int]],
 ) -> list[dupes.Resemblance]:
-    """New documents whose words the library, or this pass, already holds.
+    """New documents whose words the library already holds.
 
-    Against the library through the database; against the rest of the pass in
-    memory, since none of it is filed yet. Neither stops a filing -- only
+    The rest of the pass is compared by `_within_pass`, in memory, since none of
+    it is filed yet. Neither stops a filing -- only
     identical bytes do that -- because which of two overlapping documents to
     keep is not something to decide on someone's behalf.
     """
@@ -331,14 +338,19 @@ def _resemblances(
                 found.append(
                     dupes.Resemblance(paths[digest], file_id, None, score, title)
                 )
-    digests = list(probes)
-    for i, a in enumerate(digests):
-        for b in digests[i + 1 :]:
-            shared = len(set(probes[a]) & set(probes[b]))
-            score = dupes.overlap(shared, len(probes[a]), len(probes[b]))
-            if score >= threshold:
-                found.append(dupes.Resemblance(paths[b], None, paths[a], score))
     return found
+
+
+def _within_pass(
+    prepared: list[tuple[PaperText, str]], prints: dict[str, list[int]]
+) -> list[dupes.Resemblance]:
+    """New documents that overlap each other. In memory, none filed yet; no database."""
+    probes = {d: p for d, p in prints.items() if dupes.comparable(p)}
+    paths = {digest: paper.path for paper, digest in prepared}
+    return [
+        dupes.Resemblance(paths[b], None, paths[a], score)
+        for a, b, score in dupes.within(probes, dupes.DEFAULT_MIN_OVERLAP)
+    ]
 
 
 def _describe_paper(

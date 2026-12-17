@@ -281,9 +281,9 @@ def test_many_documents_are_read_across_processes_with_the_same_result(
     broken.document_name = "doc.pdf"
     papers.append(broken)
 
-    in_place = dupes.take_fingerprints(papers, library.store_path, {})
+    in_place = dupes.take_fingerprints(papers, library.store_path, lambda h: "")
     monkeypatch.setattr(dupes, "POOL_FROM", 2)
-    pooled = dupes.take_fingerprints(papers, library.store_path, {})
+    pooled = dupes.take_fingerprints(papers, library.store_path, lambda h: "")
 
     assert sorted(pooled.taken) == sorted(in_place.taken)
     assert len(pooled.taken) == 5 and pooled.empty == 1, "a broken file is recorded empty"
@@ -349,7 +349,7 @@ def test_a_worker_that_dies_leaves_its_files_to_try_again(library: Library, monk
     monkeypatch.setattr(dupes, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(dupes, "_read_one", dies)
 
-    result = dupes.take_fingerprints(papers, library.store_path, {})
+    result = dupes.take_fingerprints(papers, library.store_path, lambda h: "")
 
     assert result.taken == []
     assert len(result.skipped) == 3 and all("RuntimeError" in why for _, why in result.skipped)
@@ -372,7 +372,7 @@ def test_fingerprints_taken_before_an_interruption_are_saved(library: Library, m
 
     with pytest.raises(KeyboardInterrupt):
         dupes.take_fingerprints(
-            papers, library.store_path, {}, save=saved.append, save_every=2
+            papers, library.store_path, lambda h: "", save=saved.append, save_every=2
         )
 
     assert [len(chunk) for chunk in saved] == [2, 1], "every 2, then the rest on the way out"
@@ -398,3 +398,149 @@ async def test_ingest_fingerprints_off_the_event_loop(
     await ingest_folder(settings, FakeLlmClient(), library, mode=FilingMode.PREVIEW)
 
     assert seen and seen[0] != threading.get_ident()
+
+
+def test_within_finds_the_same_pairs_as_comparing_every_pair() -> None:
+    prints = {f"d{i}": dupes.shingles(_prose(100 + i % 3, 400) + f" copy {i}") for i in range(9)}
+
+    fast = {(a, b) for a, b, _ in dupes.within(prints, 0.8)}
+    keys = list(prints)
+    slow = {
+        (a, b)
+        for i, a in enumerate(keys)
+        for b in keys[i + 1 :]
+        if dupes.overlap(len(set(prints[a]) & set(prints[b])), len(prints[a]), len(prints[b]))
+        >= 0.8
+    }
+
+    assert fast == slow and len(fast) == 9, "three groups of three"
+
+
+async def test_ingest_compares_the_pass_off_the_event_loop(
+    settings: Settings, library: Library, monkeypatch
+) -> None:
+    import threading
+
+    from sortyourpaperya import ingest
+
+    seen: list[int] = []
+    real = ingest._within_pass
+
+    def spy(*args):
+        seen.append(threading.get_ident())
+        return real(*args)
+
+    monkeypatch.setattr(ingest, "_within_pass", spy)
+    write_pdf(settings.input_dir / "one.pdf", _prose(110))
+
+    await ingest_folder(settings, FakeLlmClient(), library, mode=FilingMode.PREVIEW)
+
+    assert seen and seen[0] != threading.get_ident()
+
+
+def test_stopping_early_drops_the_files_still_queued(library: Library, monkeypatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    shutdowns: list[dict] = []
+
+    class Pool(ThreadPoolExecutor):
+        def shutdown(self, wait=True, *, cancel_futures=False):
+            shutdowns.append({"wait": wait, "cancel_futures": cancel_futures})
+            super().shutdown(wait=wait, cancel_futures=cancel_futures)
+
+    papers = [_filed(library, f"{i:012d}", _prose(120 + i, 100), f"P{i}") for i in range(4)]
+    monkeypatch.setattr(dupes, "POOL_FROM", 2)
+    monkeypatch.setattr(dupes, "ProcessPoolExecutor", Pool)
+
+    reading = dupes._read_all(papers, library.store_path)
+    next(reading)
+    reading.close()
+    list(dupes._read_all(papers, library.store_path))
+
+    assert shutdowns == [
+        {"wait": False, "cancel_futures": True},
+        {"wait": True, "cancel_futures": False},
+    ]
+
+
+def test_a_failed_save_is_not_retried_over_its_own_error(library: Library) -> None:
+    import pytest
+
+    papers = [_filed(library, f"{i:012d}", _prose(130 + i, 200), f"P{i}") for i in range(3)]
+    calls: list[int] = []
+
+    def save(taken):
+        calls.append(len(taken))
+        raise TimeoutError(f"lock held (call {len(calls)})")
+
+    with pytest.raises(TimeoutError, match="call 1"):
+        dupes.take_fingerprints(papers, library.store_path, lambda h: "", save=save, save_every=1)
+
+    assert calls == [1]
+
+
+def test_scan_text_is_asked_for_one_scan_at_a_time(library: Library, monkeypatch) -> None:
+    text = _prose(140)
+    scan = _filed(library, "aaaaaaaaaaaa", text, "Scan")
+    _filed(library, "bbbbbbbbbbbb", _prose(141), "Text layer")
+    monkeypatch.setattr(dupes, "fingerprint_file", lambda path: None if "aaaa" in str(path) else [1] * 30)
+    asked: list[str] = []
+
+    def banked(content_hash: str) -> str:
+        asked.append(content_hash)
+        return text
+
+    result = dupes.take_fingerprints(
+        library.db.all_papers(), library.store_path, banked
+    )
+
+    assert asked == [scan.content_hash]
+    assert dict(result.taken)[scan.content_hash] == dupes.shingles(text)
+
+
+async def test_a_failed_fingerprint_write_still_links_what_was_filed(
+    settings: Settings, library: Library, monkeypatch
+) -> None:
+    import duckdb
+
+    def fails(*args, **kwargs):
+        raise duckdb.IOException("disk full")
+
+    monkeypatch.setattr(library.db, "replace_fingerprints", fails)
+    write_pdf(settings.input_dir / "one.pdf", _prose(150))
+
+    report = await ingest_folder(settings, FakeLlmClient(), library, mode=FilingMode.MOVE)
+
+    (filed,) = report.filed
+    assert library.db.get(filed.file_id) is not None
+    assert filed.link_path.is_symlink(), "phase 7 ran"
+
+
+def test_dedupe_points_citations_of_the_dropped_copy_at_the_kept_one(
+    library: Library, monkeypatch
+) -> None:
+    from sortyourpaperya import bib as bibs
+    from sortyourpaperya import cli
+
+    text = _prose(160)
+    keep = _filed(library, "aaaaaaaaaaaa", text, "Keep")
+    drop = _filed(library, "bbbbbbbbbbbb", text + " stamp", "Drop")
+    one = bibs.create(library.root, "thesis")
+    one.add(bibs.source_from_paper(drop, {}))
+    one.save()
+    both = bibs.create(library.root, "review")
+    both.add(bibs.source_from_paper(keep, {}))
+    both.add(bibs.source_from_paper(drop, {}))
+    both.save()
+    root = library.root
+    library.close()
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+
+    result = _invoke(root, "dedupe", input="1\n")
+
+    assert result.exit_code == 0, result.output
+    cited = bibs.citations(root)
+    assert "bbbbbbbbbbbb" not in cited
+    assert {c.bib_slug for c in cited["aaaaaaaaaaaa"]} == {"thesis", "review"}
+    review = next(b for b in bibs.all_bibs(root) if b.slug == "review")
+    assert len(review.sources) == 2, "the dropped copy's key stays, as a hand entry"

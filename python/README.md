@@ -793,7 +793,9 @@ be wanted, and the watcher logs the same line.
 `dedupe` shows each pair side by side — category, size, when it was filed, its
 notes, and what cites it — and asks which to keep. The other is removed as
 `remove` would remove it, except that its notes are first moved beside the kept
-copy (renamed `<note>-from-<id>` if the name is taken). It is interactive only;
+copy (renamed `<note>-from-<id>` if the name is taken), and a bibliography citing
+it is pointed at the kept copy under the same key — or, if it already cites the
+kept copy, keeps the old key as a hand entry. It is interactive only;
 a script reads `dupes --json` and runs `remove <id> --yes` on what it decides.
 
 A scan has no text of its own; its fingerprint comes from what the model read

@@ -203,15 +203,16 @@ class Backfill:
 def take_fingerprints(
     papers: Sequence[Paper],
     store_path: Callable[[Paper], Path],
-    banked: dict[str, str],
+    banked: Callable[[str], str],
     progress: Callable[[int, int, str], None] | None = None,
     save: Callable[[list[tuple[str, list[int]]]], None] | None = None,
     save_every: int = 50,
 ) -> Backfill:
     """Fingerprint each of `papers`, one per content hash. Reads files; no database.
 
-    `banked` is what the model read off a scan's pages at ingest, by content
-    hash: a scan's only text. `save`, if given, is handed what has been taken
+    `banked` gives what the model read off a scan's pages at ingest, for one
+    content hash: a scan's only text. It is asked only for the scans, one at a
+    time, so a library of them never asks for all their pages in one reply. `save`, if given, is handed what has been taken
     every `save_every` documents and once more at the end -- also when reading
     is cut short -- so a first run that fails late keeps what it read.
     """
@@ -226,12 +227,20 @@ def take_fingerprints(
             result.skipped.append((paper.file_id, "missing from the store"))
 
     saved = 0
+    save_failed = False
 
     def flush() -> None:
-        nonlocal saved
-        if save is not None and len(result.taken) > saved:
+        # After a failed save, saving again on the way out would only fail the
+        # same way and bury the first error under the second.
+        nonlocal saved, save_failed
+        if save is None or save_failed or len(result.taken) <= saved:
+            return
+        try:
             save(result.taken[saved:])
-            saved = len(result.taken)
+        except BaseException:
+            save_failed = True
+            raise
+        saved = len(result.taken)
 
     try:
         for done, (paper, (outcome, value)) in enumerate(
@@ -247,7 +256,7 @@ def take_fingerprints(
             # content hash and so a new fingerprint.
             prints = [] if outcome == BROKEN else value
             if prints is None:
-                text = banked.get(paper.content_hash, "")
+                text = banked(paper.content_hash) or ""
                 if not text.strip():
                     result.skipped.append(
                         (paper.file_id, "a scan whose pages have not been read")
@@ -299,9 +308,11 @@ def _read_all(papers: Sequence[Paper], store_path: Callable[[Paper], Path]):
     # A worker starts with logging as Python leaves it, so pypdf's notes about
     # files it recovered from -- quieted in this process -- would print again.
     quiet = logging.getLogger("pypdf").getEffectiveLevel()
-    with ProcessPoolExecutor(
+    pool = ProcessPoolExecutor(
         max_workers=workers, initializer=_quiet_pypdf, initargs=(quiet,)
-    ) as pool:
+    )
+    finished = False
+    try:
         futures = {pool.submit(_read_one, store_path(p)): p for p in papers}
         for future in as_completed(futures):
             try:
@@ -312,6 +323,43 @@ def _read_all(papers: Sequence[Paper], store_path: Callable[[Paper], Path]):
                 # None of them is known to be broken, so all are tried again.
                 outcome = (TRANSIENT, f"reading stopped: {type(err).__name__}")
             yield futures[future], outcome
+        finished = True
+    finally:
+        # Stopped early -- ctrl-c, or the caller gave up -- the files still
+        # queued are dropped rather than read for nobody; only those already
+        # being read finish.
+        pool.shutdown(wait=finished, cancel_futures=not finished)
+
+
+def within(
+    prints: dict[str, list[int]], threshold: float, common_in: int = COMMON_IN
+) -> list[tuple[str, str, float]]:
+    """Pairs among `prints` overlapping by `threshold` or more, as `(a, b, overlap)`.
+
+    Through an index from run to the documents holding it, as the database does
+    it, so the work follows what is shared rather than every pair: a first pass
+    of thousands of documents is otherwise millions of set intersections. A run
+    held by more than `common_in` of them is boilerplate and is not counted.
+    """
+    order = {key: i for i, key in enumerate(prints)}
+    holders: dict[int, list[str]] = {}
+    for key, found in prints.items():
+        for shingle in set(found):
+            holders.setdefault(shingle, []).append(key)
+    shared: dict[tuple[str, str], int] = {}
+    for keys in holders.values():
+        if len(keys) < 2 or len(keys) > common_in:
+            continue
+        for i, a in enumerate(keys):
+            for b in keys[i + 1 :]:
+                pair = (a, b) if order[a] < order[b] else (b, a)
+                shared[pair] = shared.get(pair, 0) + 1
+    out = []
+    for (a, b), count in shared.items():
+        score = overlap(count, len(prints[a]), len(prints[b]))
+        if score >= threshold:
+            out.append((a, b, score))
+    return sorted(out, key=lambda t: (order[t[0]], order[t[1]]))
 
 
 def batches(
