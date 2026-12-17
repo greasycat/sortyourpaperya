@@ -205,11 +205,15 @@ def take_fingerprints(
     store_path: Callable[[Paper], Path],
     banked: dict[str, str],
     progress: Callable[[int, int, str], None] | None = None,
+    save: Callable[[list[tuple[str, list[int]]]], None] | None = None,
+    save_every: int = 50,
 ) -> Backfill:
     """Fingerprint each of `papers`, one per content hash. Reads files; no database.
 
     `banked` is what the model read off a scan's pages at ingest, by content
-    hash: a scan's only text.
+    hash: a scan's only text. `save`, if given, is handed what has been taken
+    every `save_every` documents and once more at the end -- also when reading
+    is cut short -- so a first run that fails late keeps what it read.
     """
     result = Backfill()
     seen: set[str] = set()
@@ -221,27 +225,42 @@ def take_fingerprints(
         else:
             result.skipped.append((paper.file_id, "missing from the store"))
 
-    for done, (paper, (outcome, value)) in enumerate(
-        _read_all(present, store_path), start=1
-    ):
-        if progress is not None:
-            progress(done, len(present), (paper.title or paper.file_id)[:48])
-        if outcome == TRANSIENT:
-            result.skipped.append((paper.file_id, value))
-            continue
-        # A file that will not parse is recorded as having no words: it will not
-        # start parsing until its bytes change, which gives it a new content hash
-        # and so a new fingerprint.
-        prints = [] if outcome == BROKEN else value
-        if prints is None:
-            text = banked.get(paper.content_hash, "")
-            if not text.strip():
-                result.skipped.append((paper.file_id, "a scan whose pages have not been read"))
+    saved = 0
+
+    def flush() -> None:
+        nonlocal saved
+        if save is not None and len(result.taken) > saved:
+            save(result.taken[saved:])
+            saved = len(result.taken)
+
+    try:
+        for done, (paper, (outcome, value)) in enumerate(
+            _read_all(present, store_path), start=1
+        ):
+            if progress is not None:
+                progress(done, len(present), (paper.title or paper.file_id)[:48])
+            if outcome == TRANSIENT:
+                result.skipped.append((paper.file_id, value))
                 continue
-            prints = shingles(text)
-        if not prints:
-            result.empty += 1
-        result.taken.append((paper.content_hash, prints))
+            # A file that will not parse is recorded as having no words: it will
+            # not start parsing until its bytes change, which gives it a new
+            # content hash and so a new fingerprint.
+            prints = [] if outcome == BROKEN else value
+            if prints is None:
+                text = banked.get(paper.content_hash, "")
+                if not text.strip():
+                    result.skipped.append(
+                        (paper.file_id, "a scan whose pages have not been read")
+                    )
+                    continue
+                prints = shingles(text)
+            if not prints:
+                result.empty += 1
+            result.taken.append((paper.content_hash, prints))
+            if len(result.taken) - saved >= save_every:
+                flush()
+    finally:
+        flush()
     return result
 
 
@@ -285,7 +304,14 @@ def _read_all(papers: Sequence[Paper], store_path: Callable[[Paper], Path]):
     ) as pool:
         futures = {pool.submit(_read_one, store_path(p)): p for p in papers}
         for future in as_completed(futures):
-            yield futures[future], future.result()
+            try:
+                outcome = future.result()
+            except Exception as err:
+                # A worker killed mid-read (out of memory on one huge file)
+                # breaks the pool, and every file still queued fails with it.
+                # None of them is known to be broken, so all are tried again.
+                outcome = (TRANSIENT, f"reading stopped: {type(err).__name__}")
+            yield futures[future], outcome
 
 
 def batches(

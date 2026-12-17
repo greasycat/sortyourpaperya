@@ -150,9 +150,10 @@ async def ingest_folder(
     hashes = {paper.file_id: digest for paper, digest in prepared}
 
     # Phase 3b -- the same words in another file. Fingerprinting reads the whole
-    # document, so it happens here with no database held; the comparison is one
-    # short read.
-    prints = _fingerprint(prepared)
+    # document, so it happens here with no database held and off the event
+    # loop, which keeps answering the watcher's socket meanwhile; the
+    # comparison is one short read.
+    prints = await asyncio.to_thread(_fingerprint, prepared)
     report.similar = _resemblances(library, prepared, prints)
     library.release()
 

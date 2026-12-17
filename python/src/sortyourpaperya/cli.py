@@ -1586,16 +1586,17 @@ def _overlapping_pairs(root: Path, min_percent: float) -> tuple[list[dupes.Pair]
             ).items()
         }
 
+    def save(taken: list[tuple[str, list[int]]]) -> None:
+        with _writing(root) as library:
+            for batch in dupes.batches(taken):
+                library.db.replace_fingerprints(batch, dupes.FINGERPRINT_VERSION)
+
     backfill = dupes.Backfill()
     if todo:
         with _index_bar("fingerprinting") as show:
             backfill = dupes.take_fingerprints(
-                todo, lambda paper: paths[paper.file_id], banked, show
+                todo, lambda paper: paths[paper.file_id], banked, show, save=save
             )
-    if backfill.taken:
-        with _writing(root) as library:
-            for batch in dupes.batches(backfill.taken):
-                library.db.replace_fingerprints(batch, dupes.FINGERPRINT_VERSION)
 
     with _reading(root) as library:
         rows = library.db.similar_pairs(
@@ -1747,9 +1748,21 @@ def dedupe(
             kept_pairs += 1
             continue
         keep, drop = (pair.a, pair.b) if answer == "1" else (pair.b, pair.a)
-        with _writing(root) as library:
-            moved = _move_notes(library, drop, keep)
-            library.remove(drop.file_id)
+        try:
+            with _writing(root) as library:
+                # The list was read before the first prompt; another shell may
+                # have removed either copy since. Check before moving anything.
+                if library.db.get(drop.file_id) is None or library.db.get(keep.file_id) is None:
+                    typer.echo("one of these is no longer in the library; skipped")
+                    gone.update(
+                        p.file_id for p in (drop, keep) if library.db.get(p.file_id) is None
+                    )
+                    continue
+                moved = _move_notes(library, drop, keep)
+                library.remove(drop.file_id)
+        except (LibraryError, OSError) as err:
+            typer.echo(f"error: could not remove {drop.file_id}: {err}", err=True)
+            continue
         gone.add(drop.file_id)
         removed += 1
         typer.echo(
@@ -1789,8 +1802,13 @@ def _move_notes(library, source: Paper, target: Paper) -> list[Path]:
     destination = library.document_dir(target)
     for note in library.notes(source):
         landing = destination / note.name
-        if landing.exists():
-            landing = destination / f"{note.stem}-from-{source.file_id}{note.suffix}"
+        tries = 1
+        while landing.exists():
+            # Never over another note: a second dedupe into the same copy, or a
+            # run stopped part-way, can leave the first fallback name taken.
+            extra = f"-{tries}" if tries > 1 else ""
+            landing = destination / f"{note.stem}-from-{source.file_id}{extra}{note.suffix}"
+            tries += 1
         shutil.move(str(note), str(landing))
         moved.append(landing)
     return moved

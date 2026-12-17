@@ -287,3 +287,114 @@ def test_many_documents_are_read_across_processes_with_the_same_result(
 
     assert sorted(pooled.taken) == sorted(in_place.taken)
     assert len(pooled.taken) == 5 and pooled.empty == 1, "a broken file is recorded empty"
+
+
+def test_moving_notes_never_lands_on_a_note_already_there(library: Library) -> None:
+    from sortyourpaperya.cli import _move_notes
+
+    keep = _filed(library, "aaaaaaaaaaaa", _prose(60), "Keep")
+    drop = _filed(library, "bbbbbbbbbbbb", _prose(61), "Drop")
+    folder = library.document_dir(keep)
+    (folder / "notes.md").write_text("mine", encoding="utf-8")
+    # Left by an earlier dedupe into the same copy, or one stopped part-way.
+    (folder / "notes-from-bbbbbbbbbbbb.md").write_text("earlier", encoding="utf-8")
+    (library.document_dir(drop) / "notes.md").write_text("theirs", encoding="utf-8")
+
+    (landing,) = _move_notes(library, drop, keep)
+
+    assert (folder / "notes-from-bbbbbbbbbbbb.md").read_text() == "earlier"
+    assert landing.read_text() == "theirs"
+    assert landing.name == "notes-from-bbbbbbbbbbbb-2.md"
+
+
+def test_dedupe_skips_a_pair_whose_copy_was_removed_meanwhile(
+    library: Library, monkeypatch
+) -> None:
+    from sortyourpaperya import cli
+
+    text = _prose(62)
+    keep = _filed(library, "aaaaaaaaaaaa", text, "Keep")
+    _filed(library, "bbbbbbbbbbbb", text + " stamp", "Drop")
+    (library.document_dir(keep) / "notes.md").write_text("mine", encoding="utf-8")
+    root = library.root
+    library.close()
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+
+    def prompt(*args, **kwargs):
+        # Another shell removes the copy while the question is on screen.
+        with Library(root) as other:
+            other.remove("bbbbbbbbbbbb")
+        return "1"
+
+    monkeypatch.setattr(cli.typer, "prompt", prompt)
+
+    result = _invoke(root, "dedupe")
+
+    assert result.exit_code == 0, result.output
+    assert "no longer in the library; skipped" in result.stdout
+    assert "removed 0" in result.stdout
+    with Library(root) as after:
+        assert after.db.get("aaaaaaaaaaaa") is not None
+
+
+def test_a_worker_that_dies_leaves_its_files_to_try_again(library: Library, monkeypatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    papers = [_filed(library, f"{i:012d}", _prose(70 + i, 200), f"P{i}") for i in range(3)]
+
+    def dies(path):
+        raise RuntimeError("worker killed")
+
+    monkeypatch.setattr(dupes, "POOL_FROM", 2)
+    monkeypatch.setattr(dupes, "ProcessPoolExecutor", ThreadPoolExecutor)
+    monkeypatch.setattr(dupes, "_read_one", dies)
+
+    result = dupes.take_fingerprints(papers, library.store_path, {})
+
+    assert result.taken == []
+    assert len(result.skipped) == 3 and all("RuntimeError" in why for _, why in result.skipped)
+
+
+def test_fingerprints_taken_before_an_interruption_are_saved(library: Library, monkeypatch) -> None:
+    import pytest
+
+    papers = [_filed(library, f"{i:012d}", _prose(80 + i, 200), f"P{i}") for i in range(5)]
+    real = dupes._read_all
+
+    def interrupted(present, store_path):
+        for done, item in enumerate(real(present, store_path)):
+            if done == 3:
+                raise KeyboardInterrupt
+            yield item
+
+    monkeypatch.setattr(dupes, "_read_all", interrupted)
+    saved: list[list] = []
+
+    with pytest.raises(KeyboardInterrupt):
+        dupes.take_fingerprints(
+            papers, library.store_path, {}, save=saved.append, save_every=2
+        )
+
+    assert [len(chunk) for chunk in saved] == [2, 1], "every 2, then the rest on the way out"
+
+
+async def test_ingest_fingerprints_off_the_event_loop(
+    settings: Settings, library: Library, monkeypatch
+) -> None:
+    import threading
+
+    from sortyourpaperya import ingest
+
+    seen: list[int] = []
+    real = ingest._fingerprint
+
+    def spy(prepared):
+        seen.append(threading.get_ident())
+        return real(prepared)
+
+    monkeypatch.setattr(ingest, "_fingerprint", spy)
+    write_pdf(settings.input_dir / "one.pdf", _prose(90))
+
+    await ingest_folder(settings, FakeLlmClient(), library, mode=FilingMode.PREVIEW)
+
+    assert seen and seen[0] != threading.get_ident()
