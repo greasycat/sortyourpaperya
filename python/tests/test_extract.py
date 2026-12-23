@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from conftest import write_pdf, write_scanned_pdf
 
-from sortyourpaperya.extract import ExtractionError, extract_paper_text
+from sortyourpaperya.extract import ExtractionError, extract_paper_text, read_document
 
 
 def test_extracts_the_text_layer(tmp_path: Path) -> None:
@@ -113,3 +113,22 @@ def test_reading_keeps_the_lines_the_page_has(tmp_path: Path) -> None:
 
     assert "\n" in read_document(path).text
     assert "\n" not in extract_paper_text(path, "id1", page_cutoff=2).text
+
+
+@pytest.mark.parametrize(
+    ("extracted", "expected"),
+    [
+        ("coefficient \ud835 here", "coefficient \ufffd here"),
+        ("coefficient \ud835\udefc here", "coefficient \U0001d6fc here"),
+    ],
+    ids=["a lone half is replaced", "two halves are joined"],
+)
+def test_surrogates_from_a_broken_font_come_out_encodable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extracted: str, expected: str
+) -> None:
+    path = write_pdf(tmp_path / "a.pdf", "ignored")
+    monkeypatch.setattr("pypdf.PageObject.extract_text", lambda self: extracted)
+
+    assert read_document(path).text == expected
+    assert extract_paper_text(path, "id1", page_cutoff=1).text == expected
+    expected.encode("utf-8")

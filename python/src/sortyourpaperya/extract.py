@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader
 
 _WHITESPACE = re.compile(r"\s+")
 _TRAILING_SPACE = re.compile(r"[ \t]+$", re.MULTILINE)
@@ -90,7 +90,7 @@ def read_document(path: Path, first: int = 1, last: int | None = None) -> Docume
         reader = PdfReader(str(path))
         total = len(reader.pages)
         end = total if last is None else min(last, total)
-        chunks = [page.extract_text() or "" for page in reader.pages[first - 1 : end]]
+        chunks = [_page_text(page) for page in reader.pages[first - 1 : end]]
     except ExtractionError:
         raise
     except Exception as err:  # pypdf raises a wide range of parse errors
@@ -105,6 +105,18 @@ def read_document(path: Path, first: int = 1, last: int | None = None) -> Docume
         first_page=first,
         total_pages=total,
     )
+
+
+def _page_text(page: PageObject) -> str:
+    """One page's text, as something that can be encoded.
+
+    A font with a broken character map -- usually a maths one -- makes pypdf
+    return half of a UTF-16 surrogate pair. Python holds that in a string, but it
+    has no UTF-8, so the first request, hash, or database write to meet it raises.
+    Two halves that belong together are joined; a lone one becomes U+FFFD.
+    """
+    text = page.extract_text() or ""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
 def _tidy(text: str) -> str:
@@ -127,7 +139,7 @@ def extract_paper_text(path: Path, file_id: str, page_cutoff: int) -> PaperText:
     try:
         reader = PdfReader(str(path))
         pages = reader.pages[:page_cutoff]
-        chunks = [page.extract_text() or "" for page in pages]
+        chunks = [_page_text(page) for page in pages]
     except ExtractionError:
         raise
     except Exception as err:  # pypdf raises a wide range of parse errors
