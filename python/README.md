@@ -398,6 +398,46 @@ says so, and says that `sortyourpaperya ingest` is what reads one.
 
 Only what the text layer holds. OCR and figures are not done here.
 
+## Reading with an agent
+
+```bash
+sortyourpaperya reader <id>               # opens in the browser; ctrl-c to stop
+sortyourpaperya reader <id> --agent agy   # claude (the default), agy, or pi
+sortyourpaperya reader <id> --no-browser  # print the address instead
+```
+
+Shows the PDF with a panel beside it. Select a passage, type a question, and the
+answer streams in. With nothing selected the question is about the page on
+screen. A page cited in an answer is a link to it.
+
+**Each run keeps its own note**, `reading-<date>-<time>.md`, in the document's
+folder: the passage, its page, the question, and the answer. It is started by
+the first answer, so opening a document only to read it leaves nothing behind.
+Earlier runs can be read back from the menu above the panel. They are ordinary
+notes, so they are backed up, found by `search`, and deleted with the document —
+and once there are several, `sortyourpaperya note <id>` asks which you mean.
+
+An answer that fails or is stopped is not kept. Closing the tab is not stopping:
+the answer is finished and saved as long as the command is still running.
+
+The question goes to a coding agent's own command line, on whatever account it
+is signed in to. That is not the OpenAI key this tool uses, and **`budget` does
+not count it**. `SYP_READER_AGENT` sets which agent, and `SYP_READER_MODEL` a
+model for it (`--model` for one run). One that is not installed is an error, not
+a reason to use another.
+
+Sent with each question: the passage, everything asked earlier in the run, and
+the document's text. A paper goes whole; past 120,000 characters it is the pages
+around the passage, so a question about chapter two asked from chapter nine is
+better asked from chapter two. A scan has no text to select, and is answered
+from the reading ingest made of its first pages, if there is one.
+
+**The agent gets no tools.** A PDF can carry text addressed to an agent, and one
+that could read files or run commands would be acting on it as you. It also
+means the agent cannot search the rest of the library. The page is served on
+`127.0.0.1` only, needs the token in the address, and loads nothing from the
+network.
+
 ## Notes
 
 ```bash
@@ -877,6 +917,7 @@ sortyourpaperya sql "SELECT ..."                  # the database directly, readi
 sortyourpaperya retag <id> "Systems/Databases"    # ask the model, taking that as your suggestion
 sortyourpaperya retag <id> "Systems/Databases" --exact   # ...or write it as typed, asking nothing
 sortyourpaperya note kahn                         # id or words: any command taking a document
+sortyourpaperya reader <id>                       # read it in the browser and ask an agent about it
 sortyourpaperya note <id>                         # open this document's notes ($EDITOR)
 sortyourpaperya note <id> reading-log             # ...a note by name; .md unless you say .json
 sortyourpaperya note <id> --path                  # ...or just say where they are
@@ -1087,7 +1128,7 @@ Without `--input` the current directory is watched, and the library defaults to
 Settings resolve CLI > environment > defaults, reusing the Rust pipeline's
 `SYP_*` names so a folder set up for one reads the same to the other:
 `SYP_INPUT`, `SYP_OUTPUT`, `SYP_RECURSIVE`, `SYP_MAX_FILE_SIZE_MB`,
-`SYP_PAGE_CUTOFF`, `SYP_KEYWORD_BATCH_SIZE`, `SYP_LLM_MODEL`.
+`SYP_PAGE_CUTOFF`, `SYP_KEYWORD_BATCH_SIZE`, `SYP_LLM_MODEL`, `SYP_READER_AGENT`, `SYP_READER_MODEL`.
 
 What it may spend, and how hard it tries:
 `SYP_MAX_REQUESTS_PER_DAY`, `SYP_MAX_TOKENS_PER_DAY`, `SYP_LLM_MAX_RETRIES`,

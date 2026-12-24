@@ -830,6 +830,98 @@ def _pages(text: str | None) -> tuple[int, int | None]:
 
 
 @app.command()
+def reader(
+    file_id: str = typer.Argument(..., help="Document id, or words from its title, authors, or keywords."),
+    agent: str = typer.Option(
+        None, "--agent", help="Who answers: claude, agy, or pi. Default: SYP_READER_AGENT, or claude."
+    ),
+    model: str = typer.Option(
+        None, "--model", help="A model the agent knows. Default: SYP_READER_MODEL, or its own."
+    ),
+    port: int = typer.Option(0, "--port", help="Port to serve on. Default: any free one."),
+    no_browser: bool = typer.Option(
+        False, "--no-browser", help="Print the address instead of opening it."
+    ),
+    library_dir: Path = typer.Option(None, "--library", "-o", help="Library folder."),
+) -> None:
+    """Read a document in the browser, and ask an agent about it.
+
+    Select a passage and ask. The question goes to a coding agent's own CLI, on
+    whatever account it is signed in to, with the passage, the document's text,
+    and what was asked before in the same session. The agent gets no tools.
+
+    Each run keeps its questions and answers in the document's folder, as a note
+    called `reading-<date>-<time>.md`. Nothing is written until the first answer.
+
+    Serves on this machine only, until ctrl-c.
+    """
+    import socket
+    import webbrowser
+
+    import uvicorn
+
+    from .agents import AgentError, resolve_agent
+    from .reader import Reader
+
+    settings = _settings(None, library_dir)
+    try:
+        answering = resolve_agent(agent)
+    except AgentError as err:
+        typer.echo(f"error: {err}", err=True)
+        raise typer.Exit(code=2) from err
+
+    with _reading(settings.output_dir) as library:
+        paper = _resolve(library, file_id)
+        path = library.store_path(paper)
+        banked = library.db.model_answers([paper.content_hash], max_age_ms=None).get(
+            paper.content_hash
+        )
+    if not path.is_file():
+        typer.echo(f"error: {paper.store_name} is missing from the store", err=True)
+        raise typer.Exit(code=1)
+    try:
+        document = extract.read_document(path)
+    except ExtractionError as err:
+        typer.echo(f"error: {err}", err=True)
+        raise typer.Exit(code=1) from err
+
+    # `SYP_READER_MODEL` names a model of the agent `SYP_READER_AGENT` names, so
+    # it is not carried over to a different one picked for this run.
+    if model is None and agent in (None, os.environ.get("SYP_READER_AGENT")):
+        model = os.environ.get("SYP_READER_MODEL") or None
+    serving = Reader(
+        paper,
+        path,
+        document.pages,
+        answering,
+        model=model,
+        scanned_reading=((banked.page_text or "") if banked else "").strip(),
+    )
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        listener.bind(("127.0.0.1", port))
+        # Before the browser is pointed at it, so the page cannot arrive first.
+        listener.listen()
+    except (OSError, OverflowError) as err:
+        typer.echo(f"error: cannot serve on port {port}: {err}", err=True)
+        raise typer.Exit(code=1) from err
+    address = f"http://127.0.0.1:{listener.getsockname()[1]}/#{serving.token}"
+
+    typer.echo(f"{_label(paper)}\n{address}\nanswered by {answering.name}; ctrl-c to stop")
+    if not no_browser:
+        webbrowser.open(address)
+    server = uvicorn.Server(
+        uvicorn.Config(serving.app(), log_level="warning", timeout_graceful_shutdown=1)
+    )
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run(sockets=[listener])
+    if serving.session.path:
+        typer.echo(serving.session.path)
+
+
+@app.command()
 def note(
     file_id: str = typer.Argument(..., help="Document id, or words from its title, authors, or keywords."),
     name: str = typer.Argument(
