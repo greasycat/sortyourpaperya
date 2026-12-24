@@ -444,6 +444,21 @@ def test_wiring_links_the_skill_where_the_agent_looks(home: Path, tmp_path: Path
     assert (link / "SKILL.md").is_file()
 
 
+def test_every_skill_is_linked_and_taken_back_off(home: Path, tmp_path: Path) -> None:
+    """One added to `skills/` and not to the script would never be found."""
+    (home / ".claude").mkdir()
+    env = _wired(home, tmp_path)
+    shipped = {path.name for path in (PROJECT / "python" / "skills").iterdir()}
+
+    _run(WIRE, "wire", env=env)
+    links = home / ".claude" / "skills"
+    assert {path.name for path in links.iterdir()} == shipped
+    assert all((links / name / "SKILL.md").is_file() for name in shipped)
+
+    _run(WIRE, "unwire", env=env)
+    assert not list(links.iterdir())
+
+
 def test_no_skills_directory_is_invented_for_an_agent_that_is_not_there(
     home: Path, tmp_path: Path
 ) -> None:

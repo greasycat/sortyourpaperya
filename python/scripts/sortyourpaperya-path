@@ -34,12 +34,11 @@ LOCK_FILE="$PROJECT_DIR/requirements.lock"
 # a script, a supervisor, an agent — can reach it too.
 COMMANDS="sortyourpaperya sypy"
 
-# The agent skill, and where an agent looks for one. Claude Code reads
+# The agent skills, and where an agent looks for them. Claude Code reads
 # ~/.claude/skills; SORTYOURPAPERYA_SKILLS_DIR says so for anything else.
-SKILL_NAME="sortyourpaperya"
-SKILL_SOURCE="$PROJECT_DIR/skills/$SKILL_NAME"
+SKILLS="sortyourpaperya syp-selection"
+SKILLS_SOURCE="$PROJECT_DIR/skills"
 SKILLS_DIR="${SORTYOURPAPERYA_SKILLS_DIR:-$HOME/.claude/skills}"
-SKILL_LINK="$SKILLS_DIR/$SKILL_NAME"
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 note() { printf '%s\n' "$1"; }
@@ -58,8 +57,8 @@ links_into_venv() {
 # The same question for the skill: a symlink this script made, rather than a
 # skill of the same name someone else wrote.
 skill_is_ours() {
-  [ -L "$SKILL_LINK" ] || return 1
-  [ "$(readlink "$SKILL_LINK")" = "$SKILL_SOURCE" ]
+  [ -L "$SKILLS_DIR/$1" ] || return 1
+  [ "$(readlink "$SKILLS_DIR/$1")" = "$SKILLS_SOURCE/$1" ]
 }
 
 on_path() {
@@ -69,40 +68,45 @@ on_path() {
   esac
 }
 
-link_skill() {
-  [ -d "$SKILL_SOURCE" ] || return 0
-
+link_skills() {
   # Only into a skills directory whose parent already exists. An agent that is
   # not installed has no skills directory, and inventing its config folder
   # leaves litter on a machine that will never read it. SORTYOURPAPERYA_SKILLS_DIR is how
   # anything else says where to look, and is taken at its word.
   if [ -z "${SORTYOURPAPERYA_SKILLS_DIR:-}" ] && [ ! -d "$HOME/.claude" ]; then
-    note "no $HOME/.claude, so the agent skill was not linked"
+    note "no $HOME/.claude, so the agent skills were not linked"
     note "  set SORTYOURPAPERYA_SKILLS_DIR to where your agent looks for skills"
     return 0
   fi
 
-  # A warning rather than a refusal: the command is installed by now, and a
-  # skill of the same name someone else wrote is theirs to keep.
-  if { [ -e "$SKILL_LINK" ] || [ -L "$SKILL_LINK" ]; } && ! skill_is_ours; then
-    note "warning: $SKILL_LINK was not created by this script; leaving it alone"
-    return 0
-  fi
-
   mkdir -p "$SKILLS_DIR"
-  rm -f "$SKILL_LINK"
-  ln -s "$SKILL_SOURCE" "$SKILL_LINK"
-  note "linked $SKILL_LINK -> $SKILL_SOURCE"
+  local skill link
+  for skill in $SKILLS; do
+    link="$SKILLS_DIR/$skill"
+    # A warning rather than a refusal: the command is installed by now, and a
+    # skill of the same name someone else wrote is theirs to keep.
+    if { [ -e "$link" ] || [ -L "$link" ]; } && ! skill_is_ours "$skill"; then
+      note "warning: $link was not created by this script; leaving it alone"
+      continue
+    fi
+    rm -f "$link"
+    ln -s "$SKILLS_SOURCE/$skill" "$link"
+    note "linked $link -> $SKILLS_SOURCE/$skill"
+  done
 }
 
-unlink_skill() {
-  { [ -e "$SKILL_LINK" ] || [ -L "$SKILL_LINK" ]; } || return 0
-  if ! skill_is_ours; then
-    note "$SKILL_LINK was not created by this script; leaving it alone"
-    return 0
-  fi
-  rm -f "$SKILL_LINK"
-  note "unlinked $SKILL_LINK"
+unlink_skills() {
+  local skill link
+  for skill in $SKILLS; do
+    link="$SKILLS_DIR/$skill"
+    { [ -e "$link" ] || [ -L "$link" ]; } || continue
+    if ! skill_is_ours "$skill"; then
+      note "$link was not created by this script; leaving it alone"
+      continue
+    fi
+    rm -f "$link"
+    note "unlinked $link"
+  done
 }
 
 wire() {
@@ -154,7 +158,7 @@ wire() {
     note "wired $link -> $VENV_DIR/bin/$command"
   done
 
-  link_skill
+  link_skills
 
   # `install.sh` says this itself, and says it better: it knows which shell you
   # run and which file that shell reads. Saying it twice is just noise.
@@ -200,8 +204,8 @@ relock() {
 
 unwire() {
   # Before the command, because the check below refuses outright when the link
-  # is not ours — and the skill should still come off when it is.
-  unlink_skill
+  # is not ours — and the skills should still come off when they are.
+  unlink_skills
 
   # Each name on its own: a `sypy` someone else wrote is theirs to keep, and
   # refusing over it should not strand our own `sortyourpaperya` on PATH. The
@@ -236,7 +240,7 @@ case "${1:-}" in
     printf 'usage: %s {wire|unwire|relock}\n' "$(basename "$0")" >&2
     printf '\n  wire    install into %s, link %s into %s,\n' \
       "$VENV_DIR" "$COMMANDS" "$BIN_DIR" >&2
-    printf '          and link the agent skill into %s\n' "$SKILLS_DIR" >&2
+    printf '          and link the agent skills into %s\n' "$SKILLS_DIR" >&2
     printf '  unwire  remove the command and skill links\n' >&2
     printf '  relock  re-resolve dependencies and rewrite requirements.lock\n' >&2
     printf '\nOverride with SORTYOURPAPERYA_VENV_DIR / SORTYOURPAPERYA_BIN_DIR / SORTYOURPAPERYA_SKILLS_DIR.\n' >&2

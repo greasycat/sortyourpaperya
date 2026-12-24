@@ -1,0 +1,56 @@
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#e9e9e6, #1b1c1e);
+  --panel: light-dark(#ffffff, #26272a);
+  --text: light-dark(#1d1e20, #e6e6e3);
+  --muted: light-dark(#63656a, #a2a4a9);
+  --line: light-dark(#d5d5d1, #3b3d41);
+  --accent: light-dark(#1f5fbf, #8ab4f8);
+  --error: light-dark(#a4262c, #ff9a94);
+}
+/* Not on everything: pdf.js lays its text and links over the page counting the
+   page's border outside its width, and they land half a line off otherwise. */
+header, header *, footer, footer * { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column;
+  background: var(--ground); color: var(--text);
+  font: 15px/1.5 system-ui, sans-serif;
+}
+button, input { font: inherit; color: inherit; }
+button, input {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 5px; padding: 3px 10px;
+}
+button { cursor: pointer; }
+button:hover { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Not selectable: only the document is, and a drag can run off its edge. */
+header, footer { background: var(--panel); padding: 8px 14px; user-select: none; }
+header { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); }
+h1 {
+  flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tools { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+#page { width: 4.5em; }
+
+main { position: relative; flex: 1; min-height: 0; }
+/* pdf.js requires its container to be absolutely positioned. */
+#scroller { position: absolute; inset: 0; overflow: auto; }
+::highlight(passage) { background-color: rgb(255 200 0 / 0.4); }
+
+/* One height with or without a passage, so that selecting does not move the page. */
+footer { height: 62px; display: flex; align-items: center; gap: 14px; border-top: 1px solid var(--line); }
+footer p { margin: 0; }
+#empty { color: var(--muted); }
+#error { color: var(--error); }
+#passage { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+#passage button { flex: none; }
+#passage-text {
+  flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; font-size: 14px; line-height: 1.4;
+}
+@media (max-width: 600px) { header h1 { display: none; } }

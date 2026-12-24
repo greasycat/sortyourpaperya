@@ -903,3 +903,69 @@ def test_a_command_gone_before_the_path_reports_its_status(
     monkeypatch.setattr(pick.subprocess, "Popen", lambda cmd, **kw: Process())
     with pytest.raises(LibraryError, match=said):
         pick._spawn("whatever", "/some/path")
+
+
+# ---- the reader ------------------------------------------------------------
+
+
+def _reader_that(monkeypatch, body: str) -> list[list[str]]:
+    """Stand a script in for `sypy reader`, recording how it was asked for."""
+    asked: list[list[str]] = []
+    start = pick.subprocess.Popen
+
+    def popen(command, **kwargs):
+        asked.append(command)
+        return start([pick.sys.executable, "-c", body], **kwargs)
+
+    monkeypatch.setattr(pick.subprocess, "Popen", popen)
+    return asked
+
+
+def _filed(tmp_path: Path):
+    library = Library(tmp_path / "lib")
+    _, chosen = _fill(library)
+    for paper in chosen:
+        library.store_path(paper).write_text("pdf")
+    return library, chosen
+
+
+def test_the_reader_is_started_on_each_document_and_left_to_close_itself(
+    tmp_path: Path, monkeypatch
+) -> None:
+    library, chosen = _filed(tmp_path)
+    asked = _reader_that(monkeypatch, "print('T\\nhttp://127.0.0.1:1/#t', flush=True)")
+
+    outcome = pick.apply(pick.READER, library, chosen)
+
+    assert len(outcome.done) == 2 and not outcome.failed
+    assert [command[command.index("reader") + 1] for command in asked] == [
+        paper.file_id for paper in chosen
+    ]
+    assert all("--until-closed" in command for command in asked)
+
+
+def test_a_reader_that_does_not_start_says_why(tmp_path: Path, monkeypatch) -> None:
+    library, chosen = _filed(tmp_path)
+    _reader_that(monkeypatch, "import sys; sys.exit('error: could not read it')")
+
+    outcome = pick.apply(pick.READER, library, chosen[:1])
+
+    assert [why for _, why in outcome.failed] == ["could not read it"]
+
+
+def test_one_reader_opens_at_once_and_several_are_asked_about() -> None:
+    questions: list[str] = []
+
+    def go(papers) -> str:
+        return pick.act(
+            pick.READER,
+            papers,
+            ask=lambda question: questions.append(question) or False,
+            do=lambda op, papers, answer, category: "opened",
+        )
+
+    assert go([_paper("a", "One", "X")]) == "opened"
+    assert questions == []
+    assert go([_paper("a", "One", "X"), _paper("b", "Two", "X")]) == "reader cancelled"
+    assert "open 2 readers" in questions[0]
+    assert pick.READER.writes is False

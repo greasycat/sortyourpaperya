@@ -398,6 +398,69 @@ says so, and says that `sortyourpaperya ingest` is what reads one.
 
 Only what the text layer holds. OCR and figures are not done here.
 
+## Reading with an agent
+
+```bash
+sortyourpaperya reader <id>               # opens in the browser, and returns
+sortyourpaperya find "source traces" --reader  # search, choose, and open it
+sortyourpaperya reader <id> --no-browser  # print the address instead
+sortyourpaperya reader <id> --foreground  # serve from this terminal, until ctrl-c
+```
+
+Shows the PDF, to select passages in. The asking happens in the agent you
+already have open: whatever is selected in the page is what it is given when you
+say "this". There are two ways to connect one, and either is enough.
+
+**A skill**, for an agent that can run commands. `wire` links `syp-selection`
+into `~/.claude/skills`; in Claude Code, select a passage and then
+
+```
+/syp-selection why does this need the inverse?
+```
+
+Asking about "this passage" without the slash works too, once the agent reaches
+for the skill by itself.
+
+**MCP tools**, for an agent that has no shell, or if you prefer them:
+
+```bash
+claude mcp add --scope user sypy -- sypy mcp
+```
+
+They are `get_selection`, `read_pages`, and `save_answer`. Any MCP client takes
+the same command, `sypy mcp`, over stdio.
+
+Underneath both is a command, for anything else:
+
+```bash
+sypy selection           # the passage, its page, its document, how long ago
+sypy selection --json
+sypy selection --save <selection id> --question "..." < answer.md
+```
+
+The latest selection counts, in whichever open reader it was made. It outlasts
+the page, so a passage can be asked about after the tab is closed, and the ×
+in the page clears it. The bar at the foot of the page shows what an agent will
+be given.
+
+**Answers are kept** in the document's folder as `reading-<date>-<time>.md`, one
+note for each time the reader was opened, with the passage, page, question, and
+answer. The agent writes them, because the skill and the tools ask it to: tell
+it not to and it will not. They are ordinary notes, so they are backed up, found
+by `search`, and deleted with the document — and once there are several,
+`sortyourpaperya note <id>` asks which you mean.
+
+A scan has no text to select. The agent is your own and has whatever tools you
+gave it, so treat a PDF from a stranger as you would any other file you point it
+at.
+
+`v` in `sypy pick` opens the reader too, in the tree or after `z`. However it is
+started, **it runs in the background** and gives the terminal back once the page
+is up. It quits about 15 seconds after its page is closed, or after two minutes
+if the page was never opened. `--foreground` holds the terminal and serves until
+ctrl-c instead, even with no page open. The page is served on `127.0.0.1` only,
+needs the token in the address, and loads nothing from the network.
+
 ## Notes
 
 ```bash
@@ -877,6 +940,7 @@ sortyourpaperya sql "SELECT ..."                  # the database directly, readi
 sortyourpaperya retag <id> "Systems/Databases"    # ask the model, taking that as your suggestion
 sortyourpaperya retag <id> "Systems/Databases" --exact   # ...or write it as typed, asking nothing
 sortyourpaperya note kahn                         # id or words: any command taking a document
+sortyourpaperya reader <id>                       # read it in the browser, selecting passages for an agent
 sortyourpaperya note <id>                         # open this document's notes ($EDITOR)
 sortyourpaperya note <id> reading-log             # ...a note by name; .md unless you say .json
 sortyourpaperya note <id> --path                  # ...or just say where they are
@@ -1148,11 +1212,12 @@ opens a category and `h` closes it, and **space selects -- on a category,
 everything beneath it**, which is the point: twenty-two keystrokes become one.
 `q` or Escape leaves without doing anything.
 
-Five things can be done to what is selected:
+Six things can be done to what is selected:
 
 | Key | Does | Asks first |
 |-----|------|------------|
 | `o` | open each selected document in whatever the desktop uses for it | no |
+| `v` | open each selected document in [`reader`](#reading-with-an-agent), to select passages for an agent | only for more than one |
 | `O` | open with a command you type, the path piped in (`xargs -r zathura`); on a category, opens that branch's folder in `tree/` instead | the command |
 | `r` | ask the model where each one belongs, taking what you type as a suggestion | the suggestion, then the request count |
 | `R` | move everything selected to exactly the category you type | the category |
@@ -1194,7 +1259,7 @@ already knows what to do with a folder. The others act on the selection wherever
 the cursor happens to be, rather than opening the several hundred documents
 beneath a branch nobody asked for.
 
-`z` swaps the tree for `fzf` when it is installed: the same four operations
+`z` swaps the tree for `fzf` when it is installed: the same operations
 over a flat list you type at rather than walk, which is what you want when you
 know the document's name and not its shelf -- the year, the authors, the
 category and the title are all on the line, so `knuth 84` finds it. Tab selects

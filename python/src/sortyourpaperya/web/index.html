@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sypy reader</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/web/vendor/pdfjs/pdf_viewer.css">
+<link rel="stylesheet" href="/web/reader.css">
+<script src="/web/reader.js" type="module"></script>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <div class="tools">
+    <label>Page <input id="page" type="number" min="1" value="1"></label>
+    <span>of <span id="pages">?</span></span>
+    <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+    <button id="zoom-fit" type="button">Fit</button>
+    <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+  </div>
+</header>
+<main>
+  <div id="scroller" tabindex="0"><div id="viewer" class="pdfViewer"></div></div>
+</main>
+<footer aria-live="polite">
+  <p id="error" role="alert" hidden></p>
+  <p id="empty">Select a passage, then ask your agent about it. In Claude Code: <code>/syp-selection what does this mean?</code></p>
+  <div id="passage" hidden>
+    <button id="passage-page" type="button" title="Go to the page"></button>
+    <p id="passage-text"></p>
+    <button id="passage-clear" type="button" aria-label="Clear the selection">×</button>
+  </div>
+</footer>
+</body>
+</html>

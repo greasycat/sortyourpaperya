@@ -830,6 +830,151 @@ def _pages(text: str | None) -> tuple[int, int | None]:
 
 
 @app.command()
+def reader(
+    file_id: str = typer.Argument(..., help="Document id, or words from its title, authors, or keywords."),
+    port: int = typer.Option(0, "--port", help="Port to serve on. Default: any free one."),
+    no_browser: bool = typer.Option(
+        False, "--no-browser", help="Print the address instead of opening it."
+    ),
+    foreground: bool = typer.Option(
+        False, "--foreground", "-f", help="Serve from this terminal until ctrl-c."
+    ),
+    until_closed: bool = typer.Option(False, "--until-closed", hidden=True),
+    library_dir: Path = typer.Option(None, "--library", "-o", help="Library folder."),
+) -> None:
+    """Open a document in the browser, to select passages an agent can see.
+
+    What is selected there is what `sypy selection` prints, so an agent working
+    anywhere on this machine can be asked about "this passage": through the
+    `syp-selection` skill, or the tools `sypy mcp` serves.
+
+    Serves on this machine only, in the background: this returns as soon as the
+    page is up, and the server quits a few seconds after the page is closed, or
+    after two minutes if it is never opened. `--foreground` holds the terminal
+    and serves until ctrl-c instead, whatever happens to the page.
+    """
+    import socket
+    import threading
+    import webbrowser
+
+    import duckdb
+    import uvicorn
+
+    from .reader import Reader, start_in_background
+
+    settings = _settings(None, library_dir)
+    try:
+        with _reading(settings.output_dir) as library:
+            paper = _resolve(library, file_id)
+            path = library.store_path(paper)
+    except duckdb.IOException as err:
+        # Said on one line: from the background, only the reason is passed on.
+        why = " ".join(str(err).split())
+        if "lock" in why.lower():
+            why = "another process is writing to the library; try again when it is done"
+        typer.echo(f"error: {why}", err=True)
+        raise typer.Exit(code=1) from err
+    if not path.is_file():
+        typer.echo(f"error: {paper.store_name} is missing from the store", err=True)
+        raise typer.Exit(code=1)
+    if not foreground:
+        options = [
+            *(["--port", str(port)] if port else []),
+            *(["--no-browser"] if no_browser else []),
+        ]
+        try:
+            typer.echo(start_in_background(paper.file_id, settings.output_dir, *options))
+        except RuntimeError as err:
+            typer.echo(f"error: {err}", err=True)
+            raise typer.Exit(code=1) from err
+        return
+    serving = Reader(paper, path)
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        listener.bind(("127.0.0.1", port))
+        # Before the browser is pointed at it, so the page cannot arrive first.
+        listener.listen()
+    except (OSError, OverflowError) as err:
+        typer.echo(f"error: cannot serve on port {port}: {err}", err=True)
+        raise typer.Exit(code=1) from err
+    page = f"http://127.0.0.1:{listener.getsockname()[1]}/"
+    address = f"{page}#{serving.token}"
+
+    ends = "quits when the page is closed" if until_closed else "ctrl-c to stop"
+    typer.echo(f"{_label(paper)}\n{address}\n{ends}")
+    if not no_browser:
+        # Beside the server, not before it: a browser named by $BROWSER is waited
+        # for until it exits, and it would be waiting for this page.
+        opened = f"{page}#once={serving.ticket}"
+        threading.Thread(target=webbrowser.open, args=(opened,), daemon=True).start()
+    server = uvicorn.Server(
+        uvicorn.Config(serving.app(), log_level="warning", timeout_graceful_shutdown=1)
+    )
+    serving.stopping = lambda: server.should_exit
+    if until_closed:
+        serving.on_closed = lambda: setattr(server, "should_exit", True)
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run(sockets=[listener])
+
+
+@app.command()
+def selection(
+    save: str = typer.Option(
+        None, "--save", metavar="ID", help="Keep an answer, read from stdin, about this selection."
+    ),
+    question: str = typer.Option(None, "--question", "-q", help="With --save, what was asked."),
+    as_json: bool = typer.Option(
+        False, "--json", help="Print a record instead of text, for a program to read."
+    ),
+) -> None:
+    """Print the passage selected in `reader`, for an agent to be asked about.
+
+    The latest selection in any open reader, with its page, its document, and
+    how long ago it was made. Exits 1 when nothing is selected.
+
+    `--save` files a question and its answer beside the document, in a note
+    named for when the reader was opened, and prints where. It takes the id
+    printed with the selection, so an answer is kept with what it was about even
+    if something else has been selected since.
+    """
+    from . import selection as selections
+
+    try:
+        if save is not None:
+            if question is None:
+                typer.echo("error: --save needs --question, and the answer on stdin", err=True)
+                raise typer.Exit(code=2)
+            chosen = selections.find(save)
+            typer.echo(selections.save_answer(chosen, question, sys.stdin.read()))
+            return
+    except selections.SelectionError as err:
+        typer.echo(f"error: {err}", err=True)
+        raise typer.Exit(code=1) from err
+
+    chosen = selections.current()
+    if chosen is None:
+        typer.echo(selections.NOTHING, err=True)
+        raise typer.Exit(code=1)
+    typer.echo(
+        json.dumps(dataclasses.asdict(chosen), indent=2)
+        if as_json
+        else selections.describe(chosen)
+    )
+
+
+@app.command("mcp")
+def serve_mcp() -> None:
+    """Serve the reader's selection as MCP tools, on stdin and stdout.
+
+    For an agent to start, not a person: `claude mcp add sypy -- sypy mcp`.
+    """
+    from .mcp_server import server
+
+    server.run("stdio")
+
+
+@app.command()
 def note(
     file_id: str = typer.Argument(..., help="Document id, or words from its title, authors, or keywords."),
     name: str = typer.Argument(
@@ -1937,7 +2082,8 @@ def pick(
 
     j/k or the arrows move, l or Enter opens a category and h closes it, and
     space selects -- on a category, everything beneath it. o opens what is
-    selected in whatever the desktop uses for it, O opens it with a command you
+    selected in whatever the desktop uses for it, v opens it in `sypy reader`
+    to select passages for an agent, O opens it with a command you
     type (the path is piped in) or, on a category, opens that branch's folder,
     r asks the model where everything selected belongs, taking what you type as
     a suggestion, R moves it to exactly the category you type, and d deletes
@@ -2525,15 +2671,41 @@ def find(
     as_json: bool = typer.Option(
         False, "--json", help="Print records instead of a table, for a program to read."
     ),
+    in_reader: bool = typer.Option(
+        False, "--reader", "-r", help="Open the match in `reader`, choosing one if several."
+    ),
 ) -> None:
     """Find documents by title, author, keyword, tag, year, or id.
 
     Every word has to match somewhere, so adding one narrows the result. The
     records `--json` prints carry the path to each document, which is how a
     reader gets from a search to the file itself.
+
+    `--reader` goes on to open what was found in `sypy reader`: the one match,
+    or the one chosen in fzf when there are several.
     """
     settings = _settings(None, library_dir)
     _check_sort(sort)
+    if in_reader:
+        if as_json:
+            typer.echo("error: --reader opens a page; it has no --json", err=True)
+            raise typer.Exit(code=2)
+        with _reading(settings.output_dir) as library:
+            # All of them: fzf narrows a list better than a cap does.
+            papers = library.db.search(query, sort=sort)
+        if not papers:
+            typer.echo(f"error: nothing in the library matches {query!r}", err=True)
+            raise typer.Exit(code=1)
+        chosen = papers[0] if len(papers) == 1 else _choose(papers, query)
+        reader(
+            chosen.file_id,
+            port=0,
+            no_browser=False,
+            foreground=False,
+            until_closed=False,
+            library_dir=library_dir,
+        )
+        return
     with _reading(settings.output_dir) as library:
         # One more than will be shown, which is how the cap is noticed. A
         # capped result that says nothing about it reads as the whole answer,
