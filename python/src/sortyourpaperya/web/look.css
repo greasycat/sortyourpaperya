@@ -1,0 +1,45 @@
+/* What the pages share: white, ink, and glass. There is no accent colour; what
+   matters is darker, and what floats is translucent. */
+:root {
+  color-scheme: light;
+  --ground: #fff;
+  --ink: #17181a;
+  --muted: #6a6d73;
+  --faint: #8d9096;
+  --line: rgb(0 0 0 / 0.08);
+  --wash: rgb(0 0 0 / 0.045);
+  --press: rgb(0 0 0 / 0.09);
+  --danger: #b3261e;
+  --glass: rgb(255 255 255 / 0.5);
+  --glide: cubic-bezier(0.32, 0.72, 0, 1); /* quick to leave, slow to settle */
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 30px rgb(0 0 0 / 0.09);
+}
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--ground); color: var(--ink);
+  font: 15px/1.45 Inter, "SF Pro Text", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(14px) saturate(1.8);
+  backdrop-filter: blur(14px) saturate(1.8);
+}
+@media (prefers-reduced-transparency: reduce) { :root { --glass: #fff; } }
+
+button, input { font: inherit; color: inherit; }
+button {
+  border: 0; border-radius: 10px; padding: 7px 12px; background: none; cursor: pointer;
+  transition: background-color 0.18s, color 0.18s, opacity 0.18s, transform 0.3s var(--glide);
+}
+button:hover { background: var(--wash); }
+button:active { background: var(--press); transform: scale(0.96); }
+button:disabled { opacity: 0.35; cursor: default; transform: none; }
+:focus-visible { outline: 2px solid rgb(0 0 0 / 0.55); outline-offset: 1px; }
+.round { width: 36px; height: 36px; padding: 0; border-radius: 50%; display: grid; place-items: center; flex: none; }
+svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-delay: 0s !important; }
+}

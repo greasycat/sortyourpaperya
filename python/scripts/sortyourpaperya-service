@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 #
-# Run the watcher as a background service.
+# Run the watcher, or the library's web page, as a background service.
 #
 #   ./python/scripts/sortyourpaperya-service install [watch-name]
 #   ./python/scripts/sortyourpaperya-service install [watched-folder] [library-folder]
 #   ./python/scripts/sortyourpaperya-service status
 #   ./python/scripts/sortyourpaperya-service logs [n]
 #   ./python/scripts/sortyourpaperya-service uninstall
+#
+#   ./python/scripts/sortyourpaperya-service web install [library-folder]
+#   ./python/scripts/sortyourpaperya-service web status | logs [n] | uninstall
+#
+# `web` says the page `sypy web` opens rather than the watcher. They are two
+# services, installed and removed apart from each other.
 #
 # With no arguments it runs the registry's default watch, so the folders and the
 # mode are declared in one place (`sortyourpaperya watches`) rather than repeated here.
@@ -20,8 +26,15 @@
 # choice, which is how the tests exercise both from one machine.
 set -euo pipefail
 
-LABEL="com.sortyourpaperya.watcher"
-UNIT_NAME="sortyourpaperya.service"
+SERVICE=watcher
+if [ "${1:-}" = web ]; then
+  SERVICE=web
+  shift
+fi
+case "$SERVICE" in
+  watcher) COMMAND="sortyourpaperya watch"; LABEL="com.sortyourpaperya.watcher"; UNIT_NAME="sortyourpaperya.service"; LOG_NAME="sortyourpaperya" ;;
+  web) COMMAND="sortyourpaperya web --serve"; LABEL="com.sortyourpaperya.web"; UNIT_NAME="sortyourpaperya-web.service"; LOG_NAME="sortyourpaperya-web" ;;
+esac
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="${SORTYOURPAPERYA_VENV_DIR:-$PROJECT_DIR/.venv}"
 MODE="${SORTYOURPAPERYA_MODE:-copy}"
@@ -39,10 +52,10 @@ detect_init_system() {
     Linux)
       command -v systemctl >/dev/null 2>&1 || die \
         "no systemctl found. This installs a systemd --user service; without
-  systemd, run 'sortyourpaperya watch' under whatever supervisor you use."
+  systemd, run '$COMMAND' under whatever supervisor you use."
       printf 'systemd\n'
       ;;
-    *) die "unsupported platform: $(uname -s). Run 'sortyourpaperya watch' directly." ;;
+    *) die "unsupported platform: $(uname -s). Run '$COMMAND' directly." ;;
   esac
 }
 
@@ -62,12 +75,12 @@ case "$INIT_SYSTEM" in
   *) die "SORTYOURPAPERYA_INIT_SYSTEM must be launchd or systemd, got '$INIT_SYSTEM'" ;;
 esac
 
-# The watcher's own log, written through a rotating handler so a service left
+# The service's own log, written through a rotating handler so a service left
 # running for months cannot fill the disk.
-LOG_FILE="$LOG_DIR/sortyourpaperya.log"
+LOG_FILE="$LOG_DIR/$LOG_NAME.log"
 # What the supervisor captures from the process: a traceback if it dies, and
 # nothing else, because the log itself goes to $LOG_FILE.
-CRASH_FILE="$LOG_DIR/sortyourpaperya.crash.log"
+CRASH_FILE="$LOG_DIR/$LOG_NAME.crash.log"
 
 is_loaded() {
   case "$INIT_SYSTEM" in
@@ -123,6 +136,18 @@ runtime_path() {
   fi
 }
 
+# A folder as the service will find it, which does not run from where this does.
+absolute() { (CDPATH= cd -- "$1" && pwd); }
+
+# NAME=VALUE for each variable that says where state is kept, if it is set here:
+# the service has to keep its own where the commands will look for it.
+state_settings() {
+  local name
+  for name in XDG_STATE_HOME SORTYOURPAPERYA_STATE_DIR; do
+    [ -z "${!name:-}" ] || printf '%s=%s\n' "$name" "${!name}"
+  done
+}
+
 install_service() {
   [ -x "$VENV_DIR/bin/sortyourpaperya" ] || die "sortyourpaperya is not installed; run ./install.sh first"
 
@@ -140,6 +165,7 @@ install_service() {
   fi
 
   [ -d "$watched" ] || die "watched folder does not exist: $watched"
+  watched="$(absolute "$watched")"
   case "$MODE" in
     copy|move) ;;
     *) die "SORTYOURPAPERYA_MODE must be copy or move, got '$MODE'" ;;
@@ -161,13 +187,12 @@ install_service() {
   fi
 
   mkdir -p "$LOG_DIR" "$library"
+  library="$(absolute "$library")"
   local RUNTIME_PATH
   RUNTIME_PATH="$(runtime_path)"
 
-  case "$INIT_SYSTEM" in
-    launchd) write_plist "$watched" "$library" "$RUNTIME_PATH" ;;
-    systemd) write_unit "$watched" "$library" "$RUNTIME_PATH" ;;
-  esac
+  write_service "sortyourpaperya folder watcher" "$RUNTIME_PATH" \
+    watch --input "$watched" --library "$library" --mode "$MODE"
 
   note "installed $INIT_SYSTEM service"
   note "  watching : $watched"
@@ -175,6 +200,41 @@ install_service() {
   note "  mode     : $MODE"
   note "  logs     : $LOG_FILE"
   note "  crashes  : $CRASH_FILE"
+  note_linger
+}
+
+# The page. Reinstalling is how it picks up new code or another library, and
+# there is nothing it could be said to replace, so that is always allowed.
+install_web() {
+  [ -x "$VENV_DIR/bin/sortyourpaperya" ] || die "sortyourpaperya is not installed; run ./install.sh first"
+  # In the order `sypy web` looks for it, or it would refuse the page installed.
+  local library="${1:-${SYP_OUTPUT:-}}"
+  if [ -z "$library" ]; then
+    local declared
+    declared="$("$VENV_DIR/bin/sortyourpaperya" watch-target 2>&1)" || die "$declared"
+    library="${declared##*$'\n'}"
+  fi
+  [ -d "$library" ] || die "library folder does not exist: $library"
+  library="$(absolute "$library")"
+  if is_loaded; then
+    note "replacing the running service"
+    stop_service
+  fi
+
+  mkdir -p "$LOG_DIR"
+  local RUNTIME_PATH
+  RUNTIME_PATH="$(runtime_path)"
+  write_service "sortyourpaperya library page" "$RUNTIME_PATH" web --serve --library "$library"
+
+  note "installed $INIT_SYSTEM service"
+  note "  library  : $library"
+  note "  logs     : $LOG_FILE"
+  note "  crashes  : $CRASH_FILE"
+  note "open it with: sypy web"
+  note_linger
+}
+
+note_linger() {
   if [ "$INIT_SYSTEM" = systemd ] && ! loginctl show-user "$(id -un)" 2>/dev/null | grep -q "Linger=yes"; then
     note ""
     note "note: a --user service stops when your last session ends. To keep it"
@@ -182,8 +242,29 @@ install_service() {
   fi
 }
 
+# write_service DESCRIPTION PATH ARGUMENT...  -- the arguments are the command's.
+write_service() {
+  case "$INIT_SYSTEM" in
+    launchd) write_plist "$@" ;;
+    systemd) write_unit "$@" ;;
+  esac
+}
+
+# Not with ${x//</&lt;}: from bash 5.2 the & there is what was matched.
+xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g'; }
+
 write_plist() {
-  local watched="$1" library="$2" runtime_path="$3"
+  local runtime_path="$2" argument arguments="" settings=""
+  shift 2
+  for argument in "$@"; do
+    arguments="$arguments
+        <string>$(xml "$argument")</string>"
+  done
+  while IFS= read -r argument; do
+    [ -n "$argument" ] || continue
+    settings="$settings
+        <key>${argument%%=*}</key><string>$(xml "${argument#*=}")</string>"
+  done <<< "$(state_settings)"
   mkdir -p "$(dirname "$PLIST")"
   cat > "$PLIST" <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -193,11 +274,7 @@ write_plist() {
     <key>Label</key><string>$LABEL</string>
     <key>ProgramArguments</key>
     <array>
-        <string>$VENV_DIR/bin/sortyourpaperya</string>
-        <string>watch</string>
-        <string>--input</string><string>$watched</string>
-        <string>--library</string><string>$library</string>
-        <string>--mode</string><string>$MODE</string>
+        <string>$VENV_DIR/bin/sortyourpaperya</string>$arguments
     </array>
     <key>WorkingDirectory</key><string>$PROJECT_DIR</string>
     <!-- launchd gives an agent a bare PATH, which does not include Homebrew.
@@ -208,7 +285,7 @@ write_plist() {
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key><string>$runtime_path</string>
-        <key>SORTYOURPAPERYA_LOG_FILE</key><string>$LOG_FILE</string>
+        <key>SORTYOURPAPERYA_LOG_FILE</key><string>$LOG_FILE</string>$settings
     </dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
@@ -222,11 +299,25 @@ PLIST_EOF
 }
 
 write_unit() {
-  local watched="$1" library="$2" runtime_path="$3"
+  local description="$1" runtime_path="$2" argument command settings=""
+  shift 2
+  command="\"$VENV_DIR/bin/sortyourpaperya\""
+  for argument in "$@"; do
+    case "$argument" in
+      # Quoted when it is a path, which may hold spaces.
+      */*) command="$command \"$argument\"" ;;
+      *) command="$command $argument" ;;
+    esac
+  done
+  while IFS= read -r argument; do
+    # Quoted for the spaces; a % means something to systemd.
+    [ -z "$argument" ] || settings="$settings
+Environment=\"${argument//%/%%}\""
+  done <<< "$(state_settings)"
   mkdir -p "$UNIT_DIR"
   cat > "$UNIT" <<UNIT_EOF
 [Unit]
-Description=sortyourpaperya folder watcher
+Description=$description
 Documentation=https://github.com/greasycat/sortyourpaperya
 After=default.target
 # Restarting is how a transient failure recovers, but a service that fails
@@ -238,13 +329,13 @@ StartLimitBurst=5
 [Service]
 Type=simple
 WorkingDirectory=$PROJECT_DIR
-ExecStart="$VENV_DIR/bin/sortyourpaperya" watch --input "$watched" --library "$library" --mode $MODE
+ExecStart=$command
 # A user service gets a bare PATH that does not include /usr/local or a
 # Homebrew prefix, and without pdftoppm on it every scanned PDF fails under the
 # service while the same command works by hand. SORTYOURPAPERYA_LOG_FILE sends the log
 # through a rotating handler, so months of running cannot fill the disk.
 Environment=PATH=$runtime_path
-Environment=SORTYOURPAPERYA_LOG_FILE=$LOG_FILE
+Environment="SORTYOURPAPERYA_LOG_FILE=$LOG_FILE"$settings
 Restart=always
 RestartSec=10
 # The journal keeps a traceback from a crash; the log itself goes to
@@ -319,12 +410,17 @@ show_logs() {
 }
 
 case "${1:-}" in
-  install) shift; install_service "$@" ;;
+  install)
+    shift
+    if [ "$SERVICE" = web ]; then install_web "$@"; else install_service "$@"; fi
+    ;;
   uninstall) uninstall_service ;;
   status) show_status ;;
   logs) show_logs "${2:-40}" ;;
   *)
     printf 'usage: %s {install [watched] [library]|uninstall|status|logs [n]}\n' \
+      "$(basename "$0")" >&2
+    printf '       %s web {install [library]|uninstall|status|logs [n]}\n' \
       "$(basename "$0")" >&2
     printf '\n  supervisor: %s\n' "$INIT_SYSTEM" >&2
     printf '  mode      : %s (override with SORTYOURPAPERYA_MODE=move)\n' "$MODE" >&2

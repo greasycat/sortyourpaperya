@@ -17,6 +17,8 @@ from . import bib as bibs
 from . import notes
 from .bib import BibError, Bibliography
 from .budget import Budget
+from .client import to_read as _reading
+from .client import to_write as _writing
 from .config import (
     becomes_the_spender,
     KEYRING_SERVICE,
@@ -64,6 +66,8 @@ app = typer.Typer(
 # four files of 2MB is roughly a fortnight of a busy watcher.
 LOG_MAX_BYTES = 2 * 1024 * 1024
 LOG_BACKUP_COUNT = 3
+
+_SERVICE_SCRIPT = Path(__file__).parents[2] / "scripts" / "sortyourpaperya-service"
 
 
 @app.callback()
@@ -853,7 +857,6 @@ def reader(
     after two minutes if it is never opened. `--foreground` holds the terminal
     and serves until ctrl-c instead, whatever happens to the page.
     """
-    import socket
     import threading
     import webbrowser
 
@@ -889,15 +892,7 @@ def reader(
             raise typer.Exit(code=1) from err
         return
     serving = Reader(paper, path)
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        listener.bind(("127.0.0.1", port))
-        # Before the browser is pointed at it, so the page cannot arrive first.
-        listener.listen()
-    except (OSError, OverflowError) as err:
-        typer.echo(f"error: cannot serve on port {port}: {err}", err=True)
-        raise typer.Exit(code=1) from err
+    listener = _listen(port)
     page = f"http://127.0.0.1:{listener.getsockname()[1]}/"
     address = f"{page}#{serving.token}"
 
@@ -961,6 +956,88 @@ def selection(
         if as_json
         else selections.describe(chosen)
     )
+
+
+@app.command()
+def web(
+    serve: bool = typer.Option(
+        False, "--serve", help="Serve the page from here; what the service runs."
+    ),
+    port: int = typer.Option(None, "--port", help="Port to serve on, with --serve."),
+    no_browser: bool = typer.Option(
+        False, "--no-browser", help="Print an address that works once, instead."
+    ),
+    library_dir: Path = typer.Option(None, "--library", "-o", help="Library folder."),
+) -> None:
+    """Open the library in the browser: `pick`, as a page.
+
+    The page is served in the background by a service, which
+    `sortyourpaperya-service web install` sets up. This opens it, and lets the
+    browser in; after that the plain address works in that browser too.
+    """
+    import uvicorn
+
+    from . import webapp
+
+    root = _settings(None, library_dir).output_dir
+    if serve:
+        port = webapp.DEFAULT_PORT if port is None else port
+        listener = _listen(port)
+        port = listener.getsockname()[1]
+        serving = webapp.WebApp(root, webapp.remember(port, root))
+        where = f"http://127.0.0.1:{port}/"
+        if os.environ.get("SORTYOURPAPERYA_LOG_FILE"):
+            # As a service, where what is printed is taken for a crash.
+            logging.getLogger(__name__).info("serving %s at %s", root, where)
+        else:
+            typer.echo(f"{where}\n{root}")
+        # Its log goes where ours does: under the service, the rotating file.
+        config = uvicorn.Config(
+            serving.app(), log_level="warning", log_config=None, timeout_graceful_shutdown=1
+        )
+        try:
+            with contextlib.suppress(KeyboardInterrupt):
+                uvicorn.Server(config).run(sockets=[listener])
+        finally:
+            webapp.forget(port)
+        return
+    page = webapp.address(root)
+    if page is None:
+        others = ", ".join(map(str, webapp.serving()))
+        typer.echo(
+            f"error: the page that is running shows another library, {others}"
+            if others
+            else "error: the library page is not running. To have it always there:\n"
+            f"  {_SERVICE_SCRIPT} web install\n"
+            "or, until ctrl-c: sypy web --serve",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    if no_browser:
+        typer.echo(page)
+        return
+    if webapp.open_browser(page):
+        typer.echo(f"opened {page.partition('#')[0]}")
+    else:
+        typer.echo(webapp.NO_BROWSER, err=True)
+        typer.echo(page)
+
+
+def _listen(port: int):
+    """A listening socket on this machine only, or an error and exit 1."""
+    import socket
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        listener.bind(("127.0.0.1", port))
+        # Before a browser is pointed at it, so the page cannot arrive first.
+        listener.listen()
+    except (OSError, OverflowError) as err:
+        listener.close()
+        typer.echo(f"error: cannot serve on port {port}: {err}", err=True)
+        raise typer.Exit(code=1) from err
+    return listener
 
 
 @app.command("mcp")
@@ -3048,45 +3125,6 @@ def sql(
             "or pass --limit 0 for all of them",
             err=True,
         )
-
-
-@contextlib.contextmanager
-def _writing(root: Path):
-    """A library to change, whoever is holding it.
-
-    The watcher owns the write connection while it runs, so a command that would
-    otherwise wait out a pass -- or fail after 30s -- asks it to do the write
-    instead. With no watcher, this is exactly what it always was.
-    """
-    from . import client
-
-    with client.writing(root) as library:
-        if library is not None:
-            yield library
-            return
-    with Library(root) as library:
-        yield library
-
-
-@contextlib.contextmanager
-def _reading(root: Path):
-    """A library to read from, whoever else is using it.
-
-    Read-only connections coexist, so this works with no watcher running -- the
-    library stays readable when nothing is serving it. When a pass does hold the
-    lock, the watcher answers instead of the file; and when there is no watcher
-    to ask, this waits the way it always has.
-    """
-    from . import client
-
-    with client.reading(root) as library:
-        if library is not None:
-            yield library
-            return
-    # Locked, and nobody to ask. Wait it out, as every command did before there
-    # was a watcher to ask at all.
-    with Library(root) as library:
-        yield library
 
 
 def _report(library: Library, papers: Sequence[Paper], *, as_json: bool) -> None:

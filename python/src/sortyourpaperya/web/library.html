@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Library</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='4' width='20' height='24' rx='4' fill='%23fff' stroke='%2317181a' stroke-width='2'/%3E%3Cpath d='M11 11h10M11 16h10M11 21h6' stroke='%2317181a' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/web/look.css">
+<link rel="stylesheet" href="/web/library.css">
+<script src="/web/library.js" type="module"></script>
+</head>
+<body>
+<div id="shelf" class="screen">
+  <header id="bar" class="glass">
+    <h1>Library <span id="count" aria-live="polite"></span></h1>
+    <div id="search" role="search">
+      <button id="search-open" class="round" type="button" aria-label="Search" aria-expanded="false" title="Search  /"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
+      <input id="query" type="text" placeholder="Title, author, keyword, year" aria-label="Search the library" autocomplete="off" spellcheck="false">
+      <button id="search-close" class="round" type="button" aria-label="Close search"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+    </div>
+    <button id="sort" type="button" popovertarget="sort-menu"><svg viewBox="0 0 24 24"><path d="M7 5v14M7 19l-3-3M7 19l3-3M13 7h7M13 12h5M13 17h3"/></svg><span id="sort-name"></span></button>
+    <button id="filter" type="button" popovertarget="filter-menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></svg><span>Filter</span></button>
+  </header>
+  <div id="chips"></div>
+  <ul id="list" aria-label="Documents"></ul>
+  <p id="nothing" hidden></p>
+</div>
+
+<div id="sort-menu" class="glass menu" popover role="menu" aria-label="Sort by"></div>
+<div id="filter-menu" class="glass menu" popover aria-label="Filter">
+  <div class="years">
+    <span>Year</span>
+    <input id="from" type="number" placeholder="from" aria-label="From year">
+    <span>–</span>
+    <input id="to" type="number" placeholder="to" aria-label="To year">
+  </div>
+  <div id="categories"></div>
+</div>
+
+<div id="veil"></div>
+<div id="paper" class="screen" inert></div>
+<aside id="about" class="glass" aria-label="About this document" inert></aside>
+
+<div id="chosen" class="glass" role="toolbar" aria-label="Selected documents" inert>
+  <span id="chosen-count" aria-live="polite"></span>
+  <button id="chosen-all" type="button">Select all</button>
+  <i></i>
+  <button id="chosen-open" type="button">Open</button>
+  <button id="chosen-move" type="button">Move</button>
+  <button id="chosen-delete" type="button" class="danger">Delete</button>
+  <button id="chosen-none" class="round" type="button" aria-label="Clear the selection"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+</div>
+
+<dialog id="move" class="glass" aria-labelledby="move-title">
+  <form method="dialog">
+    <h2 id="move-title"></h2>
+    <input id="category" type="text" placeholder="Category/Subcategory" aria-label="Category" autocomplete="off" spellcheck="false">
+    <div id="suggestions"></div>
+    <p id="cost"></p>
+    <div class="answers">
+      <button value="" formnovalidate>Cancel</button>
+      <button id="move-ask" value="ask">Ask the model</button>
+      <button id="move-to" value="move" class="primary">Move</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="delete" class="glass" aria-labelledby="delete-title">
+  <form method="dialog">
+    <h2 id="delete-title"></h2>
+    <p>This removes the file, its notes, and its record.</p>
+    <ul id="delete-names"></ul>
+    <div class="answers">
+      <button value="" autofocus>Cancel</button>
+      <button value="delete" class="primary danger">Delete</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" class="glass" role="status"></div>
+</body>
+</html>

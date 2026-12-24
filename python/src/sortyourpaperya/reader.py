@@ -46,24 +46,31 @@ CLOSED_SECONDS = 15.0
 
 # A PDF is a stranger's file. Nothing on the page may load from, or send to,
 # anywhere but here.
-CONTENT_SECURITY_POLICY = "; ".join(
-    (
-        "default-src 'none'",
-        "script-src 'self' 'wasm-unsafe-eval'",
-        "worker-src 'self'",
-        "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' data: blob:",
-        "font-src 'self' data:",
-        "connect-src 'self'",
-        "base-uri 'none'",
-        "form-action 'none'",
-        "frame-ancestors 'none'",
+def content_security_policy(*, framed: bool = False) -> str:
+    """The policy for a page, which may be shown in a frame of our own or in none."""
+    ours = "'self'" if framed else "'none'"
+    return "; ".join(
+        (
+            "default-src 'none'",
+            "script-src 'self' 'wasm-unsafe-eval'",
+            "worker-src 'self'",
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data: blob:",
+            "font-src 'self' data:",
+            "connect-src 'self'",
+            f"frame-src {ours}",
+            "base-uri 'none'",
+            "form-action 'none'",
+            f"frame-ancestors {ours}",
+        )
     )
-)
 
 
 def start_in_background(file_id: str, library_root: Path, *options: str) -> str:
     """Start `sypy reader` in a process of its own, and return what it printed.
+
+    If the library has its page running (`webapp`), the document is opened there
+    instead, unless `options` ask for something of this one.
 
     Returns once it is serving. Nobody watches what it prints after that, so one
     that could not start would otherwise be a page that never appears.
@@ -71,6 +78,12 @@ def start_in_background(file_id: str, library_root: Path, *options: str) -> str:
     Raises:
         RuntimeError: saying why, if it quits or does not serve in time.
     """
+    from . import webapp
+
+    if not options and (page := webapp.address(library_root, file_id)):
+        if webapp.open_browser(page):
+            return f"opened in the library at {page.partition('#')[0]}"
+        return f"{webapp.NO_BROWSER}\n{page}"
     command = [
         # -P: `-m` would otherwise import from whatever folder this was run in.
         sys.executable, "-P", "-m", "sortyourpaperya.cli", "reader", file_id,
@@ -140,8 +153,12 @@ class Reader:
         self._document = selections.locate(self._document, self.paper.file_id)
         return self._document
 
+    def _admits(self, path: str, given: bytes) -> bool:
+        wanted = self.ticket if path == "/api/enter" else self.token
+        return wanted is not None and secrets.compare_digest(given, wanted.encode())
+
     async def enter(self, _request: Request) -> JSONResponse:
-        """Trade the ticket for the token. `_Guard` has checked it."""
+        """Trade the ticket for the token. `Guard` has checked it."""
         self.ticket = None
         return JSONResponse({"token": self.token})
 
@@ -154,7 +171,7 @@ class Reader:
 
     async def pdf(self, _request: Request) -> FileResponse | JSONResponse:
         if not self.document.is_file():
-            return _refuse(404, "the document is no longer in the library")
+            return refuse(404, "the document is no longer in the library")
         return FileResponse(self.document, media_type="application/pdf")
 
     async def select(self, request: Request) -> JSONResponse:
@@ -177,7 +194,7 @@ class Reader:
             # A maths font can leave half a character, which no file can hold.
             quote = quote.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
         except (ValueError, KeyError, TypeError):
-            return _refuse(400, "that is not a selection")
+            return refuse(400, "that is not a selection")
         try:
             chosen = selections.select(
                 file_id=self.paper.file_id,
@@ -189,7 +206,7 @@ class Reader:
                 note=self.note,
             )
         except OSError as err:
-            return _refuse(500, f"could not write the selection down: {err}")
+            return refuse(500, f"could not write the selection down: {err}")
         return JSONResponse({"selection": _shown(chosen)})
 
     async def presence(self, request: Request) -> StreamingResponse:
@@ -243,7 +260,12 @@ class Reader:
             middleware=[
                 # A page elsewhere can point a name of its own at 127.0.0.1.
                 Middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"]),
-                Middleware(_Guard, reader=self),
+                Middleware(
+                    Guard,
+                    admits=self._admits,
+                    refusal="open the address `sypy reader` printed",
+                    policy=content_security_policy(),
+                ),
             ],
             lifespan=self._running,
         )
@@ -258,7 +280,7 @@ def _shown(chosen: selections.Selection) -> dict:
     }
 
 
-class _Guard:
+class Guard:
     """The token on everything under `/api`, and the headers on everything.
 
     Any page open in the browser can send a request to a local port, and so can
@@ -267,13 +289,13 @@ class _Guard:
     browser is started on has the ticket there instead.
     """
 
-    def __init__(self, app, reader: Reader) -> None:
+    def __init__(
+        self, app, *, admits: Callable[[str, bytes], bool], refusal: str, policy: str
+    ) -> None:
         self.app = app
-        self.reader = reader
-
-    def _admits(self, path: str, given: bytes) -> bool:
-        wanted = self.reader.ticket if path == "/api/enter" else self.reader.token
-        return wanted is not None and secrets.compare_digest(given, wanted.encode())
+        self.admits = admits
+        self.refusal = refusal
+        self.policy = policy.encode()
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
@@ -284,7 +306,7 @@ class _Guard:
             if message["type"] == "http.response.start":
                 message["headers"] = [
                     *message.get("headers", []),
-                    (b"content-security-policy", CONTENT_SECURITY_POLICY.encode()),
+                    (b"content-security-policy", self.policy),
                     (b"x-content-type-options", b"nosniff"),
                     (b"referrer-policy", b"no-referrer"),
                     (b"cache-control", b"no-store"),
@@ -292,13 +314,11 @@ class _Guard:
             await send(message)
 
         given = dict(scope["headers"]).get(b"x-sypy-token", b"")
-        if scope["path"].startswith("/api/") and not self._admits(scope["path"], given):
-            await _refuse(403, "open the address `sypy reader` printed")(
-                scope, receive, send_guarded
-            )
+        if scope["path"].startswith("/api/") and not self.admits(scope["path"], given):
+            await refuse(403, self.refusal)(scope, receive, send_guarded)
             return
         await self.app(scope, receive, send_guarded)
 
 
-def _refuse(status: int, message: str) -> JSONResponse:
+def refuse(status: int, message: str) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=status)

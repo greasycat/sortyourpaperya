@@ -1,56 +1,53 @@
-:root {
-  color-scheme: light dark;
-  --ground: light-dark(#e9e9e6, #1b1c1e);
-  --panel: light-dark(#ffffff, #26272a);
-  --text: light-dark(#1d1e20, #e6e6e3);
-  --muted: light-dark(#63656a, #a2a4a9);
-  --line: light-dark(#d5d5d1, #3b3d41);
-  --accent: light-dark(#1f5fbf, #8ab4f8);
-  --error: light-dark(#a4262c, #ff9a94);
-}
 /* Not on everything: pdf.js lays its text and links over the page counting the
    page's border outside its width, and they land half a line off otherwise. */
 header, header *, footer, footer * { box-sizing: border-box; }
-[hidden] { display: none !important; }
-html, body { height: 100%; margin: 0; }
-body {
-  display: flex; flex-direction: column;
-  background: var(--ground); color: var(--text);
-  font: 15px/1.5 system-ui, sans-serif;
-}
-button, input { font: inherit; color: inherit; }
-button, input {
-  background: var(--panel); border: 1px solid var(--line);
-  border-radius: 5px; padding: 3px 10px;
-}
-button { cursor: pointer; }
-button:hover { border-color: var(--accent); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+body { background: #f4f4f5; }
 
-/* Not selectable: only the document is, and a drag can run off its edge. */
-header, footer { background: var(--panel); padding: 8px 14px; user-select: none; }
-header { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); }
+/* Over the document, which scrolls beneath. Not selectable: only the document
+   is, and a drag can run off its edge. */
+header, footer {
+  position: fixed; left: 0; right: 0; z-index: 10;
+  display: flex; align-items: center; gap: 14px; padding: 0 14px; user-select: none;
+}
+header { top: 0; height: 56px; border-bottom: 1px solid var(--line); }
+footer { bottom: 0; height: 60px; border-top: 1px solid var(--line); }
+#back { margin-right: -6px; }
 h1 {
   flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.tools { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-#page { width: 4.5em; }
+.tools { display: flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--muted); }
+.tools > :first-child { margin-right: 2px; }
+#page {
+  width: 3.6em; padding: 5px 4px; text-align: center; color: var(--ink);
+  border: 0; border-radius: 8px; background: var(--wash); appearance: textfield;
+}
+#page::-webkit-inner-spin-button { display: none; }
 
-main { position: relative; flex: 1; min-height: 0; }
 /* pdf.js requires its container to be absolutely positioned. */
-#scroller { position: absolute; inset: 0; overflow: auto; }
-::highlight(passage) { background-color: rgb(255 200 0 / 0.4); }
+#scroller { position: absolute; inset: 0; overflow: auto; padding: 56px 0 60px; outline: none; }
+.pdfViewer .page {
+  margin: 14px auto; border: 0; border-radius: 3px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.04), 0 4px 22px rgb(0 0 0 / 0.07);
+  animation: arrive 0.5s var(--glide) backwards;
+}
+@keyframes arrive { from { opacity: 0; } }
+::highlight(passage) { background-color: rgb(255 214 64 / 0.45); }
 
-/* One height with or without a passage, so that selecting does not move the page. */
-footer { height: 62px; display: flex; align-items: center; gap: 14px; border-top: 1px solid var(--line); }
 footer p { margin: 0; }
 #empty { color: var(--muted); }
-#error { color: var(--error); }
-#passage { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+#empty code { padding: 2px 6px; border-radius: 6px; background: var(--wash); font-size: 13px; }
+#error { color: var(--danger); }
+#passage { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; animation: rise 0.45s var(--glide); }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 #passage button { flex: none; }
+#passage-page { background: var(--wash); }
 #passage-text {
   flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   overflow: hidden; overflow-wrap: anywhere; font-size: 14px; line-height: 1.4;
 }
-@media (max-width: 600px) { header h1 { display: none; } }
+@media (max-width: 600px) {
+  header h1 { visibility: hidden; }
+  .tools label, .tools > span { font-size: 0; }
+  #page { font-size: 14px; }
+}

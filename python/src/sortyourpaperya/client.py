@@ -121,9 +121,10 @@ async def call_async(
 
 
 async def _read_line(reader: asyncio.StreamReader) -> bytes:
-    if REPLY_TIMEOUT_SECONDS is None:
-        return await reader.readline()
-    return await asyncio.wait_for(reader.readline(), REPLY_TIMEOUT_SECONDS)
+    try:
+        return await asyncio.wait_for(reader.readline(), REPLY_TIMEOUT_SECONDS)
+    except ValueError as err:  # what asyncio raises for a line over its limit
+        raise protocol.ProtocolError("the watcher's answer is too long to be sent") from err
 
 
 class RemoteDb:
@@ -293,3 +294,42 @@ def reading(library_root: Path):
         yield library
     finally:
         library.close()
+
+
+@contextlib.contextmanager
+def to_write(library_root: Path):
+    """A library to change, whoever is holding it.
+
+    The watcher owns the write connection while it runs, so a command that would
+    otherwise wait out a pass -- or fail after 30s -- asks it to do the write
+    instead. With no watcher, this is exactly what it always was.
+    """
+    from .library import Library
+
+    with writing(library_root) as library:
+        if library is not None:
+            yield library
+            return
+    with Library(library_root) as library:
+        yield library
+
+
+@contextlib.contextmanager
+def to_read(library_root: Path):
+    """A library to read from, whoever else is using it.
+
+    Read-only connections coexist, so this works with no watcher running -- the
+    library stays readable when nothing is serving it. When a pass does hold the
+    lock, the watcher answers instead of the file; and when there is no watcher
+    to ask, this waits the way it always has.
+    """
+    from .library import Library
+
+    with reading(library_root) as library:
+        if library is not None:
+            yield library
+            return
+    # Locked, and nobody to ask. Wait it out, as every command did before there
+    # was a watcher to ask at all.
+    with Library(library_root) as library:
+        yield library

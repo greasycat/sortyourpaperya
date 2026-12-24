@@ -282,7 +282,7 @@ def _path(library: Library, paper: Paper) -> str:
     return str(path)
 
 
-def _spawn(command: list[str] | str, path: str | None = None, **kwargs) -> None:
+def spawn(command: list[str] | str, path: str | None = None, **kwargs) -> None:
     """Start something on the document and do not wait for it.
 
     Not `run`: what opens a document lives as long as the person reads it, and
@@ -336,13 +336,13 @@ def _open_category(library: Library, node: Node) -> None:
     folder = library.tree_dir.joinpath(*node.path)
     if not folder.is_dir():
         raise LibraryError(f"no folder at {folder}")
-    _spawn([viewer(), str(folder)])
+    spawn([viewer(), str(folder)])
 
 
 OPEN = Operation(
     key="o",
     label="open",
-    run=lambda library, paper, _answer: _spawn([viewer(), _path(library, paper)]),
+    run=lambda library, paper, _answer: spawn([viewer(), _path(library, paper)]),
     writes=False,
 )
 
@@ -353,7 +353,7 @@ OPEN_WITH = Operation(
     # The line is run by a shell, and text mode, because what is typed is a
     # command line -- `xargs -r zathura`, a pipeline -- and not a filename.
     # It is the person's own shell, at their own terminal, doing what they typed.
-    run=lambda library, paper, answer: _spawn(
+    run=lambda library, paper, answer: spawn(
         answer, _path(library, paper), shell=True, text=True
     ),
     # A category has no command to pipe a path into -- it is a folder, and the

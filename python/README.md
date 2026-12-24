@@ -398,6 +398,55 @@ says so, and says that `sortyourpaperya ingest` is what reads one.
 
 Only what the text layer holds. OCR and figures are not done here.
 
+## The library in the browser
+
+```bash
+./python/scripts/sortyourpaperya-service web install   # once: keep the page running
+sypy web                                               # open it
+```
+
+`pick`, as a page: every document in a list, sorted and filtered from the bar at
+the top, with a button there (or `/`) to search. Clicking a document pushes it
+in over the list, where it can be read and [passages selected for an
+agent](#reading-with-an-agent); the back button, Escape, or the browser's own
+back returns to the same place in the list. The (i) button beside an open
+document shows what the library knows about it, and its notes.
+
+Search is `find`'s: every word has to match somewhere, in the title, an author,
+a keyword, a category, the year, the file name, or the id. Choosing the same
+sort again turns it round.
+
+Tick documents to act on them together, or shift-click for a run of them:
+
+- **Open** hands each to whatever the desktop uses for it.
+- **Move** puts them in the category you type or choose. **Ask the model**
+  takes what you typed as a hint instead and moves each where the model says,
+  one request a document. It is the watcher that asks, since the stored key is
+  the watcher's to read.
+- **Delete** removes the file, its notes, and its record, after naming them.
+
+`j`/`k` or the arrows move, Enter or `l` opens, and space ticks, as in `pick`.
+`O`, which runs a command you type, is left to the terminal: a page that runs
+commands is not worth what it risks.
+
+**It is a service of its own**, `sortyourpaperya-web`, beside the watcher and
+not part of it: `sortyourpaperya-service web status`, `logs`, and `uninstall`
+are its own too. It starts at login and is always at `http://127.0.0.1:7979/`,
+so it can be bookmarked. Run `web install` again after updating, to restart it
+on the new code. `sypy web --serve` runs one in a terminal instead; beside the
+service it needs a `--port` of its own, to show another library for a while.
+
+The page holds nothing open. It looks at the library's date every three seconds
+and reads it again only when that has changed, so what the watcher files, or a
+command moves, shows up by itself; and what is done in the page is done by the
+watcher when one is running, as with every command.
+
+It answers on this machine only, and only to a browser that `sypy web` has let
+in. That opens an address which works once, and the browser then remembers; one
+that has not been let in is told which command to run. On Linux the address also
+works only for a program of your own, since others can read it off the browser's
+command line.
+
 ## Reading with an agent
 
 ```bash
@@ -444,7 +493,8 @@ in the page clears it. The bar at the foot of the page shows what an agent will
 be given.
 
 **Answers are kept** in the document's folder as `reading-<date>-<time>.md`, one
-note for each time the reader was opened, with the passage, page, question, and
+note for each time the reader was opened (in the library page, for each sitting:
+half an hour away starts another), with the passage, page, question, and
 answer. The agent writes them, because the skill and the tools ask it to: tell
 it not to and it will not. They are ordinary notes, so they are backed up, found
 by `search`, and deleted with the document — and once there are several,
@@ -453,6 +503,10 @@ by `search`, and deleted with the document — and once there are several,
 A scan has no text to select. The agent is your own and has whatever tools you
 gave it, so treat a PDF from a stranger as you would any other file you point it
 at.
+
+While [the library page](#the-library-in-the-browser) is running, all of these
+open the document there. The rest of this is what happens without it, or with
+`--port`, `--no-browser` or `--foreground`.
 
 `v` in `sypy pick` opens the reader too, in the tree or after `z`. However it is
 started, **it runs in the background** and gives the terminal back once the page
@@ -890,6 +944,7 @@ without ingesting into it.
 ./install.sh              # macOS or Linux
 ./install.sh --check      # what is missing, changing nothing
 ./install.sh --service    # ...and run the watcher in the background
+./install.sh --web        # ...and keep the library's page running (`sypy web`)
 ./install.sh --uninstall  # take it back off
 ```
 
@@ -899,7 +954,7 @@ builds a virtualenv inside the project, links the command into `~/.local/bin`
 under both its names — `sortyourpaperya` and the short `sypy`, which run the
 same thing — and links the agent skill into
 `~/.claude/skills`. Nothing is written outside the project, those two
-directories, and (with `--service`) the supervisor's config — and the last two
+directories, and (with `--service` or `--web`) the supervisor's config — and the last two
 get a symlink each.
 
 Two prerequisites are checked by name rather than left to fail obscurely later:
@@ -941,6 +996,7 @@ sortyourpaperya retag <id> "Systems/Databases"    # ask the model, taking that a
 sortyourpaperya retag <id> "Systems/Databases" --exact   # ...or write it as typed, asking nothing
 sortyourpaperya note kahn                         # id or words: any command taking a document
 sortyourpaperya reader <id>                       # read it in the browser, selecting passages for an agent
+sortyourpaperya web                               # the whole library in the browser
 sortyourpaperya note <id>                         # open this document's notes ($EDITOR)
 sortyourpaperya note <id> reading-log             # ...a note by name; .md unless you say .json
 sortyourpaperya note <id> --path                  # ...or just say where they are
@@ -1084,7 +1140,7 @@ The supervisor's own capture of the process goes to `sortyourpaperya.crash.log` 
 and holds only what logging never sees — a traceback from a crash.
 `sortyourpaperya-service logs` shows the tail of both.
 
-There is one service, so installing for a different folder is refused rather
+There is one watcher service, so installing for a different folder is refused rather
 than silently replacing the running one; `uninstall` first. Reinstalling the
 same folder is how configuration changes are picked up.
 

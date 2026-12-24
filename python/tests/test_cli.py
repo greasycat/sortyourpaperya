@@ -1719,7 +1719,7 @@ def test_pick_fzf_runs_an_operation_through_the_real_on_apply(
     monkeypatch.setattr(picker, "_fzf_select", lambda papers: papers[:1])
     opened: list = []
     monkeypatch.setattr(
-        picker, "_spawn", lambda command, path=None, **kw: opened.append(path)
+        picker, "spawn", lambda command, path=None, **kw: opened.append(path)
     )
 
     result = _invoke(root, "pick", "--fzf", input=f"{picker.OPEN.key}\n")
