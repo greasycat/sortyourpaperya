@@ -121,9 +121,10 @@ async def call_async(
 
 
 async def _read_line(reader: asyncio.StreamReader) -> bytes:
-    if REPLY_TIMEOUT_SECONDS is None:
-        return await reader.readline()
-    return await asyncio.wait_for(reader.readline(), REPLY_TIMEOUT_SECONDS)
+    try:
+        return await asyncio.wait_for(reader.readline(), REPLY_TIMEOUT_SECONDS)
+    except ValueError as err:  # what asyncio raises for a line over its limit
+        raise protocol.ProtocolError("the watcher's answer is too long to be sent") from err
 
 
 class RemoteDb:

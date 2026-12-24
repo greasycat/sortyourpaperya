@@ -32,8 +32,8 @@ if [ "${1:-}" = web ]; then
   shift
 fi
 case "$SERVICE" in
-  watcher) LABEL="com.sortyourpaperya.watcher"; UNIT_NAME="sortyourpaperya.service"; LOG_NAME="sortyourpaperya" ;;
-  web) LABEL="com.sortyourpaperya.web"; UNIT_NAME="sortyourpaperya-web.service"; LOG_NAME="sortyourpaperya-web" ;;
+  watcher) COMMAND="sortyourpaperya watch"; LABEL="com.sortyourpaperya.watcher"; UNIT_NAME="sortyourpaperya.service"; LOG_NAME="sortyourpaperya" ;;
+  web) COMMAND="sortyourpaperya web --serve"; LABEL="com.sortyourpaperya.web"; UNIT_NAME="sortyourpaperya-web.service"; LOG_NAME="sortyourpaperya-web" ;;
 esac
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="${SORTYOURPAPERYA_VENV_DIR:-$PROJECT_DIR/.venv}"
@@ -52,10 +52,10 @@ detect_init_system() {
     Linux)
       command -v systemctl >/dev/null 2>&1 || die \
         "no systemctl found. This installs a systemd --user service; without
-  systemd, run 'sortyourpaperya watch' under whatever supervisor you use."
+  systemd, run '$COMMAND' under whatever supervisor you use."
       printf 'systemd\n'
       ;;
-    *) die "unsupported platform: $(uname -s). Run 'sortyourpaperya watch' directly." ;;
+    *) die "unsupported platform: $(uname -s). Run '$COMMAND' directly." ;;
   esac
 }
 
@@ -136,6 +136,18 @@ runtime_path() {
   fi
 }
 
+# A folder as the service will find it, which does not run from where this does.
+absolute() { (CDPATH= cd -- "$1" && pwd); }
+
+# NAME=VALUE for each variable that says where state is kept, if it is set here:
+# the service has to keep its own where the commands will look for it.
+state_settings() {
+  local name
+  for name in XDG_STATE_HOME SORTYOURPAPERYA_STATE_DIR; do
+    [ -z "${!name:-}" ] || printf '%s=%s\n' "$name" "${!name}"
+  done
+}
+
 install_service() {
   [ -x "$VENV_DIR/bin/sortyourpaperya" ] || die "sortyourpaperya is not installed; run ./install.sh first"
 
@@ -153,6 +165,7 @@ install_service() {
   fi
 
   [ -d "$watched" ] || die "watched folder does not exist: $watched"
+  watched="$(absolute "$watched")"
   case "$MODE" in
     copy|move) ;;
     *) die "SORTYOURPAPERYA_MODE must be copy or move, got '$MODE'" ;;
@@ -174,6 +187,7 @@ install_service() {
   fi
 
   mkdir -p "$LOG_DIR" "$library"
+  library="$(absolute "$library")"
   local RUNTIME_PATH
   RUNTIME_PATH="$(runtime_path)"
 
@@ -193,13 +207,15 @@ install_service() {
 # there is nothing it could be said to replace, so that is always allowed.
 install_web() {
   [ -x "$VENV_DIR/bin/sortyourpaperya" ] || die "sortyourpaperya is not installed; run ./install.sh first"
-  local library="${1:-}"
+  # In the order `sypy web` looks for it, or it would refuse the page installed.
+  local library="${1:-${SYP_OUTPUT:-}}"
   if [ -z "$library" ]; then
     local declared
     declared="$("$VENV_DIR/bin/sortyourpaperya" watch-target 2>&1)" || die "$declared"
     library="${declared##*$'\n'}"
   fi
   [ -d "$library" ] || die "library folder does not exist: $library"
+  library="$(absolute "$library")"
   if is_loaded; then
     note "replacing the running service"
     stop_service
@@ -234,14 +250,21 @@ write_service() {
   esac
 }
 
+# Not with ${x//</&lt;}: from bash 5.2 the & there is what was matched.
+xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g'; }
+
 write_plist() {
-  local runtime_path="$2" argument arguments=""
+  local runtime_path="$2" argument arguments="" settings=""
   shift 2
   for argument in "$@"; do
-    argument="${argument//&/&amp;}"
     arguments="$arguments
-        <string>${argument//</&lt;}</string>"
+        <string>$(xml "$argument")</string>"
   done
+  while IFS= read -r argument; do
+    [ -n "$argument" ] || continue
+    settings="$settings
+        <key>${argument%%=*}</key><string>$(xml "${argument#*=}")</string>"
+  done <<< "$(state_settings)"
   mkdir -p "$(dirname "$PLIST")"
   cat > "$PLIST" <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -262,7 +285,7 @@ write_plist() {
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key><string>$runtime_path</string>
-        <key>SORTYOURPAPERYA_LOG_FILE</key><string>$LOG_FILE</string>
+        <key>SORTYOURPAPERYA_LOG_FILE</key><string>$LOG_FILE</string>$settings
     </dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
@@ -276,7 +299,7 @@ PLIST_EOF
 }
 
 write_unit() {
-  local description="$1" runtime_path="$2" argument command
+  local description="$1" runtime_path="$2" argument command settings=""
   shift 2
   command="\"$VENV_DIR/bin/sortyourpaperya\""
   for argument in "$@"; do
@@ -286,6 +309,11 @@ write_unit() {
       *) command="$command $argument" ;;
     esac
   done
+  while IFS= read -r argument; do
+    # Quoted for the spaces; a % means something to systemd.
+    [ -z "$argument" ] || settings="$settings
+Environment=\"${argument//%/%%}\""
+  done <<< "$(state_settings)"
   mkdir -p "$UNIT_DIR"
   cat > "$UNIT" <<UNIT_EOF
 [Unit]
@@ -307,7 +335,7 @@ ExecStart=$command
 # service while the same command works by hand. SORTYOURPAPERYA_LOG_FILE sends the log
 # through a rotating handler, so months of running cannot fill the disk.
 Environment=PATH=$runtime_path
-Environment=SORTYOURPAPERYA_LOG_FILE=$LOG_FILE
+Environment="SORTYOURPAPERYA_LOG_FILE=$LOG_FILE"$settings
 Restart=always
 RestartSec=10
 # The journal keeps a traceback from a crash; the log itself goes to

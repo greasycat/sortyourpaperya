@@ -162,8 +162,10 @@ check_prerequisites() {
     if command -v systemctl >/dev/null 2>&1; then
       ok "systemctl found, for the background service"
     else
-      printf '  %s✗%s a background service needs systemd. Without it, run `sortyourpaperya watch` under\n' "$RED" "$RESET"
-      printf '      whatever supervisor you use.\n'
+      printf '  %s✗%s a background service needs systemd. Without it, run under whatever\n' "$RED" "$RESET"
+      printf '      supervisor you use:\n'
+      [ "$WANT_SERVICE" = 0 ] || printf '      sortyourpaperya watch\n'
+      [ "$WANT_WEB" = 0 ] || printf '      sortyourpaperya web --serve\n'
       MISSING=1
     fi
   fi

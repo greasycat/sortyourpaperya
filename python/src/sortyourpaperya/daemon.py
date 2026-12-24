@@ -122,9 +122,12 @@ async def _db(library: Library, args: dict[str, Any], emit: Emit) -> Any:
                 "a reading statement may not contain a writing one"
             )
     fn = getattr(library.db, method)
-    return protocol.dump(
-        fn(*protocol.load(args.get("args", [])), **protocol.load(args.get("kwargs", {})))
-    )
+    try:
+        return protocol.dump(
+            fn(*protocol.load(args.get("args", [])), **protocol.load(args.get("kwargs", {})))
+        )
+    finally:
+        library.release()
 
 
 # What a client may ask the watcher to change on its behalf. Derived from what
@@ -168,10 +171,14 @@ async def _write(library: Library, args: dict[str, Any], emit: Emit) -> Any:
         target = getattr(library.db, method)
     else:
         raise protocol.ProtocolError(f"not a writable method: {method!r}")
-    result = target(
-        *protocol.load(args.get("args", [])), **protocol.load(args.get("kwargs", {}))
-    )
-    return protocol.dump(result)
+    try:
+        return protocol.dump(
+            target(*protocol.load(args.get("args", [])), **protocol.load(args.get("kwargs", {})))
+        )
+    finally:
+        # Not kept until the next pass: whoever asked reads the library next,
+        # and a large one does not fit in an answer from here.
+        library.release()
 
 
 @op("ingest")

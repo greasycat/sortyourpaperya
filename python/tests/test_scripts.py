@@ -142,7 +142,7 @@ def test_the_systemd_unit_carries_poppler_and_the_rotating_log(
 
     unit = (home / "units" / "sortyourpaperya.service").read_text()
     assert f"Environment=PATH={poppler}:" in unit
-    assert f"Environment=SORTYOURPAPERYA_LOG_FILE={home}/logs/sortyourpaperya.log" in unit
+    assert f'Environment="SORTYOURPAPERYA_LOG_FILE={home}/logs/sortyourpaperya.log"' in unit
 
 
 def test_installing_a_systemd_service_enables_it(
@@ -584,3 +584,55 @@ def test_the_page_is_not_installed_for_a_library_that_is_not_there(
     env = _service_env(home, tmp_path, "systemd")
     result = _run(SERVICE, "web", "install", str(tmp_path / "nowhere"), env=env)
     assert result.returncode != 0 and "does not exist" in result.stderr
+
+
+@pytest.mark.parametrize("init", ["systemd", "launchd"])
+def test_a_service_is_given_whole_paths_and_where_state_is_kept(
+    home: Path, tmp_path: Path, init: str
+) -> None:
+    """It does not run from the folder it was installed from, nor from the shell's settings."""
+    import plistlib
+    import shlex
+
+    (tmp_path / "in box").mkdir()
+    (tmp_path / "li b").mkdir()
+    state = str(tmp_path / "my <state> & 5%")
+    env = _service_env(home, tmp_path, init, {"XDG_STATE_HOME": state})
+    here = {"env": {**os.environ, **env}, "cwd": tmp_path, "capture_output": True, "text": True}
+    subprocess.run([str(SERVICE), "install", "in box", "li b"], **here)
+    subprocess.run([str(SERVICE), "web", "install", "li b"], **here)
+    # With no folder named, the one `sypy web` would look for.
+    for named in (False, True):
+        if named:
+            here["env"]["SYP_OUTPUT"] = "li b"
+            subprocess.run([str(SERVICE), "web", "install"], **here)
+        for service in ("", "web"):
+            if init == "systemd":
+                name = "sortyourpaperya-web" if service else "sortyourpaperya"
+                lines = (home / "units" / f"{name}.service").read_text().splitlines()
+                (start,) = [x for x in lines if x.startswith("ExecStart=")]
+                args = shlex.split(start.partition("=")[2])
+                assert f'Environment="XDG_STATE_HOME={state.replace("%", "%%")}"' in lines
+            else:
+                name = f"com.sortyourpaperya.{service or 'watcher'}.plist"
+                plist = plistlib.loads((home / "Library/LaunchAgents" / name).read_bytes())
+                args = plist["ProgramArguments"]
+                assert plist["EnvironmentVariables"]["XDG_STATE_HOME"] == state
+            assert args[args.index("--library") + 1] == str(tmp_path / "li b")
+            if not service:
+                assert args[args.index("--input") + 1] == str(tmp_path / "in box")
+
+
+def test_without_systemd_the_page_is_not_told_to_be_the_watcher(home: Path, tmp_path: Path) -> None:
+    import shutil
+
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    for tool in ("bash", "env", "dirname", "id", "python3"):
+        (bare / tool).symlink_to(shutil.which(tool))
+    _stub(bare, "uname", "echo Linux")
+    env = {"HOME": str(home), "PATH": str(bare), "NO_COLOR": "1"}
+    for args in ((SERVICE, "web", "install", str(tmp_path)), (INSTALL, "--web", "--check")):
+        result = subprocess.run([str(a) for a in args], env=env, capture_output=True, text=True)
+        said = result.stdout + result.stderr
+        assert "sortyourpaperya web --serve" in said and "sortyourpaperya watch" not in said, said

@@ -985,20 +985,28 @@ def web(
         listener = _listen(port)
         port = listener.getsockname()[1]
         serving = webapp.WebApp(root, webapp.remember(port, root))
-        typer.echo(f"http://127.0.0.1:{port}/\n{root}")
+        where = f"http://127.0.0.1:{port}/"
+        if os.environ.get("SORTYOURPAPERYA_LOG_FILE"):
+            # As a service, where what is printed is taken for a crash.
+            logging.getLogger(__name__).info("serving %s at %s", root, where)
+        else:
+            typer.echo(f"{where}\n{root}")
         # Its log goes where ours does: under the service, the rotating file.
         config = uvicorn.Config(
             serving.app(), log_level="warning", log_config=None, timeout_graceful_shutdown=1
         )
-        with contextlib.suppress(KeyboardInterrupt):
-            uvicorn.Server(config).run(sockets=[listener])
+        try:
+            with contextlib.suppress(KeyboardInterrupt):
+                uvicorn.Server(config).run(sockets=[listener])
+        finally:
+            webapp.forget(port)
         return
     page = webapp.address(root)
     if page is None:
-        other = webapp.serving()
+        others = ", ".join(map(str, webapp.serving()))
         typer.echo(
-            f"error: the page that is running shows another library, {other}"
-            if other
+            f"error: the page that is running shows another library, {others}"
+            if others
             else "error: the library page is not running. To have it always there:\n"
             f"  {_SERVICE_SCRIPT} web install\n"
             "or, until ctrl-c: sypy web --serve",
@@ -1008,8 +1016,11 @@ def web(
     if no_browser:
         typer.echo(page)
         return
-    webapp.open_browser(page)
-    typer.echo(f"opened {page.partition('#')[0]}")
+    if webapp.open_browser(page):
+        typer.echo(f"opened {page.partition('#')[0]}")
+    else:
+        typer.echo(webapp.NO_BROWSER, err=True)
+        typer.echo(page)
 
 
 def _listen(port: int):

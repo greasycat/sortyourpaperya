@@ -109,7 +109,9 @@ function arrange() {
 }
 
 function update({ top = false } = {}) {
+  const on = shown[at]?.id;
   arrange();
+  at = top ? -1 : shown.findIndex((paper) => paper.id === on); // the same document, wherever it is now
   const all = shown.length === papers.length;
   $("count").textContent = all ? papers.length : `${shown.length} of ${papers.length}`;
   $("sort-name").textContent = SORTS[view.sort].name;
@@ -137,6 +139,7 @@ function drawRows(changed) {
   const last = Math.min(shown.length, first + Math.ceil(shelf.clientHeight / ROW) + 9);
   const wanted = new Set();
   let arrivals = 0;
+  let above = null;
   for (let index = first; index < last; index++) {
     const paper = shown[index];
     wanted.add(paper.id);
@@ -150,11 +153,12 @@ function drawRows(changed) {
         row.addEventListener("animationend", () => row.classList.remove("new"), { once: true });
       }
       row.style.setProperty("--y", `${index * ROW}px`);
-      $("list").append(row);
+      above ? above.after(row) : $("list").prepend(row);
     } else {
       if (row.paper !== paper) fillRow(row, paper);
       row.style.setProperty("--y", `${index * ROW}px`);
     }
+    above = row;
     row.setAttribute("aria-posinset", index + 1);
     row.setAttribute("aria-setsize", shown.length);
     row.classList.toggle("at", index === at);
@@ -169,7 +173,33 @@ function drawRows(changed) {
     row.classList.add("gone");
     setTimeout(() => row.remove(), 250);
   }
+  if (changed) {
+    clearTimeout(settling);
+    settling = setTimeout(putInOrder, 800);
+  }
 }
+
+// Tab and a screen reader go by the order in the document, not by the place on
+// the screen. Put right only once the rows have moved, because taking one out
+// to put it elsewhere stops its animation; and round the one with the focus,
+// which would lose it.
+let settling;
+function putInOrder() {
+  const inOrder = shown.map((paper) => rows.get(paper.id)).filter(Boolean);
+  if (inOrder.every((row, index) => !index || inOrder[index - 1].compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+  const kept = inOrder.findIndex((row) => row.contains(document.activeElement));
+  inOrder.forEach((row, index) => {
+    if (index < kept) inOrder[kept].before(row);
+    else if (index > kept) $("list").append(row);
+  });
+}
+
+// The keyboard is on whichever row has the focus, however it got there.
+$("list").addEventListener("focusin", (event) => {
+  const id = event.target.closest(".row").paper.id;
+  at = shown.findIndex((paper) => paper.id === id);
+  for (const row of rows.values()) row.classList.toggle("at", row.paper.id === id);
+});
 
 function makeRow(paper) {
   const box = make("input", { type: "checkbox" });
@@ -461,9 +491,11 @@ $("chosen-delete").addEventListener("click", () => remove(chosenIds()));
 
 let open = null;
 let fromList = false; // whether going back in the history is going to the list
+let leaving = false; // asked to go back, which happens a moment later
 let emptying;
 
 function show(id) {
+  leaving = false;
   if (id === open) return;
   const paper = byId.get(id);
   if (id && !paper) {
@@ -495,11 +527,17 @@ function show(id) {
 }
 
 const wanted = () => new URLSearchParams(location.hash.slice(1)).get("paper");
-window.addEventListener("hashchange", () => { fromList = open === null && wanted() !== null; show(wanted()); });
+window.addEventListener("hashchange", () => {
+  // An address from `sypy web`, given to a tab that is already here.
+  if (new URLSearchParams(location.hash.slice(1)).has("once")) { location.reload(); return; }
+  if (!version) return; // `refresh` opens it, once there is a list to find it in
+  fromList = open === null && wanted() !== null;
+  show(wanted());
+});
 
 function back() {
-  if (open === null) return;
-  if (fromList) { history.back(); return; }
+  if (open === null || leaving) return;
+  if (fromList) { leaving = true; history.back(); return; }
   history.replaceState(null, "", "/");
   show(null);
 }
@@ -611,6 +649,8 @@ async function refresh() {
     if (lost) say("");
     lost = false;
     if (!said.papers) return;
+    const first = !version;
+    const before = JSON.stringify(byId.get(open));
     version = said.version;
     papers = said.papers.map((paper) => ({
       ...paper,
@@ -618,7 +658,15 @@ async function refresh() {
     }));
     byId = new Map(papers.map((paper) => [paper.id, paper]));
     update();
-    if (open !== null) byId.has(open) ? drawAbout() : back();
+    if (first && wanted()) {
+      document.body.classList.add("at-once");
+      show(wanted());
+      requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("at-once")));
+    } else if (open !== null && !byId.has(open)) {
+      back();
+    } else if (open !== null && JSON.stringify(byId.get(open)) !== before) {
+      drawAbout(); // and not otherwise: someone may be reading a note in it
+    }
   } catch (error) {
     if (error.status === 403) {
       $("count").textContent = "";
@@ -633,11 +681,13 @@ async function refresh() {
 
 await enter();
 if ((await refresh()) !== "refused") {
-  if (wanted()) {
-    document.body.classList.add("at-once");
-    show(wanted());
-    requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("at-once")));
-  }
-  setInterval(() => { if (!document.hidden) refresh(); }, 3000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  let asking = false; // the answer can take long, and one question is enough
+  const poll = async () => {
+    if (asking || document.hidden) return;
+    asking = true;
+    await refresh();
+    asking = false;
+  };
+  setInterval(poll, 3000);
+  document.addEventListener("visibilitychange", poll);
 }

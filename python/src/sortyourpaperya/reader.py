@@ -81,8 +81,9 @@ def start_in_background(file_id: str, library_root: Path, *options: str) -> str:
     from . import webapp
 
     if not options and (page := webapp.address(library_root, file_id)):
-        webapp.open_browser(page)
-        return f"opened in the library at {page.partition('#')[0]}"
+        if webapp.open_browser(page):
+            return f"opened in the library at {page.partition('#')[0]}"
+        return f"{webapp.NO_BROWSER}\n{page}"
     command = [
         # -P: `-m` would otherwise import from whatever folder this was run in.
         sys.executable, "-P", "-m", "sortyourpaperya.cli", "reader", file_id,

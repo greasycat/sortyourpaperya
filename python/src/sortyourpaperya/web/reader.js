@@ -282,11 +282,17 @@ $("passage-clear").addEventListener("click", () => {
 
 // Kept up to date, because a selection made in another reader replaces this one.
 let lost = false;
+let unopened = ""; // why the document could not be, which nothing here mends
 const refresh = () =>
   inTurn(async () => {
-    if (lost) return;
+    if (lost && !library) return; // that server is gone for good
     try {
       const state = await (await api("state")).json();
+      if (lost) {
+        lost = false;
+        showError(unopened);
+        $("empty").hidden = current !== null;
+      }
       document.title = state.title;
       $("title").textContent = state.title;
       if ((state.selection?.id ?? null) !== current && !pressed) {
@@ -296,13 +302,16 @@ const refresh = () =>
         showPassage(state.selection);
       }
     } catch (error) {
+      if (lost) return;
       lost = true;
       showPassage(null);
       $("empty").hidden = true;
       showError(
-        error instanceof TypeError
-          ? "This reader has stopped. Open the document again to select in it."
-          : error.message,
+        !(error instanceof TypeError)
+          ? error.message
+          : library
+            ? "The library page is not running. Selecting works again once it is."
+            : "This reader has stopped. Open the document again to select in it.",
       );
     }
   });
@@ -314,4 +323,7 @@ window.addEventListener("focus", refresh);
 // The library stays up by itself.
 if (!library) api("presence").then((response) => response.text()).catch(() => {});
 
-openDocument().catch((error) => showError(`Could not open the document: ${error.message}`));
+openDocument().catch((error) => {
+  unopened = `Could not open the document: ${error.message}`;
+  showError(unopened);
+});

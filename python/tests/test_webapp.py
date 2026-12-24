@@ -42,7 +42,9 @@ def serving(root) -> WebApp:
 
 
 @pytest.fixture
-def page(serving):
+def page(serving, monkeypatch):
+    # There is no connection here for the kernel to know the owner of.
+    monkeypatch.setattr(webapp, "_by_this_user", lambda _request: True)
     with TestClient(serving.app(), base_url="http://127.0.0.1") as client:
         client.headers["x-sypy-token"] = serving.token
         yield client
@@ -69,6 +71,58 @@ def test_the_library_is_not_held_between_requests(page, root) -> None:
     with Library(root) as library:  # would wait, and then fail
         library.db.count()
         library.remove("def456")
+
+
+def test_a_library_that_is_moved_away_is_not_made_again(page, root) -> None:
+    page.get("/api/papers")
+    away = root.with_name("away")
+    root.rename(away)
+    for method, path, body in (
+        ("GET", "/api/papers", None),
+        ("POST", "/api/paper/abc123/retag", {"category": "A", "ask": False}),
+        ("POST", "/api/paper/abc123/retag", {"category": "A", "ask": True}),
+        ("POST", "/api/paper/abc123/remove", None),
+    ):
+        said = page.request(method, path, json=body)
+        assert said.status_code == 410 and "no library" in said.json()["error"], path
+    root.mkdir()  # as the place a drive is mounted on is still there
+    assert page.get("/api/papers").status_code == 410
+    assert not list(root.iterdir())
+    root.rmdir()
+    away.rename(root)
+    assert len(page.get("/api/papers").json()["papers"]) == 2
+
+
+def test_a_folder_with_no_library_yet_is_an_empty_one(tmp_path) -> None:
+    app = WebApp(tmp_path, "t" * 40)
+    with TestClient(app.app(), base_url="http://127.0.0.1") as client:
+        client.headers["x-sypy-token"] = app.token
+        assert client.get("/api/papers").json()["papers"] == []
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_change_the_watcher_is_slow_to_make_holds_nothing_up(page, root, monkeypatch) -> None:
+    asked, answer = threading.Event(), threading.Event()
+
+    class Busy:
+        def remove(self, _file_id):
+            asked.set()
+            assert answer.wait(20)
+
+    monkeypatch.setattr(webapp.client, "writing", lambda _root: contextlib.nullcontext(Busy()))
+    removing = threading.Thread(target=page.post, args=("/api/paper/def456/remove",))
+    removing.start()
+    try:
+        assert asked.wait(10)
+        with Library(root) as library:  # so that the list has to be read again
+            library.retag("abc123", ["Maths"])
+        reading_list = threading.Thread(target=page.get, args=("/api/papers",), daemon=True)
+        reading_list.start()
+        reading_list.join(10)
+        assert not reading_list.is_alive()
+    finally:
+        answer.set()
+        removing.join(10)
 
 
 # ---- acting
@@ -109,7 +163,7 @@ def test_the_model_is_asked_by_the_watcher_when_there_is_one(page, root, monkeyp
     monkeypatch.setattr(webapp.client, "serving", lambda _root: True)
     monkeypatch.setattr(webapp.client, "call", call)
     # Only the question goes to it here; the move takes the ordinary way.
-    monkeypatch.setattr(webapp.client, "to_write", lambda root: Library(root))
+    monkeypatch.setattr(webapp.client, "writing", Library)
 
     said = page.post("/api/paper/abc123/retag", json={"category": "Maths", "ask": True})
     assert said.json() == {"category": ["Maths", "Bandits"]}
@@ -151,6 +205,8 @@ def test_open_hands_the_file_to_the_desktop(page, root, monkeypatch) -> None:
     monkeypatch.setattr(webapp.shutil, "which", lambda name: f"/usr/bin/{name}")
     page.post("/api/paper/abc123/open")
     assert started[1][0] == "systemd-run" and started[1][-1] == document
+    # `gio open` is done at once, and would take the viewer with it.
+    assert "--property=KillMode=process" in started[1]
 
 
 # ---- reading
@@ -183,7 +239,6 @@ def test_nothing_is_answered_without_the_token(serving) -> None:
     with TestClient(serving.app(), base_url="http://127.0.0.1") as stranger:
         for method, path in (
             ("GET", "/api/papers"),
-            ("GET", "/api/ping"),
             ("POST", "/api/ticket"),
             ("POST", "/api/enter"),
             ("GET", "/api/paper/abc123/pdf"),
@@ -225,9 +280,12 @@ def test_another_name_for_this_machine_is_refused(serving) -> None:
 def test_the_token_outlives_a_restart_and_is_nobody_elses(tmp_path) -> None:
     token = webapp.remember(1234, tmp_path)
     assert webapp.remember(5678, tmp_path) == token
-    record = webapp._record_path()
-    assert json.loads(record.read_text())["port"] == 5678
+    record = webapp._token_path()
+    assert json.loads(record.read_text()) == {"token": token}
     assert stat.S_IMODE(record.stat().st_mode) == 0o600
+    assert set(webapp._places()) == {1234, 5678}
+    webapp.forget(5678)
+    assert webapp._places() == {1234: tmp_path.resolve()}
 
 
 # ---- the commands
@@ -279,9 +337,87 @@ def test_an_address_from_the_command_lets_a_browser_in(running, tmp_path) -> Non
 
 def test_a_document_opens_in_the_page_when_it_is_running(running, monkeypatch) -> None:
     opened = []
-    monkeypatch.setattr(webapp, "open_browser", opened.append)
+    monkeypatch.setattr(webapp, "open_browser", lambda url: opened.append(url) or True)
     assert "opened in the library" in reading.start_in_background("abc123", running)
     assert opened[0].endswith("&paper=abc123")
+
+
+def test_with_no_browser_the_address_is_printed_whole(running, monkeypatch) -> None:
+    import webbrowser
+
+    monkeypatch.setattr(webbrowser, "open", lambda _url: False)
+    assert "#once=" in reading.start_in_background("abc123", running)
+    result = CliRunner().invoke(cli, ["web", "--library", str(running)])
+    assert "#once=" in result.output and "opened" not in result.output
+
+
+def test_a_second_server_does_not_hide_the_first(running, tmp_path) -> None:
+    webapp.remember(1, running)  # on the same library, and since killed
+    webapp.remember(2, tmp_path)
+    assert webapp.address(running)
+    assert webapp.serving() == [running.resolve()]
+
+
+def test_the_token_is_not_sent_to_whoever_took_the_port(root) -> None:
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    heard = []
+
+    class Stranger(BaseHTTPRequestHandler):
+        answers = iter([b'{"status": "ok"}', b"[]", b"no", b'{"proof": "abc"}'])
+
+        def do_GET(self):
+            heard.append(str(self.headers) + self.path)
+            said = next(self.answers)
+            self.send_response(200)
+            self.send_header("content-length", str(len(said)))
+            self.end_headers()
+            self.wfile.write(said)
+
+        do_POST = do_GET
+
+        def log_message(self, *_args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Stranger) as stranger:
+        threading.Thread(target=stranger.serve_forever).start()
+        try:
+            token = webapp.remember(stranger.server_port, root)
+            for _ in range(4):
+                assert webapp.address(root) is None
+        finally:
+            stranger.shutdown()
+    assert len(heard) == 4 and not any(token in said for said in heard)
+
+
+def test_a_connection_is_known_to_be_ours(monkeypatch) -> None:
+    import os
+    import socket
+    import sys
+    from types import SimpleNamespace
+
+    if not sys.platform.startswith("linux"):
+        pytest.skip("only Linux says")
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        with socket.create_connection(listener.getsockname()) as made:
+            request = SimpleNamespace(
+                scope={"server": listener.getsockname(), "client": made.getsockname()}
+            )
+            assert webapp._by_this_user(request)
+            mine = os.getuid()
+            monkeypatch.setattr(os, "getuid", lambda: mine + 1)
+            assert not webapp._by_this_user(request)
+
+
+def test_as_a_service_the_address_goes_to_the_log(root, monkeypatch, tmp_path, capsys, caplog):
+    import uvicorn
+
+    monkeypatch.setenv("SORTYOURPAPERYA_LOG_FILE", str(tmp_path / "log"))
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets: sockets[0].close())
+    with caplog.at_level("INFO", logger="sortyourpaperya"):
+        web(serve=True, port=0, no_browser=True, library_dir=root)
+    assert capsys.readouterr().out == "" and "http://127.0.0.1:" in caplog.text
+    assert webapp._places() == {}  # and it is no longer said to be there
 
 
 def test_with_no_page_running_the_command_says_how_to_have_one(root) -> None:
@@ -308,3 +444,31 @@ async def test_the_watcher_answers_where_a_document_belongs(library, tmp_path, m
             await watcher.call_async(library.root, "suggest", {"id": "nope"})
     finally:
         await server.stop()
+
+
+async def test_the_watcher_lets_go_of_the_library_after_answering(library, tmp_path) -> None:
+    """What does not fit in an answer can then be read from the file."""
+    from sortyourpaperya import daemon, protocol
+
+    library.file_paper(PAPER, write_pdf(tmp_path / "in.pdf", "x"))
+    server = daemon.Server(library)
+    await server.start()
+    try:
+        for op, method, args in (("write", "retag", ["abc123", ["B"]]), ("db", "count", [])):
+            await watcher.call_async(
+                library.root, op, {"method": method, "args": protocol.dump(args), "kwargs": {}}
+            )
+            assert library.db._connection is None, op
+    finally:
+        await server.stop()
+
+
+async def test_an_answer_too_long_is_said_to_be(monkeypatch) -> None:
+    import asyncio
+
+    from sortyourpaperya.protocol import ProtocolError
+
+    stream = asyncio.StreamReader(limit=10)
+    stream.feed_data(b"x" * 100 + b"\n")
+    with pytest.raises(ProtocolError, match="too long"):
+        await watcher._read_line(stream)

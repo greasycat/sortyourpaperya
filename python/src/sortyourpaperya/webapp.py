@@ -10,23 +10,27 @@ A document is read in the page `sypy reader` serves, on a route of its own.
 
 The port is fixed and the token outlives a restart, so the page can be
 bookmarked. `sypy web` lets a browser in: it asks the running server, with the
-token only this user can read, for an address that works once.
+token only this user can read, for an address that works once, and only for a
+program of this user's.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import hmac
 import http.client
 import json
 import logging
 import os
 import secrets
 import shutil
+import sys
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import duckdb
 from starlette.applications import Starlette
@@ -50,6 +54,8 @@ log = logging.getLogger(__name__)
 # Fixed, so that the address can be kept. `SYPY` on a telephone.
 DEFAULT_PORT = 7979
 
+NO_BROWSER = "no browser could be started. This address works once:"
+
 # How long an address handed out by `sypy web` can be used, once.
 TICKET_SECONDS = 600.0
 
@@ -64,19 +70,40 @@ MAX_NOTE_CHARS = 200_000
 FAILURES = (RuntimeError, OSError, duckdb.Error)
 
 
-# ---- the running server, as another process finds it -----------------------
+class NoLibrary(LibraryError):
+    """The library's folder or its database is not there."""
 
 
-def _record_path() -> Path:
+# ---- the running servers, as another process finds them --------------------
+#
+# The token is this user's and the same for every server. Each writes down its
+# own port and library, so that one run in a terminal for a while does not hide
+# the one that is always there.
+
+
+def _token_path() -> Path:
     return state_dir() / "web.json"
 
 
-def _record() -> dict[str, Any]:
+def _place_path(port: int) -> Path:
+    return state_dir() / "web" / f"{port}.json"
+
+
+def _kept(path: Path) -> dict[str, Any]:
     try:
-        kept = json.loads(_record_path().read_text(encoding="utf-8"))
+        kept = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return kept if isinstance(kept, dict) else {}
+
+
+def _keep(path: Path, kept: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = path.with_name(f"{path.name}.{os.getpid()}")
+    handle = os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(handle, "w", encoding="utf-8") as file:
+        json.dump(kept, file)
+    os.replace(fresh, path)
 
 
 def remember(port: int, library_root: Path) -> str:
@@ -85,62 +112,132 @@ def remember(port: int, library_root: Path) -> str:
     The token is kept from one run to the next. Browsers hold on to it, and a
     restart would otherwise lock every one of them out.
     """
-    token = _record().get("token")
+    token = _kept(_token_path()).get("token")
     if not isinstance(token, str) or len(token) < 32:
         token = secrets.token_urlsafe(32)
-    path = _record_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fresh = path.with_name(f"{path.name}.{os.getpid()}")
-    handle = os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(handle, "w", encoding="utf-8") as file:
-        json.dump({"token": token, "port": port, "library": str(library_root)}, file)
-    os.replace(fresh, path)
+        _keep(_token_path(), {"token": token})
+    _keep(_place_path(port), {"library": str(library_root.resolve())})
     return token
 
 
-def _ask(method: str, path: str) -> dict[str, Any] | None:
-    """One request to the running server, or None when there is none."""
-    kept = _record()
-    if not isinstance(kept.get("port"), int) or not isinstance(kept.get("token"), str):
-        return None
+def forget(port: int) -> None:
+    """Take back what `remember` wrote about the server on this port."""
+    _place_path(port).unlink(missing_ok=True)
+
+
+def _places() -> dict[int, Path]:
+    """Where a server has been, by port. One that was killed is still in here."""
+    places = {}
+    for path in sorted(_place_path(0).parent.glob("*.json")):
+        library = _kept(path).get("library")
+        if path.stem.isdecimal() and isinstance(library, str):
+            places[int(path.stem)] = Path(library)
+    return places
+
+
+def _proof(token: str, port: int, nonce: str) -> str:
+    return hmac.new(token.encode(), f"{port} {nonce}".encode(), "sha256").hexdigest()
+
+
+@contextlib.contextmanager
+def _reached(port: int) -> Iterator[Callable[[str], str | None] | None]:
+    """A way to get a ticket from our server on this port, or None if it is not there.
+
+    Any user may listen on a port ours has left, and would be handed the token.
+    So the server first shows that it knows it, and what follows goes down that
+    same connection and no other.
+    """
+    token = _kept(_token_path()).get("token")
     # Not urllib: a proxy in the environment would be asked for 127.0.0.1.
-    connection = http.client.HTTPConnection("127.0.0.1", kept["port"], timeout=5)
-    try:
-        connection.request(method, path, headers={"x-sypy-token": kept["token"]})
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+
+    def ask(method: str, path: str, **headers: str) -> dict[str, Any]:
+        connection.request(method, path, headers=headers)
         response = connection.getresponse()
         said = json.loads(response.read())
-        return {**said, "port": kept["port"]} if response.status == 200 else None
-    except (OSError, ValueError, http.client.HTTPException):
-        return None
+        return said if response.status == 200 and isinstance(said, dict) else {}
+
+    def ticket() -> str | None:
+        try:
+            return ask("POST", "/api/ticket", **{"x-sypy-token": token}).get("ticket")
+        except (OSError, ValueError, http.client.HTTPException):
+            return None
+
+    try:
+        ours = False
+        if isinstance(token, str):
+            with contextlib.suppress(OSError, ValueError, http.client.HTTPException):
+                connection.connect()
+                connection.auto_open = 0  # never a second one, to who knows whom
+                nonce = secrets.token_hex(16)
+                proof = ask("GET", f"/api/ping?nonce={nonce}").get("proof")
+                ours = isinstance(proof, str) and hmac.compare_digest(
+                    proof.encode(), _proof(token, port, nonce).encode()
+                )
+        yield ticket if ours else None
     finally:
         connection.close()
 
 
-def serving() -> Path | None:
-    """The library the running page shows, or None when none is running."""
-    said = _ask("GET", "/api/ping")
-    return Path(said["library"]) if said else None
+def serving() -> list[Path]:
+    """The libraries that have a page running."""
+    found = []
+    for port, library in _places().items():
+        with _reached(port) as ticket:
+            if ticket:
+                found.append(library)
+    return found
 
 
 def address(library_root: Path, file_id: str | None = None) -> str | None:
     """An address that lets one browser in, once, if this library has a page."""
-    shown = serving()
-    if shown is None or shown.resolve() != library_root.resolve():
-        return None
-    said = _ask("POST", "/api/ticket")
-    if said is None:
-        return None
-    paper = f"&paper={file_id}" if file_id else ""
-    return f"http://127.0.0.1:{said['port']}/#once={said['ticket']}{paper}"
+    for port, library in _places().items():
+        if library != library_root.resolve():
+            continue
+        with _reached(port) as ticket:
+            if ticket and (once := ticket()):
+                paper = f"&paper={file_id}" if file_id else ""
+                return f"http://127.0.0.1:{port}/#once={once}{paper}"
+    return None
 
 
-def open_browser(url: str) -> None:
-    """Open an address, without waiting for a browser that is waited for."""
+def open_browser(url: str) -> bool:
+    """Open an address, without waiting for a browser that is waited for.
+
+    False when there is no browser that could be started.
+    """
     import webbrowser
 
-    opening = threading.Thread(target=webbrowser.open, args=(url,), daemon=True)
+    opened: list[bool] = []
+    opening = threading.Thread(target=lambda: opened.append(webbrowser.open(url)), daemon=True)
     opening.start()
     opening.join(3)  # long enough to have started it
+    return opening.is_alive() or any(opened)
+
+
+def _by_this_user(request: Request) -> bool:
+    """Whether the other end of the connection belongs to whoever runs this.
+
+    A browser is started with the ticket on its command line, which on Linux
+    every user of the machine can read, and so could use it first. Elsewhere
+    the kernel does not say, and this is not known to be false.
+    """
+    if not sys.platform.startswith("linux"):
+        return True
+    here, there = request.scope["server"][1], request.scope["client"][1]
+    owners = set()
+    # The second for a program that reaches 127.0.0.1 through an IPv6 socket.
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            ports = [int(end.rpartition(":")[2], 16) for end in fields[1:3]]
+            if ports == [there, here]:
+                owners.add(int(fields[7]))
+    return owners == {os.getuid()}
 
 
 # ---- the server ------------------------------------------------------------
@@ -160,15 +257,19 @@ class WebApp:
         self.token = token
         self._tickets: dict[str, float] = {}
         self._sittings: dict[str, _Sitting] = {}
-        self._papers: dict[str, Paper] = {}
-        self._version = ""
+        # The documents, and the version of the library they are from. Replaced
+        # whole, since it is read without the lock.
+        self._list: tuple[str, dict[str, Paper]] = ("", {})
         # One visit to the library at a time. DuckDB refuses a reading and a
-        # writing connection to one file from the same process.
+        # writing connection to one file from the same process. Not held while
+        # the watcher makes a change: it may be minutes into a pass.
         self._visiting = threading.Lock()
 
     # ---- who may ask
 
     def _admits(self, path: str, given: bytes) -> bool:
+        if path == "/api/ping":
+            return True  # which is asked before the token is sent
         if path == "/api/enter":
             now = time.monotonic()
             self._tickets = {t: end for t, end in self._tickets.items() if end > now}
@@ -182,11 +283,19 @@ class WebApp:
 
     async def enter(self, request: Request) -> JSONResponse:
         """Trade a ticket for the token. `Guard` has checked it."""
+        if not _by_this_user(request):
+            return refuse(403, "that address is for another user of this machine")
         self._tickets.pop(request.headers["x-sypy-token"], None)
         return JSONResponse({"token": self.token})
 
-    async def ping(self, _request: Request) -> JSONResponse:
-        return JSONResponse({"library": str(self.root)})
+    async def ping(self, request: Request) -> JSONResponse:
+        """Show that this server knows the token, without saying it.
+
+        The port is the one asked on, so that an answer got here cannot be
+        passed off as another port's.
+        """
+        port, nonce = request.scope["server"][1], request.query_params.get("nonce", "")
+        return JSONResponse({"proof": _proof(self.token, port, nonce)})
 
     # ---- the list
 
@@ -201,30 +310,43 @@ class WebApp:
                 stamps.append("")
         return ".".join(stamps)
 
-    def _load(self) -> None:
+    def _present(self) -> bool:
+        """Whether there is a library to visit.
+
+        Asked first, because opening one that is not there creates it: an empty
+        one, where a folder was moved from or a drive is not mounted.
+        """
+        return (self.root / DB_FILE).is_file()
+
+    def _load(self) -> tuple[str, dict[str, Paper]]:
+        if self._list[0] == self._stamp():
+            return self._list  # without waiting for whoever is visiting
         with self._visiting:
             # Taken before reading: a change made meanwhile is then seen as one.
             version = self._stamp()
-            if version == self._version:
-                return
-            with client.to_read(self.root) as library:
-                papers = library.db.all_papers()
-            self._papers = {paper.file_id: paper for paper in papers}
-            self._version = version
+            if version == self._list[0]:
+                return self._list
+            papers: list[Paper] = []
+            if self._present():
+                with client.to_read(self.root) as library:
+                    papers = library.db.all_papers()
+            elif self._list[1] or not self.root.is_dir():
+                raise NoLibrary(f"no library at {self.root}")
+            self._list = version, {paper.file_id: paper for paper in papers}
+            return self._list
 
     def _paper(self, file_id: str) -> Paper:
-        self._load()
         try:
-            return self._papers[file_id]
+            return self._load()[1][file_id]
         except KeyError:
             raise LibraryError("that document is no longer in the library") from None
 
     def papers(self, request: Request) -> Response:
         """Every document, or only the version when the page has this one."""
-        self._load()
-        answer: dict[str, Any] = {"version": self._version}
-        if request.query_params.get("known") != self._version:
-            answer["papers"] = [_listed(paper) for paper in self._papers.values()]
+        version, papers = self._load()
+        answer: dict[str, Any] = {"version": version}
+        if request.query_params.get("known") != version:
+            answer["papers"] = [_listed(paper) for paper in papers.values()]
         return JSONResponse(answer)
 
     # ---- one document
@@ -288,8 +410,10 @@ class WebApp:
         command = [viewer(), str(path)]
         if os.environ.get("INVOCATION_ID") and shutil.which("systemd-run"):
             # Under the service: this process may have started before there was
-            # a desktop, and what it starts would be stopped along with it.
-            command = ["systemd-run", "--user", "--quiet", "--collect", *command]
+            # a desktop, and what it starts would be stopped along with it. Only
+            # the opener is waited for, which may be done once the viewer is up.
+            apart = ["--quiet", "--collect", "--property=KillMode=process"]
+            command = ["systemd-run", "--user", *apart, *command]
         spawn(command)
         return JSONResponse({})
 
@@ -328,6 +452,8 @@ class WebApp:
         from .llm import LazyOpenAiClient
 
         settings = resolve_settings(None, self.root)
+        if not self._present():
+            raise NoLibrary(f"no library at {self.root}")
         with self._visiting, client.to_read(self.root) as library:
             asked = recategorize.gather(library, file_id)
         return asyncio.run(
@@ -348,7 +474,13 @@ class WebApp:
         return JSONResponse({})
 
     def _change(self, change: Callable[[Library], Any]) -> None:
-        with self._visiting, client.to_write(self.root) as library:
+        if not self._present():
+            raise NoLibrary(f"no library at {self.root}")
+        with client.writing(self.root) as library:
+            if library is not None:
+                change(library)
+                return
+        with self._visiting, Library(self.root) as library:
             change(library)
 
     # ---- the app
@@ -391,7 +523,7 @@ async def _failed(_request: Request, error: Exception) -> JSONResponse:
     if isinstance(error, duckdb.IOException) and "lock" in said.lower():
         said = "another process is writing to the library; try again when it is done"
     log.info("refused: %s", said)
-    return refuse(409, said)
+    return refuse(410 if isinstance(error, NoLibrary) else 409, said)
 
 
 def _listed(paper: Paper) -> dict[str, Any]:

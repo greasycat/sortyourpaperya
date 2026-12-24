@@ -34,11 +34,12 @@ body { overflow: hidden; }
 #search { display: flex; align-items: center; border-radius: 18px; transition: background-color 0.3s; }
 #query {
   width: 0; padding: 0; border: 0; background: none; outline: none; opacity: 0;
+  visibility: hidden; /* or Tab would stop in a field nobody can see */
   transition: width 0.45s var(--glide), opacity 0.25s;
 }
 #search-close { width: 0; opacity: 0; visibility: hidden; overflow: hidden; transition: width 0.45s var(--glide), opacity 0.25s; }
 #search.open { background: var(--wash); }
-#search.open #query { width: min(300px, 38vw); opacity: 1; }
+#search.open #query { width: min(300px, 38vw); opacity: 1; visibility: visible; }
 #search.open #search-close { width: 36px; opacity: 1; visibility: visible; }
 #search.open:focus-within { box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.25); }
 

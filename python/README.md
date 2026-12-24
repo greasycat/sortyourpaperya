@@ -433,7 +433,8 @@ commands is not worth what it risks.
 not part of it: `sortyourpaperya-service web status`, `logs`, and `uninstall`
 are its own too. It starts at login and is always at `http://127.0.0.1:7979/`,
 so it can be bookmarked. Run `web install` again after updating, to restart it
-on the new code. `sypy web --serve` runs one in a terminal instead.
+on the new code. `sypy web --serve` runs one in a terminal instead; beside the
+service it needs a `--port` of its own, to show another library for a while.
 
 The page holds nothing open. It looks at the library's date every three seconds
 and reads it again only when that has changed, so what the watcher files, or a
@@ -442,7 +443,9 @@ watcher when one is running, as with every command.
 
 It answers on this machine only, and only to a browser that `sypy web` has let
 in. That opens an address which works once, and the browser then remembers; one
-that has not been let in is told which command to run.
+that has not been let in is told which command to run. On Linux the address also
+works only for a program of your own, since others can read it off the browser's
+command line.
 
 ## Reading with an agent
 
