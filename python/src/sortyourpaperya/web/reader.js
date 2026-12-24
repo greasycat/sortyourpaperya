@@ -10,7 +10,23 @@ const VENDOR = "/web/vendor/pdfjs";
 pdfjsLib.GlobalWorkerOptions.workerSrc = `${VENDOR}/pdf.worker.min.mjs`;
 
 const $ = (id) => document.getElementById(id);
-const headers = { "x-sypy-token": location.hash.slice(1) };
+// In the library this is a frame, which slides in over the list, and the list
+// is what knows the token. On its own the token is in the address.
+const library = location.pathname.startsWith("/read/") ? parent.library : null;
+if (location.pathname.startsWith("/read/") && !library) {
+  location.replace(`/#paper=${location.pathname.slice("/read/".length)}`);
+}
+const base = library ? `/api/paper/${location.pathname.slice("/read/".length)}` : "/api";
+const headers = { "x-sypy-token": library ? library.token() : location.hash.slice(1) };
+if (library) {
+  $("back").hidden = $("info").hidden = false;
+  $("back").addEventListener("click", () => library.back());
+  $("info").addEventListener("click", () => library.toggleInfo());
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") library.back();
+    if (event.key === "i" && event.target.tagName !== "INPUT") library.toggleInfo();
+  });
+}
 
 function showError(message) {
   $("error").textContent = message;
@@ -18,7 +34,7 @@ function showError(message) {
 }
 
 async function api(path, body) {
-  const response = await fetch(`/api/${path}`, {
+  const response = await fetch(`${base}/${path}`, {
     headers,
     ...(body && { method: "POST", body: JSON.stringify(body) }),
   });
@@ -31,7 +47,7 @@ async function api(path, body) {
 
 // The browser is started on an address that works once. Trade it for the token,
 // and leave that in the address so the page can be reloaded.
-if (location.hash.startsWith("#once=")) {
+if (!library && location.hash.startsWith("#once=")) {
   headers["x-sypy-token"] = location.hash.slice("#once=".length);
   try {
     const { token } = await (await api("enter", {})).json();
@@ -49,12 +65,21 @@ const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarge
 const viewer = new PDFViewer({ container: $("scroller"), viewer: $("viewer"), eventBus, linkService });
 linkService.setViewer(viewer);
 
+// The header lies over the pages, so what is gone to has to stop short of it.
+// Not when pdf.js puts back the place it was at, as it does after a zoom.
+const besideHeader = () => { $("scroller").scrollTop -= document.querySelector("header").offsetHeight; };
+const scrollTo = viewer.scrollPageIntoView.bind(viewer);
+viewer.scrollPageIntoView = (where) => {
+  scrollTo(where);
+  if (!where.allowNegativeOffset) besideHeader();
+};
+
 eventBus.on("pagesinit", () => { viewer.currentScaleValue = "page-width"; });
 eventBus.on("pagechanging", ({ pageNumber }) => { $("page").value = pageNumber; });
 
 async function openDocument() {
   const pdf = await pdfjsLib.getDocument({
-    url: "/api/pdf",
+    url: `${base}/pdf`,
     httpHeaders: headers,
     cMapUrl: `${VENDOR}/cmaps/`,
     cMapPacked: true,
@@ -69,7 +94,9 @@ async function openDocument() {
 }
 
 function goTo(page) {
-  if (page >= 1 && page <= viewer.pagesCount) viewer.currentPageNumber = page;
+  if (!(page >= 1 && page <= viewer.pagesCount)) return;
+  viewer.currentPageNumber = page;
+  besideHeader();
 }
 $("page").addEventListener("change", () => goTo($("page").valueAsNumber));
 $("zoom-in").addEventListener("click", () => viewer.increaseScale());
@@ -284,6 +311,7 @@ setInterval(refresh, 2000);
 window.addEventListener("focus", refresh);
 
 // Held open for as long as the page is, so that the server can tell when to quit.
-api("presence").then((response) => response.text()).catch(() => {});
+// The library stays up by itself.
+if (!library) api("presence").then((response) => response.text()).catch(() => {});
 
 openDocument().catch((error) => showError(`Could not open the document: ${error.message}`));

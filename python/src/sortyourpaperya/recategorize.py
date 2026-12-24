@@ -17,14 +17,36 @@ watcher, which waits 30 seconds and then fails.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+from .config import MAX_STEERING_CATEGORIES
 from .db import Paper
 from .extract import ExtractionError, PaperText, extract_paper_text
+from .library import Library, LibraryError
 from .llm import CategorySuggestion, LlmClient
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What a question about one document needs from the library."""
+
+    paper: Paper
+    path: Path
+    categories: list[str]
+
+
+def gather(library: Library, file_id: str) -> Asked:
+    """Read it all in one visit, so nothing is held open while asking."""
+    paper = library.db.get(file_id)
+    if paper is None:
+        raise LibraryError(f"no document with id {file_id}")
+    return Asked(
+        paper, library.store_path(paper), library.existing_categories(MAX_STEERING_CATEGORIES)
+    )
 
 
 async def suggest(

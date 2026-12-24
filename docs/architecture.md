@@ -42,6 +42,8 @@ and on why each boundary sits where it does.
   answers that stops a document being paid for twice.
 - `reader.py`: the local web server behind `sypy reader`. The page is in `web/`,
   with pdf.js vendored under `web/vendor/`.
+- `webapp.py`: the library page behind `sypy web`, a service beside the watcher.
+  It shows a document through `reader.py`, and changes one through `client.py`.
 - `selection.py`: what is selected in the reader, written where an agent can read
   it, and the note its answers are kept in.
 - `mcp_server.py`: the same as MCP tools. `skills/syp-selection` is the other way in.

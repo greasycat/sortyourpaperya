@@ -539,3 +539,48 @@ def test_the_installer_says_where_the_skill_goes(home: Path) -> None:
     result = _run(INSTALL, "--help", env={"HOME": str(home), "NO_COLOR": "1"})
 
     assert "SORTYOURPAPERYA_SKILLS_DIR" in result.stderr
+
+
+# ---- the library page, as a service of its own ------------------------------
+
+
+@pytest.mark.parametrize("init", ["systemd", "launchd"])
+def test_the_page_is_a_service_beside_the_watcher(home: Path, tmp_path: Path, init: str) -> None:
+    import plistlib
+    import shlex
+
+    inbox, library = tmp_path / "inbox", tmp_path / "My Library & Co"
+    inbox.mkdir()
+    library.mkdir()
+    env = _service_env(home, tmp_path, init)
+    _run(SERVICE, "install", str(inbox), str(library), env=env)
+
+    result = _run(SERVICE, "web", "install", str(library), env=env)
+
+    if init == "systemd":
+        assert result.returncode == 0, result.stderr
+        watcher = home / "units" / "sortyourpaperya.service"
+        page = home / "units" / "sortyourpaperya-web.service"
+        (line,) = [x for x in page.read_text().splitlines() if x.startswith("ExecStart=")]
+        args = shlex.split(line.partition("=")[2])
+        assert "Restart=always" in page.read_text()
+        calls = Path(env["SORTYOURPAPERYA_TEST_CALLS"]).read_text()
+        assert "enable --now sortyourpaperya-web.service" in calls
+    else:
+        agents = home / "Library" / "LaunchAgents"
+        watcher = agents / "com.sortyourpaperya.watcher.plist"
+        page = agents / "com.sortyourpaperya.web.plist"
+        args = plistlib.loads(page.read_bytes())["ProgramArguments"]
+    assert args[1:] == ["web", "--serve", "--library", str(library)]
+    assert "sortyourpaperya-web.log" in page.read_text()
+
+    _run(SERVICE, "web", "uninstall", env=env)
+    assert watcher.exists() and not page.exists()
+
+
+def test_the_page_is_not_installed_for_a_library_that_is_not_there(
+    home: Path, tmp_path: Path
+) -> None:
+    env = _service_env(home, tmp_path, "systemd")
+    result = _run(SERVICE, "web", "install", str(tmp_path / "nowhere"), env=env)
+    assert result.returncode != 0 and "does not exist" in result.stderr

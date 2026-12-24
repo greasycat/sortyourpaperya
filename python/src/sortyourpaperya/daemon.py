@@ -272,6 +272,34 @@ async def _search(
     return protocol.dump(hits)
 
 
+@op("suggest", locks_itself=True)
+async def _suggest(
+    library: Library, args: dict[str, Any], emit: Emit, server: "Server"
+) -> str:
+    """Ask the model where one document belongs, on the watcher's key.
+
+    Only asks: the caller decides whether to move it. `busy` covers the visit to
+    the library and not the request, which takes seconds.
+    """
+    from . import recategorize
+    from .config import resolve_settings
+    from .llm import LazyOpenAiClient
+
+    settings = resolve_settings(None, library.root)
+    async with server.busy:
+        asked = recategorize.gather(library, str(args.get("id") or ""))
+        library.release()
+    suggestion = await recategorize.suggest(
+        LazyOpenAiClient(settings.model),
+        asked.paper,
+        asked.path,
+        page_cutoff=settings.page_cutoff,
+        existing_categories=asked.categories,
+        suggested=str(args.get("proposed") or ""),
+    )
+    return suggestion.category
+
+
 @op("logout")
 async def _logout(library: Library, args: dict[str, Any], emit: Emit) -> Any:
     """Forget the stored key, from the process that owns the keyring access."""

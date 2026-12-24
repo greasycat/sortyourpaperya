@@ -6,11 +6,13 @@
 <title>sypy reader</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/web/vendor/pdfjs/pdf_viewer.css">
+<link rel="stylesheet" href="/web/look.css">
 <link rel="stylesheet" href="/web/reader.css">
 <script src="/web/reader.js" type="module"></script>
 </head>
 <body>
-<header>
+<header class="glass">
+  <button id="back" class="round" type="button" aria-label="Back to the library" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
   <h1 id="title"></h1>
   <div class="tools">
     <label>Page <input id="page" type="number" min="1" value="1"></label>
@@ -18,12 +20,13 @@
     <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
     <button id="zoom-fit" type="button">Fit</button>
     <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+    <button id="info" class="round" type="button" aria-label="About this document" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg></button>
   </div>
 </header>
 <main>
   <div id="scroller" tabindex="0"><div id="viewer" class="pdfViewer"></div></div>
 </main>
-<footer aria-live="polite">
+<footer class="glass" aria-live="polite">
   <p id="error" role="alert" hidden></p>
   <p id="empty">Select a passage, then ask your agent about it. In Claude Code: <code>/syp-selection what does this mean?</code></p>
   <div id="passage" hidden>

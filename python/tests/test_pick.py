@@ -902,7 +902,7 @@ def test_a_command_gone_before_the_path_reports_its_status(
 
     monkeypatch.setattr(pick.subprocess, "Popen", lambda cmd, **kw: Process())
     with pytest.raises(LibraryError, match=said):
-        pick._spawn("whatever", "/some/path")
+        pick.spawn("whatever", "/some/path")
 
 
 # ---- the reader ------------------------------------------------------------

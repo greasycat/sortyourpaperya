@@ -4,6 +4,7 @@
 #
 #   ./install.sh                 install `sortyourpaperya` (and `sypy`) on PATH
 #   ./install.sh --service       ...and run the watcher in the background
+#   ./install.sh --web           ...and keep the library's web page running
 #   ./install.sh --check         check prerequisites and stop
 #   ./install.sh --uninstall     take it back off
 #
@@ -25,6 +26,7 @@ MIN_PYTHON="3.11"
 CANDIDATE_PYTHONS="python3.14 python3.13 python3.12 python3.11 python3"
 
 WANT_SERVICE=0
+WANT_WEB=0
 CHECK_ONLY=0
 UNINSTALL=0
 
@@ -41,11 +43,12 @@ step() { printf '\n%s%s%s\n' "$BOLD" "$1" "$RESET"; }
 
 usage() {
   cat >&2 <<USAGE
-usage: ./install.sh [--service] [--check] [--uninstall]
+usage: ./install.sh [--service] [--web] [--check] [--uninstall]
 
   --service     also install the background watcher (launchd or systemd --user)
+  --web         also keep the library's page running in the background (\`sypy web\`)
   --check       report what is missing and stop, changing nothing
-  --uninstall   remove the \`sortyourpaperya\`/\`sypy\` and skill links, and the service if installed
+  --uninstall   remove the \`sortyourpaperya\`/\`sypy\` and skill links, and the services if installed
   -h, --help    this
 
   SORTYOURPAPERYA_VENV_DIR    where the virtualenv goes    (default $PACKAGE_DIR/.venv)
@@ -58,6 +61,7 @@ USAGE
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --service) WANT_SERVICE=1 ;;
+    --web) WANT_WEB=1 ;;
     --check) CHECK_ONLY=1 ;;
     --uninstall) UNINSTALL=1 ;;
     -h|--help) usage ;;
@@ -154,11 +158,11 @@ check_prerequisites() {
     printf '      failures until poppler is installed:\n      %s\n' "$(poppler_hint)"
   fi
 
-  if [ "$WANT_SERVICE" = 1 ] && [ "$PLATFORM" = Linux ]; then
+  if [ "$WANT_SERVICE$WANT_WEB" != 00 ] && [ "$PLATFORM" = Linux ]; then
     if command -v systemctl >/dev/null 2>&1; then
       ok "systemctl found, for the background service"
     else
-      printf '  %s✗%s --service needs systemd. Without it, run `sortyourpaperya watch` under\n' "$RED" "$RESET"
+      printf '  %s✗%s a background service needs systemd. Without it, run `sortyourpaperya watch` under\n' "$RED" "$RESET"
       printf '      whatever supervisor you use.\n'
       MISSING=1
     fi
@@ -197,8 +201,10 @@ on_path() {
 # ---- the work --------------------------------------------------------------
 
 do_uninstall() {
-  step "Removing the background service"
+  step "Removing the background services"
   SORTYOURPAPERYA_VENV_DIR="$VENV_DIR" "$PACKAGE_DIR/scripts/sortyourpaperya-service" uninstall 2>/dev/null \
+    || note_no_service
+  SORTYOURPAPERYA_VENV_DIR="$VENV_DIR" "$PACKAGE_DIR/scripts/sortyourpaperya-service" web uninstall 2>/dev/null \
     || note_no_service
   step "Removing the command and the agent skill"
   SORTYOURPAPERYA_VENV_DIR="$VENV_DIR" SORTYOURPAPERYA_BIN_DIR="$BIN_DIR" "$PACKAGE_DIR/scripts/sortyourpaperya-path" unwire
@@ -225,6 +231,11 @@ SORTYOURPAPERYA_FROM_INSTALLER=1 SORTYOURPAPERYA_PYTHON="$PYTHON" SORTYOURPAPERY
 if [ "$WANT_SERVICE" = 1 ]; then
   step "Installing the background service"
   SORTYOURPAPERYA_VENV_DIR="$VENV_DIR" "$PACKAGE_DIR/scripts/sortyourpaperya-service" install
+fi
+
+if [ "$WANT_WEB" = 1 ]; then
+  step "Installing the library page"
+  SORTYOURPAPERYA_VENV_DIR="$VENV_DIR" "$PACKAGE_DIR/scripts/sortyourpaperya-service" web install
 fi
 
 step "Done"
