@@ -13,8 +13,10 @@ body { overflow: hidden; }
   box-shadow: 0 0 40px rgb(0 0 0 / 0.14);
   transition: transform 0.55s var(--glide), visibility 0s 0.55s;
 }
-#paper iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; transition: opacity 0.35s; }
-#paper iframe.ready { opacity: 1; }
+/* One for each tab that has been looked at. Hidden and not taken out, or pdf.js
+   would find itself in a window of no width. */
+#paper iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; visibility: hidden; transition: opacity 0.3s, visibility 0s 0.3s; }
+#paper iframe.ready.on { opacity: 1; visibility: visible; z-index: 1; transition: opacity 0.3s; }
 #paper .coming { position: absolute; inset: 0; display: grid; place-items: center; padding: 10vw; text-align: center; color: var(--faint); font-size: 20px; text-wrap: balance; }
 .pushed #shelf { transform: translateX(-26%); }
 .pushed #veil { opacity: 1; }
@@ -27,21 +29,30 @@ body { overflow: hidden; }
   display: flex; align-items: center; gap: 4px;
   border-radius: 20px; box-shadow: var(--shadow), inset 0 0 0 1px rgb(255 255 255 / 0.7), 0 0 0 1px var(--line);
 }
-#bar h1 { flex: 1; margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
+#bar h1 { flex: none; max-width: 220px; margin: 0 12px 0 0; overflow: hidden; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
 #count { margin-left: 6px; font-weight: 400; font-size: 14px; color: var(--faint); font-variant-numeric: tabular-nums; }
 #sort, #filter { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 #filter.on { background: var(--ink); color: #fff; }
-#search { display: flex; align-items: center; border-radius: 18px; transition: background-color 0.3s; }
-#query {
-  width: 0; padding: 0; border: 0; background: none; outline: none; opacity: 0;
-  visibility: hidden; /* or Tab would stop in a field nobody can see */
-  transition: width 0.45s var(--glide), opacity 0.25s;
-}
-#search-close { width: 0; opacity: 0; visibility: hidden; overflow: hidden; transition: width 0.45s var(--glide), opacity 0.25s; }
-#search.open { background: var(--wash); }
-#search.open #query { width: min(300px, 38vw); opacity: 1; visibility: visible; }
-#search.open #search-close { width: 36px; opacity: 1; visibility: visible; }
-#search.open:focus-within { box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.25); }
+#search { flex: 1; min-width: 0; height: 36px; display: flex; align-items: center; padding-left: 11px; border-radius: 18px; background: var(--wash); transition: background-color 0.3s, box-shadow 0.2s; }
+#search > svg { flex: none; color: var(--muted); }
+#query { flex: 1; min-width: 0; padding: 0 9px; border: 0; background: none; outline: none; }
+#query::placeholder { color: var(--faint); }
+#query:placeholder-shown { text-overflow: ellipsis; }
+#search:focus-within { box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.25); }
+
+/* Before anything is looked for there is the search, and it is all there is.
+   The rest of the bar is hidden and not merely clear, or Tab would stop there. */
+#bar { transition: transform 0.6s var(--glide), max-width 0.6s var(--glide), padding 0.6s var(--glide); }
+#bar h1, #sort, #filter, #search-close { transition: max-width 0.6s var(--glide), margin 0.6s var(--glide), padding 0.6s var(--glide), opacity 0.3s, visibility 0s, background-color 0.18s; }
+#sort, #filter { max-width: 240px; }
+#search-close { max-width: 36px; }
+.bare #shelf { overflow: hidden; }
+.bare #bar { max-width: 600px; padding: 0 10px; transform: translateY(calc(36vh - 14px)); }
+.bare #bar h1, .bare #sort, .bare #filter, .bare #search-close { max-width: 0; margin: 0; padding: 0; opacity: 0; visibility: hidden; overflow: hidden; }
+.bare #search { background: none; box-shadow: none; }
+.bare #query { font-size: 17px; }
+.bare #nothing { margin-top: calc(36vh + 24px); }
+.bare #chosen-all { display: none; }
 
 #chips { max-width: 900px; margin: 0 auto; padding: 14px 8px 6px; display: flex; flex-wrap: wrap; gap: 8px; }
 .chip {
@@ -148,17 +159,43 @@ body { overflow: hidden; }
   border-radius: 22px; box-shadow: var(--shadow), 0 0 0 1px var(--line);
   transform: translateX(calc(100% + 30px)); visibility: hidden; transition: transform 0.5s var(--glide), visibility 0s 0.5s;
 }
+#about:has(details[open]) { width: min(580px, calc(100vw - 24px)); } /* lines of a note need the room */
 .pushed.informed #about { transform: none; visibility: visible; transition: transform 0.5s var(--glide), visibility 0s; }
-#about h2 { margin: 0 0 8px; font-size: 18px; line-height: 1.3; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-#about h3 { margin: 22px 0 7px; font-size: 12.5px; font-weight: 600; color: var(--faint); }
-#about p { margin: 0; white-space: pre-line; color: var(--muted); overflow-wrap: anywhere; }
+#about > h2 { margin: 0 0 8px; font-size: 18px; line-height: 1.3; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+#about > h3, #about > div > h3 { margin: 22px 0 7px; font-size: 12.5px; font-weight: 600; color: var(--faint); }
+#about > p { margin: 0; white-space: pre-line; color: var(--muted); overflow-wrap: anywhere; }
 #about .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 #about .chip { animation: none; }
 #about .actions { display: flex; gap: 6px; margin: 18px 0 0; }
 #about .actions button { flex: 1; background: var(--wash); }
 #about details { border-top: 1px solid var(--line); }
 #about summary { padding: 9px 0; cursor: pointer; }
-#about pre { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 inherit; font-family: inherit; color: var(--muted); }
+
+/* ---- a note ---- */
+.note { padding: 2px 0 14px; font-size: 14px; line-height: 1.6; overflow-wrap: break-word; }
+.note > :first-child { margin-top: 0; }
+.note :is(h1, h2, h3, h4, h5, h6) { margin: 1.5em 0 0.5em; font-size: 14px; line-height: 1.35; font-weight: 650; }
+.note h1 { font-size: 17px; letter-spacing: -0.01em; }
+.note h2 { font-size: 15.5px; }
+.note :is(p, ul, ol, blockquote, pre, .across, .math) { margin: 0 0 0.8em; }
+.note :is(ul, ol) { padding-left: 1.4em; }
+.note li { margin: 0.25em 0; }
+.note li > :is(ul, ol) { margin: 0.25em 0; }
+.note li::marker { color: var(--faint); }
+.note blockquote { padding: 1px 0 1px 14px; border-left: 3px solid var(--line); color: var(--muted); }
+.note blockquote > :last-child { margin-bottom: 0; }
+.note code { padding: 1px 5px; border-radius: 5px; background: var(--wash); font-size: 0.9em; }
+.note pre { padding: 10px 13px; border-radius: 11px; background: var(--wash); overflow-x: auto; line-height: 1.45; }
+.note pre code { padding: 0; background: none; }
+.note a { color: inherit; text-decoration-color: var(--faint); text-underline-offset: 2px; }
+.note hr { height: 1px; margin: 1.3em 0; border: 0; background: var(--line); }
+.note .across { overflow-x: auto; }
+.note table { border-collapse: collapse; font-size: 13px; line-height: 1.45; }
+.note :is(th, td) { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; min-width: 5em; }
+.note th { text-align: left; font-weight: 600; }
+/* What is too wide scrolls, and only across: the ends of tall brackets stick out. */
+.note .katex-display { margin: 0; padding: 5px 0; overflow: auto hidden; }
+.note .katex { font-size: 1.12em; }
 
 /* ---- questions ---- */
 dialog { width: min(460px, calc(100vw - 32px)); padding: 24px; border-radius: 26px; transform: scale(0.95) translateY(12px); }
@@ -169,10 +206,14 @@ dialog[open]::backdrop { background: rgb(240 240 242 / 0.45); -webkit-backdrop-f
 @starting-style { dialog[open]::backdrop { background: rgb(255 255 255 / 0); backdrop-filter: blur(0); } }
 dialog h2 { margin: 0 0 14px; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
 dialog p { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
-#category { width: 100%; padding: 11px 14px; border: 0; border-radius: 13px; background: var(--wash); outline: none; transition: box-shadow 0.2s; }
-#category:focus { box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.35); }
-#suggestions { height: 190px; overflow-y: auto; margin: 10px 0; }
-#suggestions button { display: block; width: 100%; padding: 7px 14px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field { width: 100%; padding: 11px 14px; border: 0; border-radius: 13px; background: var(--wash); outline: none; transition: box-shadow 0.2s; }
+.field:focus { box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.35); }
+.found { height: 190px; overflow-y: auto; margin: 10px 0; }
+.found button { display: block; width: 100%; padding: 7px 14px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#add { width: min(620px, calc(100vw - 32px)); padding: 14px; }
+#add .found { height: min(400px, 50vh); margin: 10px 0 0; }
+#add span { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--muted); }
+#add p { margin: 12px 14px; }
 #delete-names { margin: 0 0 6px; padding: 0; list-style: none; font-size: 14px; }
 #delete-names li { padding: 6px 0; border-top: 1px solid var(--line); }
 .answers { display: flex; justify-content: flex-end; gap: 6px; margin-top: 18px; }
@@ -183,10 +224,9 @@ dialog p { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
 
 @media (max-width: 680px) {
   #shelf { padding: 0 8px; }
-  #bar { padding-left: 14px; }
   #sort span, #filter span { display: none; }
-  #search.open ~ #sort, #search.open ~ #filter, #bar:has(#search.open) #count { display: none; }
-  #search.open #query { width: 48vw; }
+  #bar h1 { display: none; }
+  #bar { padding-left: 10px; }
   .where { display: none; }
   #chosen-all, #chosen i { display: none; }
 }

@@ -43,6 +43,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from . import client, protocol, recategorize
+from . import selection as selections
 from .config import resolve_settings, state_dir
 from .db import Paper
 from .library import DB_FILE, Library, LibraryError
@@ -382,8 +383,32 @@ class WebApp:
         return await reader.pdf(request)
 
     async def select(self, request: Request) -> Response:
-        reader = await run_in_threadpool(self._reader, request.path_params["id"])
-        return await reader.select(request)
+        """Take a selection down, along with the documents open in other tabs."""
+        file_id = request.path_params["id"]
+        try:
+            opened = _ids(await request.json(), "beside")
+        except (ValueError, TypeError):
+            return refuse(400, "that is not a selection")
+        reader = await run_in_threadpool(self._reader, file_id)
+        beside = await run_in_threadpool(self._opened, [one for one in opened if one != file_id])
+        return await reader.select(request, tuple(beside))
+
+    async def tabs(self, request: Request) -> Response:
+        """The documents a page has open now, which go with what is selected in it."""
+        try:
+            opened = _ids(await request.json(), "papers")
+        except (ValueError, TypeError):
+            return refuse(400, "that is not a list of documents")
+        selections.set_beside(await run_in_threadpool(self._opened, opened))
+        return JSONResponse({})
+
+    def _opened(self, file_ids: list[str]) -> list[selections.Beside]:
+        found = []
+        for file_id in file_ids:
+            with contextlib.suppress(LibraryError):  # removed since
+                reader = self._reader(file_id)
+                found.append(selections.Beside(file_id, reader.title, str(reader.document)))
+        return found
 
     def notes(self, request: Request) -> Response:
         paper = self._paper(request.path_params["id"])
@@ -495,6 +520,7 @@ class WebApp:
                 Route("/api/ticket", self.ticket, methods=["POST"]),
                 Route("/api/ping", self.ping),
                 Route("/api/papers", self.papers),
+                Route("/api/tabs", self.tabs, methods=["POST"]),
                 Route(f"{page}/state", self.state),
                 Route(f"{page}/pdf", self.pdf),
                 Route(f"{page}/selection", self.select, methods=["POST"]),
@@ -516,6 +542,18 @@ class WebApp:
             ],
             exception_handlers={kind: _failed for kind in FAILURES},
         )
+
+
+def _ids(body: Any, name: str) -> list[str]:
+    """A list of document ids in what a page sent, each once.
+
+    Raises:
+        TypeError: if it is something else.
+    """
+    given = body.get(name, []) if isinstance(body, dict) else None
+    if not isinstance(given, list) or not all(isinstance(one, str) for one in given):
+        raise TypeError(name)
+    return list(dict.fromkeys(given))
 
 
 async def _failed(_request: Request, error: Exception) -> JSONResponse:

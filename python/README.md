@@ -405,12 +405,20 @@ Only what the text layer holds. OCR and figures are not done here.
 sypy web                                               # open it
 ```
 
-`pick`, as a page: every document in a list, sorted and filtered from the bar at
-the top, with a button there (or `/`) to search. Clicking a document pushes it
-in over the list, where it can be read and [passages selected for an
-agent](#reading-with-an-agent); the back button, Escape, or the browser's own
-back returns to the same place in the list. The (i) button beside an open
-document shows what the library knows about it, and its notes.
+`pick`, as a page. It opens as a search bar and nothing else: type, and what
+matches is listed below it, to be sorted and filtered from the same bar. Enter
+with nothing typed lists everything, and Escape or the × goes back to the bar.
+Clicking a document pushes it in over the list, where it can be read and
+[passages selected for an agent](#reading-with-an-agent); the back button,
+Escape, or the browser's own back returns to the same place in the list. The (i)
+button beside an open document shows what the library knows about it, and its
+notes, as markdown with maths (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`).
+
+**Several documents can be open in the one page**, each in a tab: the + beside
+the title finds another to add, and **Read** opens all the ticked ones. An agent
+asked about a passage is told of the others too. They are in the page's address,
+so a reload keeps them, and the browser's forward brings them back after
+returning to the list.
 
 Search is `find`'s: every word has to match somewhere, in the title, an author,
 a keyword, a category, the year, the file name, or the id. Choosing the same
@@ -418,6 +426,7 @@ sort again turns it round.
 
 Tick documents to act on them together, or shift-click for a run of them:
 
+- **Read** opens them here, in tabs of one page.
 - **Open** hands each to whatever the desktop uses for it.
 - **Move** puts them in the category you type or choose. **Ask the model**
   takes what you typed as a hint instead and moves each where the model says,
@@ -476,7 +485,8 @@ for the skill by itself.
 claude mcp add --scope user sypy -- sypy mcp
 ```
 
-They are `get_selection`, `read_pages`, and `save_answer`. Any MCP client takes
+They are `get_selection`, `read_pages` (of the paper, or of one open beside it),
+and `save_answer`. Any MCP client takes
 the same command, `sypy mcp`, over stdio.
 
 Underneath both is a command, for anything else:
@@ -491,6 +501,11 @@ The latest selection counts, in whichever open reader it was made. It outlasts
 the page, so a passage can be asked about after the tab is closed, and the ×
 in the page clears it. The bar at the foot of the page shows what an agent will
 be given.
+
+**Papers open in tabs beside it come along**, in the library page: the agent is
+given the title, id and file of each, so "does the other paper agree?" can be
+asked of a passage in this one. Opening or closing a tab after selecting changes
+that as well. The passage is still one, the last selected in any tab.
 
 **Answers are kept** in the document's folder as `reading-<date>-<time>.md`, one
 note for each time the reader was opened (in the library page, for each sitting:

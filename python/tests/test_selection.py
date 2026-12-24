@@ -150,3 +150,57 @@ async def test_an_agent_gets_the_same_over_mcp(document) -> None:
         assert said.startswith("saved to ")
         assert (await call("read_pages", selection_id="nope")).startswith("error:")
     assert "**Question:** Q" in (document.parent / "reading-1.md").read_text(encoding="utf-8")
+
+
+# ---- what is open beside it
+
+
+@pytest.fixture
+def other(document) -> selections.Beside:
+    folder = document.parent.parent / "def456__AI"
+    folder.mkdir()
+    return selections.Beside("def456", "On Regret", str(write_pdf(folder / "b.pdf", "Regret is 7")))
+
+
+def test_what_is_open_beside_a_selection_is_told_with_it(document, other) -> None:
+    pick(document, beside=(other,))
+    said = run().output
+    assert "On Regret" in said and "id: def456" in said and other.document in said.replace("\n", "")
+    assert said.index("def456") < said.index("<<<PASSAGE")
+    assert json.loads(run("--json").output)["beside"][0]["file_id"] == "def456"
+
+
+def test_tabs_opened_and_closed_later_change_what_is_beside_it(document, other) -> None:
+    pick(document)
+    mine = selections.Beside("abc123", "On Rewards", str(document))
+    selections.set_beside([mine, other])
+    assert [one.file_id for one in selections.current().beside] == ["def456"]
+    # Another window, or the document's own tab closed: neither is about it.
+    selections.set_beside([other])
+    assert [one.file_id for one in selections.current().beside] == ["def456"]
+    selections.set_beside([mine])
+    assert selections.current().beside == ()
+
+
+def test_the_pages_of_a_paper_beside_it_can_be_read(document, other) -> None:
+    chosen = pick(document, beside=(other,))
+    assert "Regret is 7" in selections.pages_around(chosen, file_id="def456")
+    assert "The rate" in selections.pages_around(chosen, file_id="abc123")
+    with pytest.raises(selections.SelectionError, match="no document 'zzz'"):
+        selections.pages_around(chosen, file_id="zzz")
+
+
+def test_a_paper_beside_it_is_followed_through_a_retag(document, other) -> None:
+    pick(document, beside=(other,))
+    folder = Path(other.document).parent
+    folder.rename(folder.with_name("def456__Economics"))
+    assert "def456__Economics" in selections.current().beside[0].document
+
+
+def test_a_selection_from_before_there_were_tabs_is_still_read(document) -> None:
+    pick(document)
+    path = selections.selections_path()
+    kept = json.loads(path.read_text())
+    del kept["selections"][0]["beside"]
+    path.write_text(json.dumps(kept))
+    assert selections.current().beside == ()

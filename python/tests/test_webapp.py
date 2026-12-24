@@ -222,6 +222,26 @@ def test_a_selection_made_in_the_library_is_the_current_one(page, root) -> None:
     assert listed["name"] == note.name and "An answer" in listed["text"]
 
 
+def test_the_documents_in_other_tabs_go_with_a_selection(page) -> None:
+    passage = {"first": 1, "last": 1, "quote": "rate"}
+    beside = ["abc123", "def456", "def456", "removed"]
+    said = page.post("/api/paper/abc123/selection", json={**passage, "beside": beside}).json()
+    assert said["selection"]["beside"] == ["On Traces"]
+    (other,) = selections.current().beside
+    assert other.file_id == "def456" and other.document.endswith(".pdf")
+
+    page.post("/api/tabs", json={"papers": ["abc123"]})
+    state = page.get("/api/paper/abc123/state").json()
+    assert state["selection"]["beside"] == []
+    page.post("/api/tabs", json={"papers": ["def456", "abc123"]})
+    assert [one.file_id for one in selections.current().beside] == ["def456"]
+
+
+@pytest.mark.parametrize("body", [[], {"papers": "abc123"}, {"papers": [1]}])
+def test_what_is_not_a_list_of_documents_is_refused(page, body) -> None:
+    assert page.post("/api/tabs", json=body).status_code == 400
+
+
 def test_one_sitting_keeps_one_note_and_a_later_one_starts_another(serving, monkeypatch) -> None:
     now = [1000.0]
     monkeypatch.setattr(webapp.time, "monotonic", lambda: now[0])

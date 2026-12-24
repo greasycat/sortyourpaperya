@@ -53,7 +53,7 @@ def test_a_selection_is_what_an_agent_will_be_told(page, folder) -> None:
 
     chosen = selections.current()
     assert response.json()["selection"] == {
-        "id": chosen.id, "label": "pp. 3-4", "first": 3, "quote": "The rate",
+        "id": chosen.id, "label": "pp. 3-4", "first": 3, "quote": "The rate", "beside": [],
     }  # fmt: skip
     assert (chosen.file_id, chosen.first, chosen.last) == ("abc123", 3, 4)
     assert chosen.quote == "The rate"
@@ -177,11 +177,11 @@ def test_every_file_the_page_names_is_shipped(page) -> None:
     import re
 
     names = set()
-    for source in ("index.html", "reader.js"):
+    for source in ("index.html", "reader.js", "library.html", "library.js"):
         text = (reading.WEB / source).read_text(encoding="utf-8")
         text = text.replace("${VENDOR}", "/web/vendor/pdfjs")
         names |= set(re.findall(r"/web/[\w./-]+\.(?:m?js|css)", text))
-    assert len(names) >= 6
+    assert len(names) >= 12
     for sheet in [name for name in names if name.endswith(".css")]:
         text = (reading.WEB / sheet.removeprefix("/web/")).read_text(encoding="utf-8")
         used = re.findall(r"""url\(["']?(?!data:|#)([^"')]+\.(?:woff2|svg|gif))""", text)

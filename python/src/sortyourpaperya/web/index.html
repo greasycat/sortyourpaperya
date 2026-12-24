@@ -14,6 +14,7 @@
 <header class="glass">
   <button id="back" class="round" type="button" aria-label="Back to the library" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
   <h1 id="title"></h1>
+  <nav id="tabs" aria-label="Open documents" hidden></nav>
   <div class="tools">
     <label>Page <input id="page" type="number" min="1" value="1"></label>
     <span>of <span id="pages">?</span></span>
@@ -32,6 +33,7 @@
   <div id="passage" hidden>
     <button id="passage-page" type="button" title="Go to the page"></button>
     <p id="passage-text"></p>
+    <span id="passage-beside"></span>
     <button id="passage-clear" type="button" aria-label="Clear the selection">×</button>
   </div>
 </footer>
