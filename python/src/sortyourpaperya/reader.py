@@ -17,7 +17,11 @@ import asyncio
 import contextlib
 import json
 import re
+import os
 import secrets
+import subprocess
+import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +45,10 @@ WEB = Path(__file__).parent / "web"
 MAX_DOCUMENT_CHARS = 120_000
 # The earliest of a long session goes first; the file still has all of it.
 MAX_HISTORY_CHARS = 40_000
+
+# How long one started in the background may take to serve. It reads the whole
+# document first, and a long book takes a while.
+START_SECONDS = 60.0
 
 # How long a reader started in the background goes on with no page open: first
 # until the browser has loaded one, then long enough to survive a reload.
@@ -66,6 +74,46 @@ CONTENT_SECURITY_POLICY = "; ".join(
         "frame-ancestors 'none'",
     )
 )
+
+
+def start_in_background(file_id: str, library_root: Path, *options: str) -> str:
+    """Start `sypy reader` in a process of its own, and return what it printed.
+
+    Returns once it is serving. Nobody watches what it prints after that, so one
+    that could not start would otherwise be a page that never appears.
+
+    Raises:
+        RuntimeError: saying why, if it quits or does not serve in time.
+    """
+    command = [
+        sys.executable, "-m", "sortyourpaperya.cli", "reader", file_id,
+        "--library", str(library_root), "--foreground", "--until-closed", *options,
+    ]  # fmt: skip
+    # A file and not a pipe: it goes on writing after we stop reading.
+    with tempfile.TemporaryFile() as output:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + START_SECONDS
+        try:
+            while True:
+                status = process.poll()
+                said = os.pread(output.fileno(), 65536, 0).decode("utf-8", "replace").strip()
+                if "http://127.0.0.1:" in said:
+                    return said
+                if status is not None:
+                    last = said.splitlines()[-1:] or [f"exited with status {status}"]
+                    raise RuntimeError(last[0].removeprefix("error: "))
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"the reader had not started after {START_SECONDS:.0f}s")
+                time.sleep(0.05)
+        except BaseException:  # ctrl-c while waiting: do not leave it behind
+            process.kill()
+            raise
 
 
 class Session:

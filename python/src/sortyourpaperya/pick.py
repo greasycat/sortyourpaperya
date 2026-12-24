@@ -18,8 +18,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
-import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Callable, Iterable, Sequence
@@ -38,10 +36,6 @@ CONFIRM_NAMES = 8
 # Long enough for a mistyped one to come back 127, short enough that a viewer
 # that stays open is not waited on.
 SPAWN_GRACE = 0.05
-
-# How long a reader may take to start serving. It reads the whole document first,
-# and a long book takes a while.
-READER_START = 60.0
 
 # The branch untagged documents are shown under. A label and not a folder: they
 # link at the top of the tree, which is where opening this branch goes.
@@ -374,9 +368,8 @@ OPEN_WITH = Operation(
 def _open_reader(library: Library, paper: Paper, _answer: str) -> None:
     """Start `sypy reader` on a document, and leave it running.
 
-    Waited on until it serves, unlike a viewer: nobody sees what it prints, so
-    one that could not start would otherwise be a page that never appears. It
-    quits by itself once the page is closed.
+    Waited on until it serves, unlike a viewer, and it quits by itself once the
+    page is closed.
     """
     try:
         resolve_agent()  # cheaper to be told now than after a document is read
@@ -385,32 +378,12 @@ def _open_reader(library: Library, paper: Paper, _answer: str) -> None:
     _path(library, paper)
     # The reader looks the document up itself, and must not find us in its way.
     library.release()
-    command = [
-        sys.executable, "-m", "sortyourpaperya.cli", "reader", paper.file_id,
-        "--library", str(library.root), "--until-closed",
-    ]  # fmt: skip
-    # A file and not a pipe: it goes on writing after we stop reading.
-    with tempfile.TemporaryFile() as output:
-        process = subprocess.Popen(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        deadline = time.monotonic() + READER_START
-        while True:
-            status = process.poll()
-            said = os.pread(output.fileno(), 65536, 0).decode("utf-8", "replace")
-            if "http://127.0.0.1:" in said:
-                return
-            if status is not None:
-                last = said.strip().splitlines()[-1:] or [f"exited with status {status}"]
-                raise LibraryError(last[0].removeprefix("error: "))
-            if time.monotonic() > deadline:
-                process.kill()
-                raise LibraryError(f"the reader had not started after {READER_START:.0f}s")
-            time.sleep(0.05)
+    from .reader import start_in_background  # brings in the web server
+
+    try:
+        start_in_background(paper.file_id, library.root)
+    except RuntimeError as err:
+        raise LibraryError(str(err)) from err
 
 
 READER = Operation(

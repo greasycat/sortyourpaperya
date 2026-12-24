@@ -177,8 +177,8 @@ Always pass `--path`. Without it the command opens `$EDITOR`, which will hang.
 A note named `reading-<date>-<time>.md` was written by `sortyourpaperya reader`: what the
 user selected and asked while reading, and what an agent answered. Read it for what
 they were interested in, and check an answer against the document before repeating
-it. Do not write into one, and do not run `reader` or `find --reader` yourself: it serves a page for a
-person and does not return.
+it. Do not write into one, and do not run `reader` or `find --reader` yourself: it opens a page for a
+person.
 
 Notes belong in the document's `folder`, beside the document — anything written
 there is backed up with it, follows it when it is re-tagged, and is deleted with

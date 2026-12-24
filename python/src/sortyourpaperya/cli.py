@@ -842,9 +842,10 @@ def reader(
     no_browser: bool = typer.Option(
         False, "--no-browser", help="Print the address instead of opening it."
     ),
-    until_closed: bool = typer.Option(
-        False, "--until-closed", help="Quit when the page is closed, not only on ctrl-c."
+    foreground: bool = typer.Option(
+        False, "--foreground", "-f", help="Serve from this terminal until ctrl-c."
     ),
+    until_closed: bool = typer.Option(False, "--until-closed", hidden=True),
     library_dir: Path = typer.Option(None, "--library", "-o", help="Library folder."),
 ) -> None:
     """Read a document in the browser, and ask an agent about it.
@@ -856,8 +857,10 @@ def reader(
     Each run keeps its questions and answers in the document's folder, as a note
     called `reading-<date>-<time>.md`. Nothing is written until the first answer.
 
-    Serves on this machine only, until ctrl-c, or with `--until-closed` until a
-    few seconds after its page is closed. `v` in `sypy pick` runs it that way.
+    Serves on this machine only, in the background: this returns as soon as the
+    page is up, and the server quits a few seconds after the page is closed, or
+    after two minutes if it is never opened. `--foreground` holds the terminal
+    and serves until ctrl-c instead, whatever happens to the page.
     """
     import socket
     import threading
@@ -866,7 +869,7 @@ def reader(
     import uvicorn
 
     from .agents import AgentError, resolve_agent
-    from .reader import Reader
+    from .reader import Reader, start_in_background
 
     settings = _settings(None, library_dir)
     try:
@@ -884,6 +887,19 @@ def reader(
     if not path.is_file():
         typer.echo(f"error: {paper.store_name} is missing from the store", err=True)
         raise typer.Exit(code=1)
+    if not foreground:
+        options = [
+            *(["--agent", agent] if agent else []),
+            *(["--model", model] if model else []),
+            *(["--port", str(port)] if port else []),
+            *(["--no-browser"] if no_browser else []),
+        ]
+        try:
+            typer.echo(start_in_background(paper.file_id, settings.output_dir, *options))
+        except RuntimeError as err:
+            typer.echo(f"error: {err}", err=True)
+            raise typer.Exit(code=1) from err
+        return
     try:
         document = extract.read_document(path)
     except ExtractionError as err:
@@ -914,7 +930,8 @@ def reader(
         raise typer.Exit(code=1) from err
     address = f"http://127.0.0.1:{listener.getsockname()[1]}/#{serving.token}"
 
-    typer.echo(f"{_label(paper)}\n{address}\nanswered by {answering.name}; ctrl-c to stop")
+    ends = "quits when the page is closed" if until_closed else "ctrl-c to stop"
+    typer.echo(f"{_label(paper)}\n{address}\nanswered by {answering.name}; {ends}")
     if not no_browser:
         # Beside the server, not before it: a browser named by $BROWSER is waited
         # for until it exits, and it would be waiting for this page.
@@ -2659,6 +2676,7 @@ def find(
             model=None,
             port=0,
             no_browser=False,
+            foreground=False,
             until_closed=False,
             library_dir=library_dir,
         )

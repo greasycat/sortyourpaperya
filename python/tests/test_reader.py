@@ -295,7 +295,7 @@ def test_the_command_serves_the_document_it_was_named(library, tmp_path, monkeyp
 
     monkeypatch.setattr(uvicorn.Server, "run", run)
     result = CliRunner().invoke(
-        app, ["reader", "abc123", "--no-browser", "--library", str(root)]
+        app, ["reader", "abc123", "--foreground", "--no-browser", "--library", str(root)]
     )
 
     assert result.exit_code == 0, result.output
@@ -411,10 +411,60 @@ def test_a_browser_that_is_waited_for_does_not_hold_up_the_server(
     monkeypatch.setattr(webbrowser, "open", lambda _url: waited.append(served.wait(5)))
     monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets: served.set())
 
-    result = CliRunner().invoke(app, ["reader", "abc123", "--library", str(root)])
+    result = CliRunner().invoke(app, ["reader", "abc123", "--foreground", "--library", str(root)])
 
     assert result.exit_code == 0, result.output
     for thread in threading.enumerate():
         if thread is not threading.current_thread() and thread.daemon:
             thread.join(1)
     assert waited == [True]
+
+
+def test_the_reader_runs_in_the_background_unless_told_not_to(
+    library, tmp_path, monkeypatch
+) -> None:
+    """A real one: it serves after the command has returned."""
+    import re
+    import os
+    import signal
+    import subprocess
+
+    import httpx
+    from typer.testing import CliRunner
+
+    from sortyourpaperya.cli import app
+
+    library.file_paper(PAPER, write_pdf(tmp_path / "in.pdf", "x"))
+    root = library.root
+    library.close()
+    install(tmp_path / "bin", monkeypatch, "claude", "")
+    started = []
+    popen = subprocess.Popen
+
+    def record(command, **kwargs):
+        started.append(popen(command, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(subprocess, "Popen", record)
+    try:
+        result = CliRunner().invoke(
+            app, ["reader", "rewards", "--no-browser", "--model", "haiku", "--library", str(root)]
+        )
+        assert result.exit_code == 0, result.output
+        assert "quits when the page is closed" in result.output
+        address, token = re.search(r"(http://\S+)/#(\S+)", result.output).groups()
+        state = httpx.get(f"{address}/api/state", headers={"x-sypy-token": token}).json()
+        assert state["agent"] == "claude (haiku)"
+        assert started[0].poll() is None
+        # A second on the same port cannot start, and says so here.
+        port = address.rpartition(":")[2]
+        result = CliRunner().invoke(
+            app, ["reader", "abc123", "--no-browser", "--port", port, "--library", str(root)]
+        )
+        assert result.exit_code == 1
+        assert "cannot serve on port" in result.output
+    finally:
+        for process in started:
+            if process.poll() is None:
+                os.kill(process.pid, signal.SIGKILL)
+            process.wait()

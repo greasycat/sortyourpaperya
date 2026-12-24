@@ -401,15 +401,18 @@ Only what the text layer holds. OCR and figures are not done here.
 ## Reading with an agent
 
 ```bash
-sortyourpaperya reader <id>               # opens in the browser; ctrl-c to stop
+sortyourpaperya reader <id>               # opens in the browser, and returns
 sortyourpaperya reader <id> --agent agy   # claude (the default), agy, or pi
 sortyourpaperya reader <id> --no-browser  # print the address instead
+sortyourpaperya reader <id> --foreground  # serve from this terminal, until ctrl-c
 sortyourpaperya find "source traces" --reader  # search, choose, and open it
 ```
 
-`v` in `sypy pick` opens it too, in the tree or after `z`. Started that way it runs
-in the background and quits about 15 seconds after its page is closed, once any
-answer in progress is saved; `--until-closed` does the same by hand.
+`v` in `sypy pick` opens it too, in the tree or after `z`. However it is started,
+**it runs in the background** and gives the terminal back once the page is up. It
+quits about 15 seconds after its page is closed, once any answer in progress is
+saved, or after two minutes if the page was never opened. `--foreground` holds
+the terminal and serves until ctrl-c instead, even with no page open.
 
 Shows the PDF with a panel beside it. Select a passage, type a question, and the
 answer streams in. With nothing selected the question is about the page on
@@ -423,7 +426,7 @@ notes, so they are backed up, found by `search`, and deleted with the document â
 and once there are several, `sortyourpaperya note <id>` asks which you mean.
 
 An answer that fails or is stopped is not kept. Closing the tab is not stopping:
-the answer is finished and saved as long as the command is still running.
+the answer is finished and saved first.
 
 The question goes to a coding agent's own command line, on whatever account it
 is signed in to. That is not the OpenAI key this tool uses, and **`budget` does
