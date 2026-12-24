@@ -18,10 +18,13 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Callable, Iterable, Sequence
 
+from .agents import AgentError, resolve_agent
 from .db import Paper
 from .library import Library, LibraryError
 from .naming import split_category
@@ -35,6 +38,10 @@ CONFIRM_NAMES = 8
 # Long enough for a mistyped one to come back 127, short enough that a viewer
 # that stays open is not waited on.
 SPAWN_GRACE = 0.05
+
+# How long a reader may take to start serving. It reads the whole document first,
+# and a long book takes a while.
+READER_START = 60.0
 
 # The branch untagged documents are shown under. A label and not a folder: they
 # link at the top of the tree, which is where opening this branch goes.
@@ -210,7 +217,8 @@ class Operation:
 
     # What to ask before running, or nothing. Only destructive work earns a
     # question: one for an operation that undoes itself -- opening a document --
-    # is a keystroke that teaches people to answer without reading.
+    # is a keystroke that teaches people to answer without reading. An empty
+    # question is not asked, for an operation where only some selections earn one.
     confirm: Callable[[Sequence[Paper]], str] | None = None
 
     # What to do when the cursor is on a category instead of a document. A
@@ -362,6 +370,61 @@ OPEN_WITH = Operation(
     writes=False,
 )
 
+
+def _open_reader(library: Library, paper: Paper, _answer: str) -> None:
+    """Start `sypy reader` on a document, and leave it running.
+
+    Waited on until it serves, unlike a viewer: nobody sees what it prints, so
+    one that could not start would otherwise be a page that never appears. It
+    quits by itself once the page is closed.
+    """
+    try:
+        resolve_agent()  # cheaper to be told now than after a document is read
+    except AgentError as err:
+        raise LibraryError(str(err)) from err
+    _path(library, paper)
+    # The reader looks the document up itself, and must not find us in its way.
+    library.release()
+    command = [
+        sys.executable, "-m", "sortyourpaperya.cli", "reader", paper.file_id,
+        "--library", str(library.root), "--until-closed",
+    ]  # fmt: skip
+    # A file and not a pipe: it goes on writing after we stop reading.
+    with tempfile.TemporaryFile() as output:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + READER_START
+        while True:
+            status = process.poll()
+            said = os.pread(output.fileno(), 65536, 0).decode("utf-8", "replace")
+            if "http://127.0.0.1:" in said:
+                return
+            if status is not None:
+                last = said.strip().splitlines()[-1:] or [f"exited with status {status}"]
+                raise LibraryError(last[0].removeprefix("error: "))
+            if time.monotonic() > deadline:
+                process.kill()
+                raise LibraryError(f"the reader had not started after {READER_START:.0f}s")
+            time.sleep(0.05)
+
+
+READER = Operation(
+    key="v",
+    label="reader",
+    # One is a keystroke, like opening. Several is a server and a tab each.
+    confirm=lambda papers: (
+        f"open {len(papers)} readers, a tab each?\n{_names(papers)}" if len(papers) > 1 else ""
+    ),
+    run=_open_reader,
+    writes=False,
+)
+
+
 def _retag_exactly(library: Library, paper: Paper, answer: str) -> None:
     """Move one document to the category typed at the prompt, as typed.
 
@@ -424,7 +487,7 @@ RETAG_EXACTLY = Operation(
 
 # The registry. A new operation is an entry here and nothing else: the screen
 # takes its key bindings and its footer from this tuple.
-OPERATIONS: tuple[Operation, ...] = (OPEN, OPEN_WITH, RETAG, RETAG_EXACTLY, DELETE)
+OPERATIONS: tuple[Operation, ...] = (OPEN, READER, OPEN_WITH, RETAG, RETAG_EXACTLY, DELETE)
 
 
 def operation_for(key: str) -> Operation | None:
@@ -489,7 +552,8 @@ def act(
         answer = (request(operation.prompt) or "").strip()
         if not answer:  # nothing typed, or backed out: the same decision
             return f"{operation.label} cancelled"
-    if operation.confirm is not None and not ask(operation.confirm(chosen)):
+    question = operation.confirm(chosen) if operation.confirm is not None else ""
+    if question and not ask(question):
         return f"{operation.label} cancelled"
     return do(operation, chosen, answer, None)
 

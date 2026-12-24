@@ -842,6 +842,9 @@ def reader(
     no_browser: bool = typer.Option(
         False, "--no-browser", help="Print the address instead of opening it."
     ),
+    until_closed: bool = typer.Option(
+        False, "--until-closed", help="Quit when the page is closed, not only on ctrl-c."
+    ),
     library_dir: Path = typer.Option(None, "--library", "-o", help="Library folder."),
 ) -> None:
     """Read a document in the browser, and ask an agent about it.
@@ -853,9 +856,11 @@ def reader(
     Each run keeps its questions and answers in the document's folder, as a note
     called `reading-<date>-<time>.md`. Nothing is written until the first answer.
 
-    Serves on this machine only, until ctrl-c.
+    Serves on this machine only, until ctrl-c, or with `--until-closed` until a
+    few seconds after its page is closed. `v` in `sypy pick` runs it that way.
     """
     import socket
+    import threading
     import webbrowser
 
     import uvicorn
@@ -911,13 +916,17 @@ def reader(
 
     typer.echo(f"{_label(paper)}\n{address}\nanswered by {answering.name}; ctrl-c to stop")
     if not no_browser:
-        webbrowser.open(address)
+        # Beside the server, not before it: a browser named by $BROWSER is waited
+        # for until it exits, and it would be waiting for this page.
+        threading.Thread(target=webbrowser.open, args=(address,), daemon=True).start()
     server = uvicorn.Server(
         uvicorn.Config(serving.app(), log_level="warning", timeout_graceful_shutdown=1)
     )
+    if until_closed:
+        serving.on_closed = lambda: setattr(server, "should_exit", True)
     with contextlib.suppress(KeyboardInterrupt):
         server.run(sockets=[listener])
-    if serving.session.path:
+    if serving.session.path and not until_closed:
         typer.echo(serving.session.path)
 
 
@@ -2029,7 +2038,8 @@ def pick(
 
     j/k or the arrows move, l or Enter opens a category and h closes it, and
     space selects -- on a category, everything beneath it. o opens what is
-    selected in whatever the desktop uses for it, O opens it with a command you
+    selected in whatever the desktop uses for it, v opens it in `sypy reader`
+    to ask an agent about, O opens it with a command you
     type (the path is piped in) or, on a category, opens that branch's folder,
     r asks the model where everything selected belongs, taking what you type as
     a suggestion, R moves it to exactly the category you type, and d deletes
@@ -2617,15 +2627,42 @@ def find(
     as_json: bool = typer.Option(
         False, "--json", help="Print records instead of a table, for a program to read."
     ),
+    in_reader: bool = typer.Option(
+        False, "--reader", "-r", help="Open the match in `reader`, choosing one if several."
+    ),
 ) -> None:
     """Find documents by title, author, keyword, tag, year, or id.
 
     Every word has to match somewhere, so adding one narrows the result. The
     records `--json` prints carry the path to each document, which is how a
     reader gets from a search to the file itself.
+
+    `--reader` goes on to open what was found in `sypy reader`: the one match,
+    or the one chosen in fzf when there are several.
     """
     settings = _settings(None, library_dir)
     _check_sort(sort)
+    if in_reader:
+        if as_json:
+            typer.echo("error: --reader opens a page; it has no --json", err=True)
+            raise typer.Exit(code=2)
+        with _reading(settings.output_dir) as library:
+            # All of them: fzf narrows a list better than a cap does.
+            papers = library.db.search(query, sort=sort)
+        if not papers:
+            typer.echo(f"error: nothing in the library matches {query!r}", err=True)
+            raise typer.Exit(code=1)
+        chosen = papers[0] if len(papers) == 1 else _choose(papers, query)
+        reader(
+            chosen.file_id,
+            agent=None,
+            model=None,
+            port=0,
+            no_browser=False,
+            until_closed=False,
+            library_dir=library_dir,
+        )
+        return
     with _reading(settings.output_dir) as library:
         # One more than will be shown, which is how the cap is noticed. A
         # capped result that says nothing about it reads as the whole answer,

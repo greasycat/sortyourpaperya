@@ -317,3 +317,104 @@ def test_an_agent_that_is_not_there_is_refused_before_anything_opens(
 
     assert result.exit_code == 2
     assert "claude is not on PATH" in result.output
+
+
+# ---- closing by itself
+
+
+async def _closing(reader, monkeypatch, *, opening: float, closed: float):
+    """Run the watch for a closed page on a short clock; the event it sets."""
+    import asyncio
+
+    monkeypatch.setattr(reading, "OPENING_SECONDS", opening)
+    monkeypatch.setattr(reading, "CLOSED_SECONDS", closed)
+    gone = asyncio.Event()
+    reader.on_closed = gone.set
+    return gone, asyncio.create_task(reader._watch_for_closing())
+
+
+async def test_a_reader_nobody_opened_quits(reader, monkeypatch) -> None:
+    import asyncio
+
+    gone, _task = await _closing(reader, monkeypatch, opening=0.1, closed=50)
+    await asyncio.wait_for(gone.wait(), 5)
+
+
+async def test_a_reader_stays_for_an_open_page_and_for_an_answer(reader, monkeypatch) -> None:
+    import asyncio
+
+    reader._open_pages, reader._ever_open = 1, True
+    gone, _task = await _closing(reader, monkeypatch, opening=0.1, closed=0.1)
+    await asyncio.sleep(0.6)
+    assert not gone.is_set()
+
+    reader._answering = asyncio.create_task(asyncio.sleep(0.6))
+    reader._open_pages = 0
+    await asyncio.sleep(0.4)
+    assert not gone.is_set()
+    await asyncio.wait_for(gone.wait(), 5)
+
+
+# ---- from `find`
+
+
+@pytest.mark.parametrize("words, code", [("rewards", 0), ("nothing-like-it", 1)])
+def test_find_opens_what_it_found_in_the_reader(
+    library, tmp_path, monkeypatch, words, code
+) -> None:
+    from typer.testing import CliRunner
+
+    from sortyourpaperya import cli
+
+    library.file_paper(PAPER, write_pdf(tmp_path / "in.pdf", "x"))
+    root = library.root
+    library.close()
+    opened = []
+    monkeypatch.setattr(cli, "reader", lambda file_id, **kwargs: opened.append(file_id))
+
+    result = CliRunner().invoke(cli.app, ["find", words, "--reader", "--library", str(root)])
+
+    assert result.exit_code == code, result.output
+    assert opened == (["abc123"] if code == 0 else [])
+
+
+def test_find_does_not_open_a_page_for_a_program(library) -> None:
+    from typer.testing import CliRunner
+
+    from sortyourpaperya.cli import app
+
+    root = library.root
+    library.close()
+    result = CliRunner().invoke(app, ["find", "x", "--reader", "--json", "--library", str(root)])
+
+    assert result.exit_code == 2
+
+
+def test_a_browser_that_is_waited_for_does_not_hold_up_the_server(
+    library, tmp_path, monkeypatch
+) -> None:
+    """`webbrowser` waits on `$BROWSER`, which is waiting for the page."""
+    import threading
+    import webbrowser
+
+    import uvicorn
+    from typer.testing import CliRunner
+
+    from sortyourpaperya.cli import app
+
+    library.file_paper(PAPER, write_pdf(tmp_path / "in.pdf", "x"))
+    root = library.root
+    library.close()
+    install(tmp_path / "bin", monkeypatch, "claude", "")
+    served = threading.Event()
+    waited: list[bool] = []
+    monkeypatch.setattr(webbrowser, "open", lambda _url: waited.append(served.wait(5)))
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets: served.set())
+
+    result = CliRunner().invoke(app, ["reader", "abc123", "--library", str(root)])
+
+    assert result.exit_code == 0, result.output
+    for thread in threading.enumerate():
+        if thread is not threading.current_thread() and thread.daemon:
+            thread.join(1)
+    assert waited == [True]

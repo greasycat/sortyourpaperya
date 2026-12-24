@@ -301,5 +301,9 @@ $("question").addEventListener("keydown", (event) => {
 });
 $("stop").addEventListener("click", () => api("stop", {}).catch((error) => showError(error.message)));
 
+// Held open for as long as the page is, so that a reader started from the picker
+// can tell when to quit.
+api("presence").then((response) => response.text()).catch(() => {});
+
 loadState().catch((error) => showError(error.message));
 openDocument().catch((error) => showError(`Could not open the document: ${error.message}`));

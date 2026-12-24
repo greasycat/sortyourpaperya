@@ -404,7 +404,12 @@ Only what the text layer holds. OCR and figures are not done here.
 sortyourpaperya reader <id>               # opens in the browser; ctrl-c to stop
 sortyourpaperya reader <id> --agent agy   # claude (the default), agy, or pi
 sortyourpaperya reader <id> --no-browser  # print the address instead
+sortyourpaperya find "source traces" --reader  # search, choose, and open it
 ```
+
+`v` in `sypy pick` opens it too, in the tree or after `z`. Started that way it runs
+in the background and quits about 15 seconds after its page is closed, once any
+answer in progress is saved; `--until-closed` does the same by hand.
 
 Shows the PDF with a panel beside it. Select a passage, type a question, and the
 answer streams in. With nothing selected the question is about the page on
@@ -1189,11 +1194,12 @@ opens a category and `h` closes it, and **space selects -- on a category,
 everything beneath it**, which is the point: twenty-two keystrokes become one.
 `q` or Escape leaves without doing anything.
 
-Five things can be done to what is selected:
+Six things can be done to what is selected:
 
 | Key | Does | Asks first |
 |-----|------|------------|
 | `o` | open each selected document in whatever the desktop uses for it | no |
+| `v` | open each selected document in [`reader`](#reading-with-an-agent), to ask an agent about it | only for more than one |
 | `O` | open with a command you type, the path piped in (`xargs -r zathura`); on a category, opens that branch's folder in `tree/` instead | the command |
 | `r` | ask the model where each one belongs, taking what you type as a suggestion | the suggestion, then the request count |
 | `R` | move everything selected to exactly the category you type | the category |
@@ -1235,7 +1241,7 @@ already knows what to do with a folder. The others act on the selection wherever
 the cursor happens to be, rather than opening the several hundred documents
 beneath a branch nobody asked for.
 
-`z` swaps the tree for `fzf` when it is installed: the same four operations
+`z` swaps the tree for `fzf` when it is installed: the same operations
 over a flat list you type at rather than walk, which is what you want when you
 know the document's name and not its shelf -- the year, the authors, the
 category and the title are all on the line, so `knuth 84` finds it. Tab selects

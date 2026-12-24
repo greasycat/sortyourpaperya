@@ -18,9 +18,10 @@ import contextlib
 import json
 import re
 import secrets
+import time
 from datetime import datetime
 from pathlib import Path
-from typing import AsyncIterator, Sequence
+from typing import AsyncIterator, Callable, Sequence
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -40,6 +41,11 @@ WEB = Path(__file__).parent / "web"
 MAX_DOCUMENT_CHARS = 120_000
 # The earliest of a long session goes first; the file still has all of it.
 MAX_HISTORY_CHARS = 40_000
+
+# How long a reader started in the background goes on with no page open: first
+# until the browser has loaded one, then long enough to survive a reload.
+OPENING_SECONDS = 120.0
+CLOSED_SECONDS = 15.0
 
 SESSION_NAME = re.compile(r"reading-[0-9-]+\.md")
 
@@ -230,6 +236,7 @@ class Reader:
         *,
         model: str | None = None,
         scanned_reading: str = "",
+        on_closed: Callable[[], None] | None = None,
     ) -> None:
         self.paper = paper
         self.document = document
@@ -240,7 +247,11 @@ class Reader:
         self.title = paper.title or paper.original_name or paper.store_name
         self.session = Session(document.parent, self.title)
         self.token = secrets.token_urlsafe(24)
+        # Called once nobody has the page open any more, if given.
+        self.on_closed = on_closed
         self._answering: asyncio.Task | None = None
+        self._open_pages = 0
+        self._ever_open = False
 
     @property
     def busy(self) -> bool:
@@ -267,6 +278,37 @@ class Reader:
             return _refuse(404, "no such session")
         text = (self.session.folder / name).read_text(encoding="utf-8")
         return JSONResponse({"history": text})
+
+    async def presence(self, request: Request) -> StreamingResponse:
+        """A response that lasts as long as the page does.
+
+        A connection rather than a heartbeat: browsers slow the timers of a tab
+        in the background, and a paper left there is still being read.
+        """
+
+        async def held() -> AsyncIterator[str]:
+            self._open_pages += 1
+            self._ever_open = True
+            try:
+                yield "\n"
+                while not await request.is_disconnected():
+                    await asyncio.sleep(0.5)
+            finally:
+                self._open_pages -= 1
+
+        return StreamingResponse(held(), media_type="text/plain")
+
+    async def _watch_for_closing(self) -> None:
+        since = time.monotonic()
+        while True:
+            await asyncio.sleep(0.2)
+            # An answer in progress is finished and saved first.
+            if self._open_pages or self.busy:
+                since = time.monotonic()
+            patience = CLOSED_SECONDS if self._ever_open else OPENING_SECONDS
+            if time.monotonic() - since > patience:
+                self.on_closed()
+                return
 
     async def stop(self, _request: Request) -> JSONResponse:
         if self.busy:
@@ -347,7 +389,10 @@ class Reader:
 
     @contextlib.asynccontextmanager
     async def _running(self, _app: Starlette):
+        watching = asyncio.create_task(self._watch_for_closing()) if self.on_closed else None
         yield
+        if watching:
+            watching.cancel()
         if self.busy:
             self._answering.cancel()
             await asyncio.wait([self._answering])
@@ -358,6 +403,7 @@ class Reader:
                 Route("/", lambda _request: FileResponse(WEB / "index.html")),
                 Route("/api/state", self.state),
                 Route("/api/pdf", self.pdf),
+                Route("/api/presence", self.presence),
                 Route("/api/earlier/{name}", self.earlier),
                 Route("/api/ask", self.question, methods=["POST"]),
                 Route("/api/stop", self.stop, methods=["POST"]),
