@@ -1,6 +1,8 @@
 // The library as a list. A document is pushed in over it: a frame holding the
 // page `sypy reader` serves, which calls back through `window.library`.
 
+import { renderNote } from "/web/notes.js";
+
 const $ = (id) => document.getElementById(id);
 const ROW = 68; // the height of a row, as library.css has it
 const CROSS = "M7 7l10 10M17 7L7 17";
@@ -50,10 +52,10 @@ async function api(path, body) {
 async function enter() {
   const given = new URLSearchParams(location.hash.slice(1));
   if (!given.has("once")) return;
-  const paper = given.get("paper");
   const before = token;
   token = given.get("once");
-  history.replaceState(null, "", paper ? `#paper=${paper}` : "/");
+  given.delete("once");
+  history.replaceState(null, "", given.size ? `#${given}` : "/");
   try {
     token = (await api("enter", {})).token;
     localStorage.setItem("sypy-token", token);
@@ -84,6 +86,8 @@ const SORTS = {
   size: { name: "Size", compare: (a, b) => b.size - a.size, missing: (p) => !p.size },
 };
 
+let bare = true; // nothing looked for yet: only the search is shown
+
 const view = { sort: "added", reversed: false, query: "", category: [], from: null, to: null };
 try {
   const kept = JSON.parse(localStorage.getItem("sypy-sort"));
@@ -92,9 +96,15 @@ try {
 
 const under = (paper, path) => path.every((tag, depth) => paper.tags[depth] === tag);
 
+// As `find`: every word somewhere, in any of the fields.
+function matching(query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return (paper) => words.every((word) => paper.text.includes(word));
+}
+
 function arrange() {
-  // As `find`: every word somewhere, in any of the fields.
-  const words = view.query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (bare) { shown = []; return; }
+  const matches = matching(view.query);
   const { compare, missing } = SORTS[view.sort];
   const way = view.reversed ? -1 : 1;
   shown = papers
@@ -103,13 +113,15 @@ function arrange() {
         under(paper, view.category) &&
         (view.from === null || paper.year >= view.from) &&
         (view.to === null || (paper.year && paper.year <= view.to)) &&
-        words.every((word) => paper.text.includes(word)),
+        matches(paper),
     )
     .sort((a, b) => missing(a) - missing(b) || (missing(a) ? 0 : way * compare(a, b)) || byText(title)(a, b));
 }
 
 function update({ top = false } = {}) {
   const on = shown[at]?.id;
+  document.body.classList.toggle("bare", bare);
+  $("query").placeholder = !bare || !papers.length ? "Title, author, keyword, year" : `Search ${plural(papers.length)}, or Enter for all`;
   arrange();
   at = top ? -1 : shown.findIndex((paper) => paper.id === on); // the same document, wherever it is now
   const all = shown.length === papers.length;
@@ -117,7 +129,7 @@ function update({ top = false } = {}) {
   $("sort-name").textContent = SORTS[view.sort].name;
   drawChips();
   drawChosen();
-  $("nothing").hidden = shown.length > 0;
+  $("nothing").hidden = shown.length > 0 || (bare && papers.length > 0);
   if (!shown.length) $("nothing").textContent = papers.length ? "Nothing matches." : "Nothing is filed here yet.";
   $("list").style.height = `${shown.length * ROW}px`;
   if (top) $("shelf").scrollTop = 0;
@@ -209,11 +221,15 @@ function makeRow(paper) {
   return row;
 }
 
+function byline({ authors, year }) {
+  const by = authors.length > 3 ? `${authors.slice(0, 2).join(", ")} and ${authors.length - 2} more` : authors.join(", ");
+  return [by, year].filter(Boolean).join("  ·  ");
+}
+
 function fillRow(row, paper) {
   row.paper = paper;
   row.querySelector("b").textContent = paper.title;
-  const by = paper.authors.length > 3 ? `${paper.authors.slice(0, 2).join(", ")} and ${paper.authors.length - 2} more` : paper.authors.join(", ");
-  row.querySelector(".what span").textContent = [by, paper.year].filter(Boolean).join("  ·  ") || paper.file || "";
+  row.querySelector(".what span").textContent = byline(paper) || paper.file || "";
   row.querySelector(".where").textContent = paper.tags.join(" / ");
   row.querySelector(".where").title = paper.tags.join(" / ");
   row.querySelector("a").href = `#paper=${paper.id}`;
@@ -349,28 +365,23 @@ function drawChips() {
   if (said(chips) !== said($("chips").children)) $("chips").replaceChildren(...chips);
 }
 
-function openSearch(query) {
-  $("search").classList.add("open");
-  $("search-open").ariaExpanded = "true";
-  if (query !== undefined) { $("query").value = query; search(); }
-  $("query").focus({ preventScroll: true });
-}
-function closeSearch() {
-  $("search").classList.remove("open");
-  $("search-open").ariaExpanded = "false";
-  $("query").value = "";
-  $("query").blur();
-  search();
-}
-function search() {
-  if (view.query === $("query").value) return;
-  view.query = $("query").value;
-  at = -1;
+// Erasing the words leaves the list, whole: they are on their way to others.
+// Only `closeSearch` goes back to the search alone, and drops the filters too,
+// which would otherwise be on with nothing to show it.
+function search(query = $("query").value) {
+  $("query").value = view.query = query;
+  bare = false;
   update({ top: true });
 }
-$("search-open").addEventListener("click", () => openSearch());
+function closeSearch() {
+  $("query").value = view.query = "";
+  Object.assign(view, { category: [], from: null, to: null });
+  bare = true;
+  update({ top: true });
+  $("query").focus({ preventScroll: true });
+}
 $("search-close").addEventListener("click", closeSearch);
-$("query").addEventListener("input", search);
+$("query").addEventListener("input", () => search());
 
 // ---- acting on the selection -----------------------------------------------
 
@@ -474,7 +485,7 @@ async function remove(ids) {
   $("delete-names").replaceChildren(...names);
   if ((await answered($("delete"))) !== "delete") return;
   const gone = await each(ids, "Deleting", (answers) => `Deleted ${plural(answers.length)}`, (id) => api(`paper/${id}/remove`, {}));
-  if (gone.includes(open)) back();
+  drop(gone);
 }
 
 const openOutside = (ids) =>
@@ -483,26 +494,56 @@ const openOutside = (ids) =>
 const chosenIds = () => [...picked];
 $("chosen-all").addEventListener("click", () => { shown.forEach((paper) => picked.add(paper.id)); drawChosen(); drawRows(false); });
 $("chosen-none").addEventListener("click", () => { picked.clear(); drawChosen(); drawRows(false); });
+$("chosen-read").addEventListener("click", () => { location.hash = addressOf(chosenIds()); });
 $("chosen-open").addEventListener("click", () => openOutside(chosenIds()));
 $("chosen-move").addEventListener("click", () => move(chosenIds()));
 $("chosen-delete").addEventListener("click", () => remove(chosenIds()));
 
 // ---- a document, pushed in -------------------------------------------------
 
-let open = null;
+// Several can be, each in a tab. The tabs are drawn by the frames, in the bar
+// over the document, and kept in the address, so that a reload or the browser's
+// own back and forward bring them back.
+
+let open = null; // the one in front
+let tabs = []; // all of them, in order
+const frames = new Map(); // by id; a tab not looked at yet has none
 let fromList = false; // whether going back in the history is going to the list
 let leaving = false; // asked to go back, which happens a moment later
 let emptying;
 
-function show(id) {
+function addressOf(ids, front = ids[0]) {
+  if (!ids.length) return "/";
+  return `#paper=${ids.join(",")}${front === ids[0] ? "" : `&at=${front}`}`;
+}
+
+function show(ids, front) {
   leaving = false;
-  if (id === open) return;
-  const paper = byId.get(id);
-  if (id && !paper) {
-    say("That document is not in the library.");
-    history.replaceState(null, "", "/");
-    id = null;
+  const known = ids.filter((id) => byId.has(id));
+  if (known.length < ids.length) {
+    say(known.length ? "Some of those documents are not in the library." : "That document is not in the library.");
+    history.replaceState(null, "", addressOf(known));
   }
+  const id = known.includes(front) ? front : (known[0] ?? null);
+  const before = tabs.join();
+  tabs = known;
+  if (id && tabs.join() !== before) {
+    // What an agent is told of a passage selected before this.
+    api("tabs", { papers: tabs }).catch(() => {});
+  }
+  if (id) {
+    for (const [other, frame] of frames) {
+      if (tabs.includes(other)) continue;
+      frame.remove();
+      frames.delete(other);
+    }
+  }
+  if (id !== open) bringForward(id);
+  for (const frame of frames.values()) frame.contentWindow?.drawTabs?.();
+}
+
+function bringForward(id) {
+  const paper = byId.get(id);
   const was = open;
   open = id;
   document.body.classList.toggle("pushed", Boolean(id));
@@ -513,33 +554,97 @@ function show(id) {
   clearTimeout(emptying);
   if (!id) {
     document.title = "Library";
-    emptying = setTimeout(() => $("paper").replaceChildren(), 560);
+    emptying = setTimeout(() => { $("paper").replaceChildren(); frames.clear(); }, 560);
     at = shown.findIndex((one) => one.id === was);
     drawRows(false);
-    rows.get(was)?.querySelector("a").focus({ preventScroll: true });
+    (rows.get(was)?.querySelector("a") ?? $("query")).focus({ preventScroll: true });
     return;
   }
   document.title = paper.title;
+  if (was === null) {
+    // Anything here is from before, on its way out.
+    $("paper").replaceChildren(make("p", { className: "coming" }, paper.title));
+    frames.clear();
+  }
+  const present = () => {
+    if (open !== id) return;
+    // The one before stays in sight until this one can take its place.
+    for (const [other, one] of frames) one.classList.toggle("on", other === id);
+    frame.focus();
+  };
+  let frame = frames.get(id);
+  if (frame) {
+    if (frame.classList.contains("ready")) present();
+    return;
+  }
   // Its address is set before it is added, so that it is no step in the history.
-  const frame = make("iframe", { src: `/read/${id}`, title: paper.title });
-  frame.addEventListener("load", () => { frame.classList.add("ready"); frame.focus(); });
-  $("paper").replaceChildren(make("p", { className: "coming" }, paper.title), frame);
+  frame = make("iframe", { src: `/read/${id}`, title: paper.title });
+  frame.addEventListener("load", () => { frame.classList.add("ready"); present(); });
+  frames.set(id, frame);
+  $("paper").append(frame);
 }
 
-const wanted = () => new URLSearchParams(location.hash.slice(1)).get("paper");
+function wanted() {
+  const given = new URLSearchParams(location.hash.slice(1));
+  return [[...new Set((given.get("paper") ?? "").split(",").filter(Boolean))], given.get("at")];
+}
 window.addEventListener("hashchange", () => {
   // An address from `sypy web`, given to a tab that is already here.
   if (new URLSearchParams(location.hash.slice(1)).has("once")) { location.reload(); return; }
   if (!version) return; // `refresh` opens it, once there is a list to find it in
-  fromList = open === null && wanted() !== null;
-  show(wanted());
+  fromList = open === null && wanted()[0].length > 0;
+  show(...wanted());
 });
+
+// Another tab in front, or other tabs, is no step in the history: going back
+// goes to the list from wherever one has got to.
+function arrangeTabs(ids, front) {
+  history.replaceState(null, "", addressOf(ids, front));
+  show(ids, front);
+}
+
+function drop(ids) {
+  if (open === null || !ids.some((id) => tabs.includes(id))) return;
+  const left = tabs.filter((id) => !ids.includes(id));
+  if (!left.length) { back(); return; }
+  // In front comes the one that takes its place, or the last.
+  const next = tabs.slice(tabs.indexOf(open)).find((id) => left.includes(id)) ?? left.at(-1);
+  arrangeTabs(left, next);
+}
+
+function drawAdding() {
+  const matches = matching($("add-query").value);
+  const found = papers.filter((paper) => !tabs.includes(paper.id) && matches(paper)).sort(SORTS.added.compare);
+  $("add-found").scrollTop = 0;
+  $("add-found").replaceChildren(
+    ...found.slice(0, 60).map((paper) => {
+      const choice = make("button", { type: "button" }, paper.title, make("span", {}, byline(paper) || paper.file || ""));
+      choice.addEventListener("click", () => {
+        $("add").close();
+        arrangeTabs([...tabs, paper.id], paper.id);
+      });
+      return choice;
+    }),
+    ...(found.length ? [] : [make("p", {}, "Nothing matches.")]),
+  );
+}
+$("add-query").addEventListener("input", drawAdding);
+$("add").addEventListener("keydown", (event) => {
+  const choices = [...$("add-found").querySelectorAll("button")];
+  const on = choices.indexOf(document.activeElement);
+  if (event.key === "Enter" && on < 0) choices[0]?.click();
+  else if (event.key === "ArrowDown") choices[Math.min(on + 1, choices.length - 1)]?.focus();
+  else if (event.key === "ArrowUp") (choices[on - 1] ?? $("add-query")).focus();
+  else return;
+  event.preventDefault();
+});
+$("add").addEventListener("click", (event) => { if (event.target === $("add")) $("add").close(); });
 
 function back() {
   if (open === null || leaving) return;
   if (fromList) { leaving = true; history.back(); return; }
   history.replaceState(null, "", "/");
-  show(null);
+  show([]);
 }
 
 function toggleInfo() {
@@ -559,7 +664,7 @@ async function drawAbout() {
     made.addEventListener("click", () => { back(); act(); });
     return made;
   };
-  const look = (text) => findChip(text, () => openSearch(text));
+  const look = (text) => findChip(text, () => search(text));
   const action = (name, act, danger) => {
     const made = make("button", { type: "button", className: danger ? "danger" : "" }, name);
     made.addEventListener("click", () => act([paper.id]));
@@ -574,7 +679,7 @@ async function drawAbout() {
     make("p", {}, [paper.year, paper.size && `${(paper.size / 1e6).toFixed(1)} MB`].filter(Boolean).join("  ·  ")),
     make("div", { className: "actions" }, action("Open", openOutside), action("Move", move), action("Delete", remove, true)),
     ...part("Authors", ...chips(paper.authors.map(look))),
-    ...part("Category", ...chips(paper.tags.length ? [findChip(paper.tags.join(" / "), () => { view.category = paper.tags; update({ top: true }); })] : [])),
+    ...part("Category", ...chips(paper.tags.length ? [findChip(paper.tags.join(" / "), () => { view.category = paper.tags; bare = false; update({ top: true }); })] : [])),
     ...part("Keywords", ...chips(paper.keywords.map(look))),
     ...part("Filed", make("p", {}, [paper.added && date(paper.added), paper.file].filter(Boolean).join("\n"))),
     notes,
@@ -582,14 +687,26 @@ async function drawAbout() {
   if (about.inert) return;
   try {
     const found = (await api(`paper/${paper.id}/notes`)).notes;
-    notes.append(...part("Notes", ...found.map(({ name, text }) => make("details", {}, make("summary", {}, name), make("pre", {}, text)))));
+    notes.append(...part("Notes", ...found.map(({ name, text }) => {
+      const note = make("details", {}, make("summary", {}, name));
+      note.addEventListener("toggle", () => note.append(renderNote(text)), { once: true });
+      return note;
+    })));
   } catch (error) {
     notes.append(...part("Notes", make("p", {}, error.message)));
   }
 }
 
 // What the frame may ask of this page.
-window.library = { token: () => token, back, toggleInfo };
+window.library = {
+  token: () => token,
+  back,
+  toggleInfo,
+  tabs: () => tabs.map((id) => ({ id, title: byId.get(id)?.title ?? "", front: id === open })),
+  turnTo: (id) => arrangeTabs(tabs, id),
+  close: (id) => drop([id]),
+  add: () => { $("add-query").value = ""; drawAdding(); $("add").showModal(); },
+};
 
 // ---- the keyboard, as in `sypy pick` ---------------------------------------
 
@@ -613,19 +730,19 @@ document.addEventListener("keydown", (event) => {
   }
   const typing = event.target === $("query");
   if (event.key === "Escape") {
-    if (typing || view.query) closeSearch();
+    if (!bare) closeSearch();
     else if (picked.size) $("chosen-none").click();
     return;
   }
   const act = {
-    ArrowDown: () => step(1),
+    ArrowDown: () => (bare ? search() : step(1)),
     ArrowUp: () => step(-1),
     ...(typing
-      ? { Enter: () => shown.length && (location.hash = `paper=${shown[Math.max(at, 0)].id}`) }
+      ? { Enter: () => (bare ? search() : shown.length && (view.query || at >= 0)) && (location.hash = `paper=${shown[Math.max(at, 0)].id}`) }
       : {
           j: () => step(1),
           k: () => step(-1),
-          "/": () => openSearch(),
+          "/": () => $("query").focus({ preventScroll: true }),
           ...(!event.target.closest("button, input") && at >= 0 && at < shown.length && {
             " ": () => pick(shown[at].id, !picked.has(shown[at].id)),
             l: () => { location.hash = `paper=${shown[at].id}`; },
@@ -658,12 +775,12 @@ async function refresh() {
     }));
     byId = new Map(papers.map((paper) => [paper.id, paper]));
     update();
-    if (first && wanted()) {
+    if (first && wanted()[0].length) {
       document.body.classList.add("at-once");
-      show(wanted());
+      show(...wanted());
       requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("at-once")));
-    } else if (open !== null && !byId.has(open)) {
-      back();
+    } else if (tabs.some((id) => !byId.has(id))) {
+      drop(tabs.filter((id) => !byId.has(id)));
     } else if (open !== null && JSON.stringify(byId.get(open)) !== before) {
       drawAbout(); // and not otherwise: someone may be reading a note in it
     }
@@ -672,6 +789,7 @@ async function refresh() {
       $("count").textContent = "";
       $("nothing").hidden = false;
       $("nothing").replaceChildren("This browser has not been let in yet. Run ", make("code", {}, "sypy web"), " in a terminal, once.");
+      $("query").disabled = true; // there is nothing here to search
       return "refused";
     }
     if (!lost && !(error.status === 409 && papers.length)) say(error.message, { stay: true });
@@ -679,6 +797,7 @@ async function refresh() {
   }
 }
 
+if (!wanted()[0].length) $("query").focus();
 await enter();
 if ((await refresh()) !== "refused") {
   let asking = false; // the answer can take long, and one question is enough

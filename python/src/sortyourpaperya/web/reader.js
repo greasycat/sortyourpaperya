@@ -19,13 +19,47 @@ if (location.pathname.startsWith("/read/") && !library) {
 const base = library ? `/api/paper/${location.pathname.slice("/read/".length)}` : "/api";
 const headers = { "x-sypy-token": library ? library.token() : location.hash.slice(1) };
 if (library) {
-  $("back").hidden = $("info").hidden = false;
+  $("back").hidden = $("info").hidden = $("tabs").hidden = false;
+  $("title").hidden = true;
+  window.drawTabs = drawTabs; // called by the library, when they change
+  drawTabs();
   $("back").addEventListener("click", () => library.back());
   $("info").addEventListener("click", () => library.toggleInfo());
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") library.back();
     if (event.key === "i" && event.target.tagName !== "INPUT") library.toggleInfo();
   });
+}
+
+function drawTabs() {
+  const tabs = library.tabs();
+  const svg = (path) => `<svg viewBox="0 0 24 24"><path d="${path}"/></svg>`;
+  const button = (className, label, act) => {
+    const made = Object.assign(document.createElement("button"), { type: "button", className, ariaLabel: label, title: label });
+    made.addEventListener("click", act);
+    return made;
+  };
+  const add = button("round", "Add a document to this page", () => library.add());
+  add.id = "add-tab";
+  add.innerHTML = svg("M12 6v12M6 12h12");
+  $("tabs").replaceChildren(
+    ...tabs.map(({ id, title, front }) => {
+      const tab = document.createElement("div");
+      tab.className = `tab${front ? " front" : ""}`;
+      const name = button("name", title, () => library.turnTo(id));
+      name.textContent = title;
+      if (front) name.ariaCurrent = "page";
+      tab.append(name);
+      if (tabs.length > 1) {
+        const shut = button("shut round", `Close ${title}`, () => library.close(id));
+        shut.innerHTML = svg("M7 7l10 10M17 7L7 17");
+        tab.append(shut);
+      }
+      return tab;
+    }),
+    add,
+  );
+  $("tabs").querySelector(".front")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 function showError(message) {
@@ -118,6 +152,9 @@ function showPassage(selection) {
   $("passage").hidden = !selection;
   $("empty").hidden = Boolean(selection);
   if (!selection) return;
+  const beside = selection.beside.length;
+  $("passage-beside").textContent = beside ? `with ${beside} open paper${beside === 1 ? "" : "s"}` : "";
+  $("passage-beside").title = selection.beside.join("\n");
   $("passage-page").textContent = selection.label;
   $("passage-page").onclick = () => goTo(selection.first);
   $("passage-text").textContent = selection.quote;
@@ -254,7 +291,8 @@ function takeSelection(byPointer) {
   if (!quote) return;
   const first = pageOf(range.startContainer);
   const final = pageOf(range.endContainer);
-  send({ first, last: final, quote }, partsOf(range, first, final));
+  const beside = library?.tabs().filter((tab) => !tab.front).map((tab) => tab.id);
+  send({ first, last: final, quote, beside }, partsOf(range, first, final));
 }
 document.addEventListener("pointerup", (event) => {
   pressed = false;
@@ -300,6 +338,8 @@ const refresh = () =>
         // browser takes a drag that starts on selected text as moving it.
         if (current) getSelection().removeAllRanges();
         showPassage(state.selection);
+      } else if (state.selection?.id === current && current) {
+        showPassage(state.selection); // what is open beside it may have changed
       }
     } catch (error) {
       if (lost) return;

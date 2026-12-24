@@ -174,7 +174,9 @@ class Reader:
             return refuse(404, "the document is no longer in the library")
         return FileResponse(self.document, media_type="application/pdf")
 
-    async def select(self, request: Request) -> JSONResponse:
+    async def select(
+        self, request: Request, beside: tuple[selections.Beside, ...] = ()
+    ) -> JSONResponse:
         """Make a passage the current selection, or `clear` one by its id."""
         try:
             body = await request.json()
@@ -204,6 +206,7 @@ class Reader:
                 last=last,
                 quote=quote.strip(),
                 note=self.note,
+                beside=beside,
             )
         except OSError as err:
             return refuse(500, f"could not write the selection down: {err}")
@@ -277,6 +280,7 @@ def _shown(chosen: selections.Selection) -> dict:
         "label": selections.page_label(chosen.first, chosen.last),
         "first": chosen.first,
         "quote": chosen.quote,
+        "beside": [one.title for one in chosen.beside],
     }
 
 

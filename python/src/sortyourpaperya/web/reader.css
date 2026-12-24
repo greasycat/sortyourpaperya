@@ -16,6 +16,19 @@ h1 {
   flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* In the library the title is a tab, beside those of what else is open. */
+#tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.tab { flex: 0 1 260px; min-width: 90px; display: flex; align-items: center; border-radius: 11px; color: var(--muted); transition: background-color 0.18s, color 0.18s; }
+.tab:hover { background: var(--wash); }
+.tab.front { background: var(--wash); color: var(--ink); }
+.tab .name { flex: 1; min-width: 0; padding: 8px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; text-align: left; background: none; transform: none; }
+.tab.front .name { font-weight: 600; }
+.tab .shut { width: 24px; height: 24px; margin: 0 6px 0 -6px; color: var(--muted); }
+.tab .shut svg { width: 13px; }
+.tab:only-of-type { flex-basis: auto; background: none; }
+#add-tab { color: var(--muted); }
+#passage-beside { flex: none; padding: 4px 11px; border-radius: 99px; background: var(--wash); color: var(--muted); font-size: 13px; }
+#passage-beside:empty { display: none; }
 .tools { display: flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--muted); }
 .tools > :first-child { margin-right: 2px; }
 #page {
@@ -48,6 +61,7 @@ footer p { margin: 0; }
 }
 @media (max-width: 600px) {
   header h1 { visibility: hidden; }
+  #passage-beside { display: none; }
   .tools label, .tools > span { font-size: 0; }
   #page { font-size: 14px; }
 }
