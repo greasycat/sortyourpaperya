@@ -857,14 +857,23 @@ def reader(
     import threading
     import webbrowser
 
+    import duckdb
     import uvicorn
 
     from .reader import Reader, start_in_background
 
     settings = _settings(None, library_dir)
-    with _reading(settings.output_dir) as library:
-        paper = _resolve(library, file_id)
-        path = library.store_path(paper)
+    try:
+        with _reading(settings.output_dir) as library:
+            paper = _resolve(library, file_id)
+            path = library.store_path(paper)
+    except duckdb.IOException as err:
+        # Said on one line: from the background, only the reason is passed on.
+        why = " ".join(str(err).split())
+        if "lock" in why.lower():
+            why = "another process is writing to the library; try again when it is done"
+        typer.echo(f"error: {why}", err=True)
+        raise typer.Exit(code=1) from err
     if not path.is_file():
         typer.echo(f"error: {paper.store_name} is missing from the store", err=True)
         raise typer.Exit(code=1)
@@ -889,17 +898,20 @@ def reader(
     except (OSError, OverflowError) as err:
         typer.echo(f"error: cannot serve on port {port}: {err}", err=True)
         raise typer.Exit(code=1) from err
-    address = f"http://127.0.0.1:{listener.getsockname()[1]}/#{serving.token}"
+    page = f"http://127.0.0.1:{listener.getsockname()[1]}/"
+    address = f"{page}#{serving.token}"
 
     ends = "quits when the page is closed" if until_closed else "ctrl-c to stop"
     typer.echo(f"{_label(paper)}\n{address}\n{ends}")
     if not no_browser:
         # Beside the server, not before it: a browser named by $BROWSER is waited
         # for until it exits, and it would be waiting for this page.
-        threading.Thread(target=webbrowser.open, args=(address,), daemon=True).start()
+        opened = f"{page}#once={serving.ticket}"
+        threading.Thread(target=webbrowser.open, args=(opened,), daemon=True).start()
     server = uvicorn.Server(
         uvicorn.Config(serving.app(), log_level="warning", timeout_graceful_shutdown=1)
     )
+    serving.stopping = lambda: server.should_exit
     if until_closed:
         serving.on_closed = lambda: setattr(server, "should_exit", True)
     with contextlib.suppress(KeyboardInterrupt):

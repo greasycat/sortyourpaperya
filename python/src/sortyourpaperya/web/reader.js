@@ -29,6 +29,19 @@ async function api(path, body) {
   return response;
 }
 
+// The browser is started on an address that works once. Trade it for the token,
+// and leave that in the address so the page can be reloaded.
+if (location.hash.startsWith("#once=")) {
+  headers["x-sypy-token"] = location.hash.slice("#once=".length);
+  try {
+    const { token } = await (await api("enter", {})).json();
+    headers["x-sypy-token"] = token;
+    history.replaceState(null, "", `#${token}`);
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
 // ---- the document ----------------------------------------------------------
 
 const eventBus = new EventBus();
@@ -68,9 +81,13 @@ new ResizeObserver(() => {
 
 // ---- the passage -----------------------------------------------------------
 
+let current = null; // the id of the passage shown, which is what × clears
+
 // What the server last took down, which is what an agent will be given. The
 // footer shows that and not merely what was dragged over.
 function showPassage(selection) {
+  if (selection?.id !== current) mark([]);
+  current = selection?.id ?? null;
   $("passage").hidden = !selection;
   $("empty").hidden = Boolean(selection);
   if (!selection) return;
@@ -80,13 +97,86 @@ function showPassage(selection) {
   $("passage-text").title = selection.quote;
 }
 
-// The browser drops its own selection on the next click. This keeps the passage
-// marked in the document for as long as it is the current one.
-function mark(range) {
-  if (!globalThis.Highlight) return;
-  CSS.highlights.delete("passage");
-  if (range) CSS.highlights.set("passage", new Highlight(range));
+// The browser drops its own selection on the next click. The mark keeps the
+// passage highlighted for as long as it is the current one. It is held as
+// offsets into each page's text and not as a range, because pdf.js throws away
+// the text of pages scrolled far enough off, and builds it again on return.
+let marked = []; // { page, from, to }
+
+function mark(parts) {
+  marked = parts;
+  drawMark();
 }
+
+const textLayer = (page) => $("viewer").querySelector(`.page[data-page-number="${page}"] .textLayer`);
+
+function drawMark() {
+  if (!globalThis.Highlight) return;
+  const ranges = marked.map(rangeOf).filter(Boolean);
+  CSS.highlights.delete("passage");
+  if (ranges.length) CSS.highlights.set("passage", new Highlight(...ranges));
+}
+eventBus.on("textlayerrendered", drawMark);
+
+function rangeOf({ page, from, to }) {
+  const layer = textLayer(page);
+  if (!layer) return null;
+  const range = document.createRange();
+  const texts = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+  let before = 0;
+  let started = false;
+  while (texts.nextNode()) {
+    const node = texts.currentNode;
+    const after = before + node.length;
+    if (!started && after > from) {
+      range.setStart(node, from - before);
+      started = true;
+    }
+    if (started) range.setEnd(node, Math.min(node.length, to - before));
+    if (after >= to) break;
+    before = after;
+  }
+  return started ? range : null;
+}
+
+function partsOf(range, first, last) {
+  const parts = [];
+  for (let page = first; page <= last; page++) {
+    const layer = textLayer(page);
+    if (!layer) continue;
+    const upTo = (node, offset) => {
+      const lead = document.createRange();
+      lead.selectNodeContents(layer);
+      lead.setEnd(node, offset);
+      return lead.toString().length;
+    };
+    parts.push({
+      page,
+      from: layer.contains(range.startContainer) ? upTo(range.startContainer, range.startOffset) : 0,
+      to: layer.contains(range.endContainer) ? upTo(range.endContainer, range.endOffset) : Infinity,
+    });
+  }
+  return parts;
+}
+
+// One request at a time, so that the server takes selections down in the order
+// they were made, and an old answer never replaces a newer one on the page.
+let last = Promise.resolve();
+const inTurn = (work) => (last = last.then(work, work));
+
+const send = (body, parts) =>
+  inTurn(async () => {
+    try {
+      const { selection } = await (await api("selection", body)).json();
+      showError("");
+      showPassage(selection);
+      if (parts) mark(parts);
+    } catch (error) {
+      showPassage(null);
+      $("empty").hidden = true;
+      showError(`Your agent cannot see this selection: ${error.message}`);
+    }
+  });
 
 function pageOf(node) {
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
@@ -94,56 +184,106 @@ function pageOf(node) {
   return page && $("viewer").contains(page) ? Number(page.dataset.pageNumber) : null;
 }
 
-let sent = ""; // the last selection sent, so a stray click does not send it again
+// Set by the browser's own event and not by comparing passages: selecting the
+// same words again is a selection, and another reader may have made one between.
+let changed = false;
+let overPage = true;
+let pressed = false;
+let good = null; // the selection as it was when the pointer was last on a page
 
-async function send(body, range) {
-  const key = JSON.stringify(body);
-  if (key === sent) return;
-  sent = key;
-  try {
-    const { selection } = await (await api("selection", body)).json();
-    if (sent !== key) return; // something else was selected meanwhile
-    showError("");
-    showPassage(selection);
-    mark(selection && range);
-  } catch (error) {
-    sent = "";
-    showPassage(null);
-    $("empty").hidden = true;
-    mark(null);
-    showError(`Your agent cannot see this selection: ${error.message}`);
-  }
+document.addEventListener("pointermove", (event) => { overPage = pageOf(event.target) !== null; });
+document.addEventListener("pointerdown", (event) => {
+  overPage = pageOf(event.target) !== null;
+  pressed = true;
+  good = null;
+});
+document.addEventListener("pointercancel", () => { pressed = false; });
+document.addEventListener("selectionchange", () => {
+  changed = true;
+  const range = selectedRange();
+  if (range && overPage) good = range.cloneRange();
+});
+
+function selectedRange() {
+  const selection = getSelection();
+  if (!selection.rangeCount || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  return pageOf(range.startContainer) && pageOf(range.endContainer) ? range : null;
 }
 
-function takeSelection() {
+// A drag that leaves the pages, for a margin or the bars above and below, has
+// the browser select everything up to there: other pages, whole. What was meant
+// is what was covered when it left.
+function takeSelection(byPointer) {
+  if (!changed) return;
+  changed = false;
   const selection = getSelection();
   if (!selection.rangeCount || selection.isCollapsed) return;
-  const range = selection.getRangeAt(0);
+  const range = byPointer && !overPage ? good : selectedRange();
+  if (!range) return;
+  selection.removeAllRanges();
+  selection.addRange(range.cloneRange());
   const quote = selection.toString().replace(/\s+/g, " ").trim();
-  const start = pageOf(range.startContainer);
-  const end = pageOf(range.endContainer);
-  if (!quote || !(start || end)) return;
-  // A drag that ends in the margin lands outside any page.
-  send({ first: start ?? end, last: end ?? start, quote }, range.cloneRange());
+  if (!quote) return;
+  const first = pageOf(range.startContainer);
+  const final = pageOf(range.endContainer);
+  send({ first, last: final, quote }, partsOf(range, first, final));
 }
-document.addEventListener("pointerup", () => setTimeout(takeSelection));
-$("scroller").addEventListener("keyup", takeSelection);
+document.addEventListener("pointerup", (event) => {
+  pressed = false;
+  overPage = pageOf(event.target) !== null;
+  setTimeout(() => takeSelection(true));
+});
+$("scroller").addEventListener("keyup", () => setTimeout(() => takeSelection(false)));
+
+// The pages far from this one have no text yet, so "all" can only be the page.
+$("scroller").addEventListener("keydown", (event) => {
+  if (event.key.toLowerCase() !== "a" || !(event.ctrlKey || event.metaKey)) return;
+  event.preventDefault();
+  const layer = textLayer(viewer.currentPageNumber);
+  if (!layer) return;
+  getSelection().selectAllChildren(layer);
+  changed = true; // the browser's own event can come after the key is let go
+});
+
 $("passage-clear").addEventListener("click", () => {
   getSelection().removeAllRanges();
-  send({ quote: "" });
+  send({ clear: current });
 });
 
 // ---- starting --------------------------------------------------------------
 
-async function loadState() {
-  const state = await (await api("state")).json();
-  document.title = state.title;
-  $("title").textContent = state.title;
-  showPassage(state.selection);
-}
+// Kept up to date, because a selection made in another reader replaces this one.
+let lost = false;
+const refresh = () =>
+  inTurn(async () => {
+    if (lost) return;
+    try {
+      const state = await (await api("state")).json();
+      document.title = state.title;
+      $("title").textContent = state.title;
+      if ((state.selection?.id ?? null) !== current && !pressed) {
+        // Left selected, the old passage could not be dragged over again: the
+        // browser takes a drag that starts on selected text as moving it.
+        if (current) getSelection().removeAllRanges();
+        showPassage(state.selection);
+      }
+    } catch (error) {
+      lost = true;
+      showPassage(null);
+      $("empty").hidden = true;
+      showError(
+        error instanceof TypeError
+          ? "This reader has stopped. Open the document again to select in it."
+          : error.message,
+      );
+    }
+  });
+refresh();
+setInterval(refresh, 2000);
+window.addEventListener("focus", refresh);
 
 // Held open for as long as the page is, so that the server can tell when to quit.
 api("presence").then((response) => response.text()).catch(() => {});
 
-loadState().catch((error) => showError(error.message));
 openDocument().catch((error) => showError(`Could not open the document: ${error.message}`));

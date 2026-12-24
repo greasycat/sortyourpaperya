@@ -143,6 +143,9 @@ async def test_an_agent_gets_the_same_over_mcp(document) -> None:
         assert await call("get_selection") == selections.describe(chosen)
         assert "The rate is 0.42" in await call("read_pages", selection_id=chosen.id)
         assert "no page 9" in await call("read_pages", selection_id=chosen.id, first_page=9)
+        assert "is before page 1" in await call(
+            "read_pages", selection_id=chosen.id, last_page=0
+        )
         said = await call("save_answer", selection_id=chosen.id, question="Q", answer="A")
         assert said.startswith("saved to ")
         assert (await call("read_pages", selection_id="nope")).startswith("error:")

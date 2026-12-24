@@ -51,8 +51,10 @@ def page(reader: Reader):
 def test_a_selection_is_what_an_agent_will_be_told(page, folder) -> None:
     response = page.post("/api/selection", json={"first": 3, "last": 4, "quote": " The rate "})
 
-    assert response.json()["selection"] == {"label": "pp. 3-4", "first": 3, "quote": "The rate"}
     chosen = selections.current()
+    assert response.json()["selection"] == {
+        "id": chosen.id, "label": "pp. 3-4", "first": 3, "quote": "The rate",
+    }  # fmt: skip
     assert (chosen.file_id, chosen.first, chosen.last) == ("abc123", 3, 4)
     assert chosen.quote == "The rate"
     assert chosen.document == str(folder / "paper.pdf")
@@ -69,9 +71,43 @@ def test_a_reader_does_not_show_another_papers_selection(page, tmp_path) -> None
 
 
 def test_clearing_leaves_nothing_selected(page) -> None:
-    page.post("/api/selection", json={"first": 1, "last": 1, "quote": "x"})
-    assert page.post("/api/selection", json={"quote": ""}).json() == {"selection": None}
+    made = page.post("/api/selection", json={"first": 1, "last": 1, "quote": "x"}).json()
+    cleared = page.post("/api/selection", json={"clear": made["selection"]["id"]})
+    assert cleared.json()["selection"] is None
     assert selections.current() is None
+
+
+def test_clearing_one_leaves_a_later_one_made_in_another_reader(page, tmp_path) -> None:
+    made = page.post("/api/selection", json={"first": 1, "last": 1, "quote": "x"}).json()
+    later = selections.select(
+        file_id="x", title="Other", document=tmp_path / "o.pdf", first=1, last=1, quote="q", note="n.md"
+    )
+    page.post("/api/selection", json={"clear": made["selection"]["id"]})
+    assert selections.current().id == later.id
+
+
+def test_a_retag_under_an_open_reader_is_followed(library, tmp_path) -> None:
+    """It renames the folder the document, and the note, are in."""
+    library.file_paper(PAPER, write_pdf(tmp_path / "in.pdf", "The rate is 0.42"))
+    open_reader = Reader(PAPER, library.store_path(PAPER))
+    with TestClient(open_reader.app(), base_url="http://127.0.0.1") as client:
+        client.headers["x-sypy-token"] = open_reader.token
+        client.post("/api/selection", json={"first": 1, "last": 1, "quote": "before"})
+        before = selections.current()
+
+        moved = library.document_dir(library.retag("abc123", ["Math", "Stats"]))
+
+        assert client.get("/api/pdf").status_code == 200
+        assert client.get("/api/state").json()["selection"]["quote"] == "before"
+        assert selections.current().document == str(moved / "paper.pdf")
+        assert "0.42" in selections.pages_around(selections.current())
+        note = selections.save_answer(selections.find(before.id), "Q", "A")
+        assert note.parent == moved
+        client.post("/api/selection", json={"first": 1, "last": 1, "quote": "after"})
+        assert selections.current().document == str(moved / "paper.pdf")
+
+        library.remove("abc123")
+        assert client.get("/api/pdf").status_code == 404
 
 
 def test_reading_and_selecting_leave_nothing_beside_the_document(page, folder) -> None:
@@ -93,6 +129,7 @@ def test_half_a_character_does_not_stop_a_selection(page) -> None:
         [],
         {},
         {"quote": 5},
+        {"quote": " ", "first": 1, "last": 1},
         {"quote": "x"},
         {"quote": "x", "first": 0, "last": 1},
         {"quote": "x", "first": 2, "last": 1},
@@ -113,6 +150,15 @@ def test_the_api_wants_the_token(reader, page) -> None:
     assert page.post("/api/selection", json={"quote": ""}).status_code == 403
     page.headers["x-sypy-token"] = "wrong"
     assert page.get("/api/state").status_code == 403
+
+
+def test_the_address_a_browser_is_started_with_works_once(reader, page) -> None:
+    """It is on a command line, which every user of the machine can read."""
+    page.headers["x-sypy-token"] = ticket = reader.ticket
+    assert page.get("/api/state").status_code == 403
+    assert page.post("/api/enter").json() == {"token": reader.token}
+    assert page.post("/api/enter").status_code == 403
+    assert ticket != reader.token
 
 
 def test_another_name_for_this_machine_is_refused(page) -> None:
@@ -175,6 +221,65 @@ async def test_a_reader_stays_for_as_long_as_its_page_is_open(reader, monkeypatc
 
     reader._open_pages = 0
     await asyncio.wait_for(gone.wait(), 5)
+
+
+def test_the_command_serves_an_open_page_and_quits_after_it_closes(
+    library, tmp_path, monkeypatch
+) -> None:
+    """The whole chain: the page's connection, the app's lifespan, the command."""
+    import threading
+    import time
+
+    import httpx
+    from typer.testing import CliRunner
+
+    from sortyourpaperya.cli import app
+
+    library.file_paper(PAPER, write_pdf(tmp_path / "in.pdf", "x"))
+    root = library.root
+    library.close()
+    monkeypatch.setattr(reading, "OPENING_SECONDS", 1.0)
+    monkeypatch.setattr(reading, "CLOSED_SECONDS", 0.5)
+    made: list[Reader] = []
+    ports: list[int] = []
+    start = Reader.app
+    monkeypatch.setattr(Reader, "app", lambda self: made.append(self) or start(self))
+    import socket
+
+    listen = socket.socket.listen
+
+    def listening(self, *args):
+        listen(self, *args)
+        ports.append(self.getsockname()[1])
+
+    monkeypatch.setattr(socket.socket, "listen", listening)
+    seen: dict[str, float | int] = {}
+
+    def visit() -> None:
+        while not made:
+            time.sleep(0.02)
+        address = f"http://127.0.0.1:{ports[0]}/api"
+        headers = {"x-sypy-token": made[0].token}
+        with httpx.stream("GET", f"{address}/presence", headers=headers, timeout=20) as held:
+            # Kept: httpx hangs up when the iterator is let go of.
+            arriving = held.iter_raw()
+            next(arriving)
+            time.sleep(2)  # well past both limits
+            seen["status"] = httpx.get(f"{address}/state", headers=headers).status_code
+        seen["closed"] = time.monotonic()
+
+    visitor = threading.Thread(target=visit, daemon=True)
+    visitor.start()
+    result = CliRunner().invoke(
+        app,
+        ["reader", "abc123", "--foreground", "--until-closed", "--no-browser", "--library", str(root)],
+    )
+    quit_at = time.monotonic()
+    visitor.join(5)
+
+    assert result.exit_code == 0, result.output
+    assert seen["status"] == 200
+    assert 0.3 < quit_at - seen["closed"] < 10
 
 
 # ---- the commands
@@ -316,3 +421,59 @@ def test_the_reader_runs_in_the_background_unless_told_not_to(
             if process.poll() is None:
                 os.kill(process.pid, signal.SIGKILL)
             process.wait()
+
+
+def _filed(library, tmp_path) -> Path:
+    library.file_paper(PAPER, write_pdf(tmp_path / "in.pdf", "x"))
+    library.close()
+    return library.root
+
+
+def test_the_folder_it_is_run_from_is_not_imported_from(library, tmp_path, monkeypatch) -> None:
+    root = _filed(library, tmp_path)
+    here = tmp_path / "here"
+    here.mkdir()
+    (here / "random.py").write_text("raise SystemExit('imported a stray random.py')")
+    monkeypatch.chdir(here)
+    # Its own quick exit: a port it cannot have, which it gets as far as saying.
+    with pytest.raises(RuntimeError, match="cannot serve on port"):
+        reading.start_in_background("abc123", root, "--no-browser", "--port", "99999")
+
+
+def test_a_locked_library_is_said_to_be_locked(library, tmp_path, monkeypatch) -> None:
+    import subprocess
+    import sys
+
+    from typer.testing import CliRunner
+
+    from sortyourpaperya import db
+    from sortyourpaperya.cli import app
+
+    root = _filed(library, tmp_path)
+    monkeypatch.setattr(db, "LOCK_WAIT_SECONDS", 0.2)
+    hold = "import duckdb, sys; c = duckdb.connect(sys.argv[1]); print('held', flush=True); sys.stdin.read()"
+    from sortyourpaperya.library import DB_FILE
+
+    holder = subprocess.Popen(
+        [sys.executable, "-c", hold, str(root / DB_FILE)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )  # fmt: skip
+    try:
+        assert holder.stdout.readline() == "held\n"
+        result = CliRunner().invoke(app, ["reader", "abc123", "--library", str(root)])
+    finally:
+        holder.communicate()
+    assert result.exit_code == 1
+    assert "another process is writing to the library" in result.output
+
+
+def test_the_reason_given_is_the_error_and_not_its_last_line() -> None:
+    assert reading._why("noise\nerror: two\nlines") == "two\nlines"
+    assert reading._why("Traceback\nKeyError: 'x'") == "KeyError: 'x'"
+    assert reading._why("") == ""
+
+
+def test_stopping_lets_go_of_an_open_page(reader, page) -> None:
+    """Or ctrl-c waits out the grace period and prints a traceback."""
+    reader.stopping = lambda: True
+    assert page.get("/api/presence").text == "\n"

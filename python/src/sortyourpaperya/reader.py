@@ -72,7 +72,8 @@ def start_in_background(file_id: str, library_root: Path, *options: str) -> str:
         RuntimeError: saying why, if it quits or does not serve in time.
     """
     command = [
-        sys.executable, "-m", "sortyourpaperya.cli", "reader", file_id,
+        # -P: `-m` would otherwise import from whatever folder this was run in.
+        sys.executable, "-P", "-m", "sortyourpaperya.cli", "reader", file_id,
         "--library", str(library_root), "--foreground", "--until-closed", *options,
     ]  # fmt: skip
     # A file and not a pipe: it goes on writing after we stop reading.
@@ -92,14 +93,19 @@ def start_in_background(file_id: str, library_root: Path, *options: str) -> str:
                 if "http://127.0.0.1:" in said:
                     return said
                 if status is not None:
-                    last = said.splitlines()[-1:] or [f"exited with status {status}"]
-                    raise RuntimeError(last[0].removeprefix("error: "))
+                    raise RuntimeError(_why(said) or f"exited with status {status}")
                 if time.monotonic() > deadline:
                     raise RuntimeError(f"the reader had not started after {START_SECONDS:.0f}s")
                 time.sleep(0.05)
         except BaseException:  # ctrl-c while waiting: do not leave it behind
             process.kill()
             raise
+
+
+def _why(said: str) -> str:
+    """The reason in what a command printed: its error, or else its last line."""
+    _, marked, reason = f"\n{said}".rpartition("\nerror: ")
+    return reason if marked else said.rpartition("\n")[2]
 
 
 class Reader:
@@ -113,15 +119,31 @@ class Reader:
         on_closed: Callable[[], None] | None = None,
     ) -> None:
         self.paper = paper
-        self.document = document
+        self._document = document
         self.title = paper.title or paper.original_name or paper.store_name
         # Answers about what is selected in this run go to one note.
         self.note = selections.note_name(datetime.now())
         self.token = secrets.token_urlsafe(24)
+        # What the browser is started with, and trades for the token. A command
+        # line can be read by every user of the machine; this works only once.
+        self.ticket: str | None = secrets.token_urlsafe(24)
+        # Whether the server is on its way down, so open pages are let go of.
+        self.stopping: Callable[[], bool] = lambda: False
         # Called once nobody has the page open any more, if given.
         self.on_closed = on_closed
         self._open_pages = 0
         self._ever_open = False
+
+    @property
+    def document(self) -> Path:
+        """Where the document is now: a re-tag moves it under an open reader."""
+        self._document = selections.locate(self._document, self.paper.file_id)
+        return self._document
+
+    async def enter(self, _request: Request) -> JSONResponse:
+        """Trade the ticket for the token. `_Guard` has checked it."""
+        self.ticket = None
+        return JSONResponse({"token": self.token})
 
     async def state(self, _request: Request) -> JSONResponse:
         chosen = selections.current()
@@ -130,19 +152,25 @@ class Reader:
             {"title": self.title, "selection": _shown(chosen) if mine else None}
         )
 
-    async def pdf(self, _request: Request) -> FileResponse:
+    async def pdf(self, _request: Request) -> FileResponse | JSONResponse:
+        if not self.document.is_file():
+            return _refuse(404, "the document is no longer in the library")
         return FileResponse(self.document, media_type="application/pdf")
 
     async def select(self, request: Request) -> JSONResponse:
-        """Make a passage the current selection, or with no passage, clear it."""
+        """Make a passage the current selection, or `clear` one by its id."""
         try:
             body = await request.json()
+            if "clear" in body:
+                # Only that one: another reader may have made a later selection,
+                # and this page's × is not about it.
+                chosen = selections.current()
+                if chosen is not None and chosen.id == body["clear"]:
+                    selections.clear()
+                return await self.state(request)
             quote = body["quote"]
-            if not isinstance(quote, str):
+            if not isinstance(quote, str) or not quote.strip():
                 raise TypeError
-            if not quote.strip():
-                selections.clear()
-                return JSONResponse({"selection": None})
             first, last = body["first"], body["last"]
             if not (type(first) is int and type(last) is int and 1 <= first <= last):
                 raise TypeError
@@ -176,8 +204,8 @@ class Reader:
             self._ever_open = True
             try:
                 yield "\n"
-                while not await request.is_disconnected():
-                    await asyncio.sleep(0.5)
+                while not self.stopping() and not await request.is_disconnected():
+                    await asyncio.sleep(0.2)
             finally:
                 self._open_pages -= 1
 
@@ -205,6 +233,7 @@ class Reader:
         return Starlette(
             routes=[
                 Route("/", lambda _request: FileResponse(WEB / "index.html")),
+                Route("/api/enter", self.enter, methods=["POST"]),
                 Route("/api/state", self.state),
                 Route("/api/pdf", self.pdf),
                 Route("/api/presence", self.presence),
@@ -214,7 +243,7 @@ class Reader:
             middleware=[
                 # A page elsewhere can point a name of its own at 127.0.0.1.
                 Middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"]),
-                Middleware(_Guard, token=self.token),
+                Middleware(_Guard, reader=self),
             ],
             lifespan=self._running,
         )
@@ -222,6 +251,7 @@ class Reader:
 
 def _shown(chosen: selections.Selection) -> dict:
     return {
+        "id": chosen.id,
         "label": selections.page_label(chosen.first, chosen.last),
         "first": chosen.first,
         "quote": chosen.quote,
@@ -233,12 +263,17 @@ class _Guard:
 
     Any page open in the browser can send a request to a local port, and so can
     any other user of the machine. The token is in the address `sypy reader`
-    opens, after the `#`, and the page sends it back as a header.
+    prints, after the `#`, and the page sends it back as a header. The page the
+    browser is started on has the ticket there instead.
     """
 
-    def __init__(self, app, token: str) -> None:
+    def __init__(self, app, reader: Reader) -> None:
         self.app = app
-        self.token = token.encode()
+        self.reader = reader
+
+    def _admits(self, path: str, given: bytes) -> bool:
+        wanted = self.reader.ticket if path == "/api/enter" else self.reader.token
+        return wanted is not None and secrets.compare_digest(given, wanted.encode())
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
@@ -257,7 +292,7 @@ class _Guard:
             await send(message)
 
         given = dict(scope["headers"]).get(b"x-sypy-token", b"")
-        if scope["path"].startswith("/api/") and not secrets.compare_digest(given, self.token):
+        if scope["path"].startswith("/api/") and not self._admits(scope["path"], given):
             await _refuse(403, "open the address `sypy reader` printed")(
                 scope, receive, send_guarded
             )

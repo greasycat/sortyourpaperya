@@ -18,11 +18,12 @@ answer is written.
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
 import secrets
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -89,7 +90,7 @@ def clear() -> None:
 def current() -> Selection | None:
     """What is selected now."""
     kept, chosen = _read()
-    return next((selection for selection in kept if selection.id == chosen), None)
+    return next((_where_it_is(selection) for selection in kept if selection.id == chosen), None)
 
 
 def find(selection_id: str) -> Selection:
@@ -100,8 +101,35 @@ def find(selection_id: str) -> Selection:
     """
     for selection in _read()[0]:
         if selection.id == selection_id:
-            return selection
+            return _where_it_is(selection)
     raise SelectionError(f"no recent selection {selection_id!r}")
+
+
+def _where_it_is(selection: Selection) -> Selection:
+    return replace(
+        selection, document=str(locate(Path(selection.document), selection.file_id))
+    )
+
+
+def locate(document: Path, file_id: str) -> Path:
+    """Where a document is now, given where it was.
+
+    Re-tagging renames the folder it is in, after its new tags, with the reader
+    still open. The id at the front of the folder's name does not change, so the
+    document can be found without the database, which a filing pass may hold.
+    Returned as given when it is nowhere: it has been removed.
+    """
+    if document.is_file():
+        return document
+    store = document.parent.parent
+    for folder in sorted(store.glob(f"{glob.escape(file_id)}__*")) + [store / file_id]:
+        if (folder / document.name).is_file():
+            return folder / document.name
+        # Renamed itself, as `fsck` does when a title is corrected.
+        others = sorted(folder.glob("*.pdf"))
+        if len(others) == 1:
+            return others[0]
+    return document
 
 
 def page_label(first: int, last: int) -> str:
@@ -141,9 +169,11 @@ def describe(selection: Selection) -> str:
 def pages_around(selection: Selection, first: int | None = None, last: int | None = None) -> str:
     """The text of the pages a selection is on, or of others in its document."""
     start = first if first is not None else selection.first
-    document = read_document(
-        Path(selection.document), start, last if last is not None else max(start, selection.last)
-    )
+    end = last if last is not None else max(start, selection.last)
+    if end < start:
+        # Read as asked it would be no pages at all, which looks like blank ones.
+        raise SelectionError(f"page {end} is before page {start}; name both first and last")
+    document = read_document(Path(selection.document), start, end)
     return f"{document.total_pages} pages in all\n\n" + "\n\n".join(
         f"===== page {number} =====\n{page or '(no text on this page)'}"
         for number, page in enumerate(document.pages, start=document.first_page)

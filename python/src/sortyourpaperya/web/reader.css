@@ -27,7 +27,8 @@ button { cursor: pointer; }
 button:hover { border-color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-header, footer { background: var(--panel); padding: 8px 14px; }
+/* Not selectable: only the document is, and a drag can run off its edge. */
+header, footer { background: var(--panel); padding: 8px 14px; user-select: none; }
 header { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); }
 h1 {
   flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 600;
