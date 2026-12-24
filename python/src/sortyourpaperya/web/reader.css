@@ -10,16 +10,16 @@
 }
 /* Not on everything: pdf.js lays its text and links over the page counting the
    page's border outside its width, and they land half a line off otherwise. */
-header, header *, aside, aside * { box-sizing: border-box; }
+header, header *, footer, footer * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body {
   display: flex; flex-direction: column;
   background: var(--ground); color: var(--text);
-  font: 15px/1.55 system-ui, sans-serif;
+  font: 15px/1.5 system-ui, sans-serif;
 }
-button, input, select, textarea { font: inherit; color: inherit; }
-button, select, input {
+button, input { font: inherit; color: inherit; }
+button, input {
   background: var(--panel); border: 1px solid var(--line);
   border-radius: 5px; padding: 3px 10px;
 }
@@ -27,10 +27,8 @@ button { cursor: pointer; }
 button:hover { border-color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-header {
-  display: flex; align-items: center; gap: 16px; padding: 8px 14px;
-  background: var(--panel); border-bottom: 1px solid var(--line);
-}
+header, footer { background: var(--panel); padding: 8px 14px; }
+header { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); }
 h1 {
   flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -38,52 +36,20 @@ h1 {
 .tools { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 #page { width: 4.5em; }
 
-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 32vw); }
-#document { position: relative; min-height: 0; }
+main { position: relative; flex: 1; min-height: 0; }
 /* pdf.js requires its container to be absolutely positioned. */
 #scroller { position: absolute; inset: 0; overflow: auto; }
 ::highlight(passage) { background-color: rgb(255 200 0 / 0.4); }
 
-aside {
-  display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  background: var(--panel); border-left: 1px solid var(--line);
-}
-.sessions {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 8px 14px; border-bottom: 1px solid var(--line);
-}
-.sessions select { min-width: 0; }
-#agent, .hint, #empty { color: var(--muted); font-size: 13px; }
-#history { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 14px 14px; overflow-wrap: anywhere; }
-#history h1 { display: none; }
-#history h2 { margin: 22px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
-#history pre, #history table, #history .katex-display { overflow-x: auto; max-width: 100%; }
-#history table { display: block; border-collapse: collapse; }
-#history td, #history th { border: 1px solid var(--line); padding: 3px 8px; }
-#history blockquote {
-  margin: 0 0 10px; padding: 1px 0 1px 10px;
-  border-left: 2px solid var(--line); color: var(--muted);
-}
-.page-link {
-  border: 0; padding: 0; background: none; color: var(--accent); text-decoration: underline;
-}
-#error { margin: 0; padding: 8px 14px; color: var(--error); overflow-wrap: anywhere; }
-
-form { padding: 10px 14px 14px; border-top: 1px solid var(--line); }
-#passage { display: flex; align-items: start; gap: 10px; margin-bottom: 8px; }
+/* One height with or without a passage, so that selecting does not move the page. */
+footer { height: 62px; display: flex; align-items: center; gap: 14px; border-top: 1px solid var(--line); }
+footer p { margin: 0; }
+#empty { color: var(--muted); }
+#error { color: var(--error); }
+#passage { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+#passage button { flex: none; }
 #passage-text {
-  flex: 1; margin: 0; max-height: 6.2em; overflow-y: auto;
-  font-size: 13px; color: var(--muted); overflow-wrap: anywhere;
+  flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; font-size: 14px; line-height: 1.4;
 }
-#passage-page { flex: none; }
-textarea {
-  display: block; width: 100%; resize: vertical; padding: 8px 10px;
-  background: var(--ground); border: 1px solid var(--line); border-radius: 5px;
-}
-.actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.hint { flex: 1; }
-
-@media (max-width: 800px) {
-  main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
-  aside { border-left: 0; border-top: 1px solid var(--line); }
-}
+@media (max-width: 600px) { header h1 { display: none; } }

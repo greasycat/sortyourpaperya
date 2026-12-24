@@ -40,11 +40,11 @@ and on why each boundary sits where it does.
 - `library.py`: the store, the symlink tree over it, and backups.
 - `db.py`: the DuckDB schema and every query, including the bank of model
   answers that stops a document being paid for twice.
-- `agents.py`: running a coding agent's CLI (`claude`, `agy`, `pi`) for one
-  answer, with every tool turned off.
-- `reader.py`: the local web server behind `sypy reader`, the message an agent is
-  sent, and the note each run keeps. The page is in `web/`, with its libraries
-  vendored under `web/vendor/`.
+- `reader.py`: the local web server behind `sypy reader`. The page is in `web/`,
+  with pdf.js vendored under `web/vendor/`.
+- `selection.py`: what is selected in the reader, written where an agent can read
+  it, and the note its answers are kept in.
+- `mcp_server.py`: the same as MCP tools. `skills/syp-selection` is the other way in.
 - `naming.py`: store names, link names, and the rules for cutting them.
 
 ## Notes

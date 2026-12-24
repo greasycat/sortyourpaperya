@@ -402,49 +402,64 @@ Only what the text layer holds. OCR and figures are not done here.
 
 ```bash
 sortyourpaperya reader <id>               # opens in the browser, and returns
-sortyourpaperya reader <id> --agent agy   # claude (the default), agy, or pi
+sortyourpaperya find "source traces" --reader  # search, choose, and open it
 sortyourpaperya reader <id> --no-browser  # print the address instead
 sortyourpaperya reader <id> --foreground  # serve from this terminal, until ctrl-c
-sortyourpaperya find "source traces" --reader  # search, choose, and open it
 ```
 
-`v` in `sypy pick` opens it too, in the tree or after `z`. However it is started,
-**it runs in the background** and gives the terminal back once the page is up. It
-quits about 15 seconds after its page is closed, once any answer in progress is
-saved, or after two minutes if the page was never opened. `--foreground` holds
-the terminal and serves until ctrl-c instead, even with no page open.
+Shows the PDF, to select passages in. The asking happens in the agent you
+already have open: whatever is selected in the page is what it is given when you
+say "this". There are two ways to connect one, and either is enough.
 
-Shows the PDF with a panel beside it. Select a passage, type a question, and the
-answer streams in. With nothing selected the question is about the page on
-screen. A page cited in an answer is a link to it.
+**A skill**, for an agent that can run commands. `wire` links `syp-selection`
+into `~/.claude/skills`; in Claude Code, select a passage and then
 
-**Each run keeps its own note**, `reading-<date>-<time>.md`, in the document's
-folder: the passage, its page, the question, and the answer. It is started by
-the first answer, so opening a document only to read it leaves nothing behind.
-Earlier runs can be read back from the menu above the panel. They are ordinary
-notes, so they are backed up, found by `search`, and deleted with the document —
-and once there are several, `sortyourpaperya note <id>` asks which you mean.
+```
+/syp-selection why does this need the inverse?
+```
 
-An answer that fails or is stopped is not kept. Closing the tab is not stopping:
-the answer is finished and saved first.
+Asking about "this passage" without the slash works too, once the agent reaches
+for the skill by itself.
 
-The question goes to a coding agent's own command line, on whatever account it
-is signed in to. That is not the OpenAI key this tool uses, and **`budget` does
-not count it**. `SYP_READER_AGENT` sets which agent, and `SYP_READER_MODEL` a
-model for it (`--model` for one run). One that is not installed is an error, not
-a reason to use another.
+**MCP tools**, for an agent that has no shell, or if you prefer them:
 
-Sent with each question: the passage, everything asked earlier in the run, and
-the document's text. A paper goes whole; past 120,000 characters it is the pages
-around the passage, so a question about chapter two asked from chapter nine is
-better asked from chapter two. A scan has no text to select, and is answered
-from the reading ingest made of its first pages, if there is one.
+```bash
+claude mcp add --scope user sypy -- sypy mcp
+```
 
-**The agent gets no tools.** A PDF can carry text addressed to an agent, and one
-that could read files or run commands would be acting on it as you. It also
-means the agent cannot search the rest of the library. The page is served on
-`127.0.0.1` only, needs the token in the address, and loads nothing from the
-network.
+They are `get_selection`, `read_pages`, and `save_answer`. Any MCP client takes
+the same command, `sypy mcp`, over stdio.
+
+Underneath both is a command, for anything else:
+
+```bash
+sypy selection           # the passage, its page, its document, how long ago
+sypy selection --json
+sypy selection --save <selection id> --question "..." < answer.md
+```
+
+The latest selection counts, in whichever open reader it was made. It outlasts
+the page, so a passage can be asked about after the tab is closed, and the ×
+in the page clears it. The bar at the foot of the page shows what an agent will
+be given.
+
+**Answers are kept** in the document's folder as `reading-<date>-<time>.md`, one
+note for each time the reader was opened, with the passage, page, question, and
+answer. The agent writes them, because the skill and the tools ask it to: tell
+it not to and it will not. They are ordinary notes, so they are backed up, found
+by `search`, and deleted with the document — and once there are several,
+`sortyourpaperya note <id>` asks which you mean.
+
+A scan has no text to select. The agent is your own and has whatever tools you
+gave it, so treat a PDF from a stranger as you would any other file you point it
+at.
+
+`v` in `sypy pick` opens the reader too, in the tree or after `z`. However it is
+started, **it runs in the background** and gives the terminal back once the page
+is up. It quits about 15 seconds after its page is closed, or after two minutes
+if the page was never opened. `--foreground` holds the terminal and serves until
+ctrl-c instead, even with no page open. The page is served on `127.0.0.1` only,
+needs the token in the address, and loads nothing from the network.
 
 ## Notes
 
@@ -925,7 +940,7 @@ sortyourpaperya sql "SELECT ..."                  # the database directly, readi
 sortyourpaperya retag <id> "Systems/Databases"    # ask the model, taking that as your suggestion
 sortyourpaperya retag <id> "Systems/Databases" --exact   # ...or write it as typed, asking nothing
 sortyourpaperya note kahn                         # id or words: any command taking a document
-sortyourpaperya reader <id>                       # read it in the browser and ask an agent about it
+sortyourpaperya reader <id>                       # read it in the browser, selecting passages for an agent
 sortyourpaperya note <id>                         # open this document's notes ($EDITOR)
 sortyourpaperya note <id> reading-log             # ...a note by name; .md unless you say .json
 sortyourpaperya note <id> --path                  # ...or just say where they are
@@ -1136,7 +1151,7 @@ Without `--input` the current directory is watched, and the library defaults to
 Settings resolve CLI > environment > defaults, reusing the Rust pipeline's
 `SYP_*` names so a folder set up for one reads the same to the other:
 `SYP_INPUT`, `SYP_OUTPUT`, `SYP_RECURSIVE`, `SYP_MAX_FILE_SIZE_MB`,
-`SYP_PAGE_CUTOFF`, `SYP_KEYWORD_BATCH_SIZE`, `SYP_LLM_MODEL`, `SYP_READER_AGENT`, `SYP_READER_MODEL`.
+`SYP_PAGE_CUTOFF`, `SYP_KEYWORD_BATCH_SIZE`, `SYP_LLM_MODEL`.
 
 What it may spend, and how hard it tries:
 `SYP_MAX_REQUESTS_PER_DAY`, `SYP_MAX_TOKENS_PER_DAY`, `SYP_LLM_MAX_RETRIES`,
@@ -1202,7 +1217,7 @@ Six things can be done to what is selected:
 | Key | Does | Asks first |
 |-----|------|------------|
 | `o` | open each selected document in whatever the desktop uses for it | no |
-| `v` | open each selected document in [`reader`](#reading-with-an-agent), to ask an agent about it | only for more than one |
+| `v` | open each selected document in [`reader`](#reading-with-an-agent), to select passages for an agent | only for more than one |
 | `O` | open with a command you type, the path piped in (`xargs -r zathura`); on a category, opens that branch's folder in `tree/` instead | the command |
 | `r` | ask the model where each one belongs, taking what you type as a suggestion | the suggestion, then the request count |
 | `R` | move everything selected to exactly the category you type | the category |

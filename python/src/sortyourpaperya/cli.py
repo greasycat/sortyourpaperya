@@ -832,12 +832,6 @@ def _pages(text: str | None) -> tuple[int, int | None]:
 @app.command()
 def reader(
     file_id: str = typer.Argument(..., help="Document id, or words from its title, authors, or keywords."),
-    agent: str = typer.Option(
-        None, "--agent", help="Who answers: claude, agy, or pi. Default: SYP_READER_AGENT, or claude."
-    ),
-    model: str = typer.Option(
-        None, "--model", help="A model the agent knows. Default: SYP_READER_MODEL, or its own."
-    ),
     port: int = typer.Option(0, "--port", help="Port to serve on. Default: any free one."),
     no_browser: bool = typer.Option(
         False, "--no-browser", help="Print the address instead of opening it."
@@ -848,14 +842,11 @@ def reader(
     until_closed: bool = typer.Option(False, "--until-closed", hidden=True),
     library_dir: Path = typer.Option(None, "--library", "-o", help="Library folder."),
 ) -> None:
-    """Read a document in the browser, and ask an agent about it.
+    """Open a document in the browser, to select passages an agent can see.
 
-    Select a passage and ask. The question goes to a coding agent's own CLI, on
-    whatever account it is signed in to, with the passage, the document's text,
-    and what was asked before in the same session. The agent gets no tools.
-
-    Each run keeps its questions and answers in the document's folder, as a note
-    called `reading-<date>-<time>.md`. Nothing is written until the first answer.
+    What is selected there is what `sypy selection` prints, so an agent working
+    anywhere on this machine can be asked about "this passage": through the
+    `syp-selection` skill, or the tools `sypy mcp` serves.
 
     Serves on this machine only, in the background: this returns as soon as the
     page is up, and the server quits a few seconds after the page is closed, or
@@ -868,29 +859,17 @@ def reader(
 
     import uvicorn
 
-    from .agents import AgentError, resolve_agent
     from .reader import Reader, start_in_background
 
     settings = _settings(None, library_dir)
-    try:
-        answering = resolve_agent(agent)
-    except AgentError as err:
-        typer.echo(f"error: {err}", err=True)
-        raise typer.Exit(code=2) from err
-
     with _reading(settings.output_dir) as library:
         paper = _resolve(library, file_id)
         path = library.store_path(paper)
-        banked = library.db.model_answers([paper.content_hash], max_age_ms=None).get(
-            paper.content_hash
-        )
     if not path.is_file():
         typer.echo(f"error: {paper.store_name} is missing from the store", err=True)
         raise typer.Exit(code=1)
     if not foreground:
         options = [
-            *(["--agent", agent] if agent else []),
-            *(["--model", model] if model else []),
             *(["--port", str(port)] if port else []),
             *(["--no-browser"] if no_browser else []),
         ]
@@ -900,25 +879,7 @@ def reader(
             typer.echo(f"error: {err}", err=True)
             raise typer.Exit(code=1) from err
         return
-    try:
-        document = extract.read_document(path)
-    except ExtractionError as err:
-        typer.echo(f"error: {err}", err=True)
-        raise typer.Exit(code=1) from err
-
-    # `SYP_READER_MODEL` names a model of the agent `SYP_READER_AGENT` names, so
-    # it is not carried over to a different one picked for this run.
-    if model is None and agent in (None, os.environ.get("SYP_READER_AGENT")):
-        model = os.environ.get("SYP_READER_MODEL") or None
-    serving = Reader(
-        paper,
-        path,
-        document.pages,
-        answering,
-        model=model,
-        scanned_reading=((banked.page_text or "") if banked else "").strip(),
-    )
-
+    serving = Reader(paper, path)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -931,7 +892,7 @@ def reader(
     address = f"http://127.0.0.1:{listener.getsockname()[1]}/#{serving.token}"
 
     ends = "quits when the page is closed" if until_closed else "ctrl-c to stop"
-    typer.echo(f"{_label(paper)}\n{address}\nanswered by {answering.name}; {ends}")
+    typer.echo(f"{_label(paper)}\n{address}\n{ends}")
     if not no_browser:
         # Beside the server, not before it: a browser named by $BROWSER is waited
         # for until it exits, and it would be waiting for this page.
@@ -943,8 +904,62 @@ def reader(
         serving.on_closed = lambda: setattr(server, "should_exit", True)
     with contextlib.suppress(KeyboardInterrupt):
         server.run(sockets=[listener])
-    if serving.session.path and not until_closed:
-        typer.echo(serving.session.path)
+
+
+@app.command()
+def selection(
+    save: str = typer.Option(
+        None, "--save", metavar="ID", help="Keep an answer, read from stdin, about this selection."
+    ),
+    question: str = typer.Option(None, "--question", "-q", help="With --save, what was asked."),
+    as_json: bool = typer.Option(
+        False, "--json", help="Print a record instead of text, for a program to read."
+    ),
+) -> None:
+    """Print the passage selected in `reader`, for an agent to be asked about.
+
+    The latest selection in any open reader, with its page, its document, and
+    how long ago it was made. Exits 1 when nothing is selected.
+
+    `--save` files a question and its answer beside the document, in a note
+    named for when the reader was opened, and prints where. It takes the id
+    printed with the selection, so an answer is kept with what it was about even
+    if something else has been selected since.
+    """
+    from . import selection as selections
+
+    try:
+        if save is not None:
+            if question is None:
+                typer.echo("error: --save needs --question, and the answer on stdin", err=True)
+                raise typer.Exit(code=2)
+            chosen = selections.find(save)
+            typer.echo(selections.save_answer(chosen, question, sys.stdin.read()))
+            return
+    except selections.SelectionError as err:
+        typer.echo(f"error: {err}", err=True)
+        raise typer.Exit(code=1) from err
+
+    chosen = selections.current()
+    if chosen is None:
+        typer.echo(selections.NOTHING, err=True)
+        raise typer.Exit(code=1)
+    typer.echo(
+        json.dumps(dataclasses.asdict(chosen), indent=2)
+        if as_json
+        else selections.describe(chosen)
+    )
+
+
+@app.command("mcp")
+def serve_mcp() -> None:
+    """Serve the reader's selection as MCP tools, on stdin and stdout.
+
+    For an agent to start, not a person: `claude mcp add sypy -- sypy mcp`.
+    """
+    from .mcp_server import server
+
+    server.run("stdio")
 
 
 @app.command()
@@ -2056,7 +2071,7 @@ def pick(
     j/k or the arrows move, l or Enter opens a category and h closes it, and
     space selects -- on a category, everything beneath it. o opens what is
     selected in whatever the desktop uses for it, v opens it in `sypy reader`
-    to ask an agent about, O opens it with a command you
+    to select passages for an agent, O opens it with a command you
     type (the path is piped in) or, on a category, opens that branch's folder,
     r asks the model where everything selected belongs, taking what you type as
     a suggestion, R moves it to exactly the category you type, and d deletes
@@ -2672,8 +2687,6 @@ def find(
         chosen = papers[0] if len(papers) == 1 else _choose(papers, query)
         reader(
             chosen.file_id,
-            agent=None,
-            model=None,
             port=0,
             no_browser=False,
             foreground=False,

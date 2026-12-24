@@ -1,0 +1,149 @@
+"""What an agent is given of a selection, and what it may keep about one."""
+
+from __future__ import annotations
+
+import json
+import stat
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from conftest import write_pdf
+from sortyourpaperya import selection as selections
+from sortyourpaperya.cli import app
+
+
+@pytest.fixture
+def document(tmp_path: Path) -> Path:
+    folder = tmp_path / "lib" / "store" / "abc123__AI"
+    folder.mkdir(parents=True)
+    return write_pdf(folder / "paper.pdf", "The rate is 0.42")
+
+
+def pick(document: Path, quote: str = "The rate", **changes) -> selections.Selection:
+    given = {"file_id": "abc123", "title": "On Rewards", "first": 1, "last": 1, "note": "reading-1.md"}
+    return selections.select(document=document, quote=quote, **{**given, **changes})
+
+
+def run(*args: str, **kwargs):
+    return CliRunner().invoke(app, ["selection", *args], **kwargs)
+
+
+def test_nothing_selected_is_said_and_is_not_success() -> None:
+    result = run()
+    assert result.exit_code == 1
+    assert "Nothing is selected" in result.output
+
+
+def test_the_latest_selection_is_printed_with_where_it_is_from(document, tmp_path) -> None:
+    pick(document, "the first")
+    chosen = pick(document, "the second")
+
+    result = run()
+
+    assert result.exit_code == 0
+    assert "the second" in result.output and "the first" not in result.output
+    for line in (
+        f"selection: {chosen.id}",
+        "document: On Rewards",
+        "id: abc123",
+        "page: p. 1",
+        f"library: {tmp_path / 'lib'}",
+        f"file: {document}",
+    ):
+        assert line in result.output
+    assert json.loads(run("--json").output)["quote"] == "the second"
+
+
+def test_only_their_owner_can_read_what_was_selected(document) -> None:
+    pick(document)
+    assert stat.S_IMODE(selections.selections_path().stat().st_mode) == 0o600
+
+
+def test_an_answer_is_kept_beside_the_document_with_its_own_passage(document) -> None:
+    """Something else was selected while the agent was writing."""
+    asked = pick(document, "a*b costs $5")
+    pick(document, "something else", first=2, last=3)
+
+    result = run("--save", asked.id, "--question", "Why?", input="Because $x$.\n")
+
+    note = document.parent / "reading-1.md"
+    assert result.exit_code == 0 and str(note) in result.output.replace("\n", "")
+    text = note.read_text(encoding="utf-8")
+    assert text.startswith("# Reading: On Rewards\n\n## p. 1 (")
+    assert "> a\\*b costs \\$5\n" in text
+    assert "**Question:** Why?\n\n**Answer:**\n\nBecause $x$.\n" in text
+    assert "something else" not in text
+
+    run("--save", asked.id, "--question", "And?", input="So.")
+    text = note.read_text(encoding="utf-8")
+    assert text.count("# Reading:") == 1 and text.count("\n## ") == 2
+
+
+def test_an_answer_that_cannot_be_kept_says_so(document) -> None:
+    chosen = pick(document)
+    assert run("--save", "nope", "-q", "Q", input="A").exit_code == 1
+    assert run("--save", chosen.id, input="A").exit_code == 2
+    assert run("--save", chosen.id, "-q", "Q", input="  ").exit_code == 1
+
+    document.unlink()
+    document.parent.rmdir()
+    assert run("--save", chosen.id, "-q", "Q", input="A").exit_code == 1
+    assert not document.parent.exists()
+
+
+def test_an_old_selection_says_it_is_old() -> None:
+    now = datetime(2026, 12, 23, 18, 0, 0)
+    assert selections.ago("2026-12-23T17:59:40", now) == "just now"
+    assert selections.ago("2026-12-23T17:45:00", now) == "15 min ago"
+    assert selections.ago("2026-12-23T13:00:00", now) == "5 h ago"
+    assert selections.ago("2026-12-20T13:00:00", now) == "3 d ago"
+
+
+def test_only_recent_selections_are_remembered(document, monkeypatch) -> None:
+    monkeypatch.setattr(selections, "KEPT", 2)
+    first, second, third = (pick(document, quote) for quote in "abc")
+    assert selections.find(second.id) == second and selections.current() == third
+    with pytest.raises(selections.SelectionError):
+        selections.find(first.id)
+
+
+def test_a_file_nobody_can_read_is_no_selection(document) -> None:
+    path = selections.selections_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json")
+    assert selections.current() is None
+    assert selections.current() != pick(document)
+    assert selections.current().quote == "The rate"
+
+
+async def test_an_agent_gets_the_same_over_mcp(document) -> None:
+    """Through a real client and a real `sypy mcp`, since stdout is the protocol."""
+    import os
+    import sys
+
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    chosen = pick(document)
+    server = StdioServerParameters(
+        command=sys.executable, args=["-m", "sortyourpaperya.cli", "mcp"], env=dict(os.environ)
+    )
+    async with stdio_client(server) as streams, ClientSession(*streams) as session:
+        await session.initialize()
+
+        async def call(name: str, **arguments) -> str:
+            return (await session.call_tool(name, arguments)).content[0].text
+
+        assert {tool.name for tool in (await session.list_tools()).tools} == {
+            "get_selection", "read_pages", "save_answer",
+        }  # fmt: skip
+        assert await call("get_selection") == selections.describe(chosen)
+        assert "The rate is 0.42" in await call("read_pages", selection_id=chosen.id)
+        assert "no page 9" in await call("read_pages", selection_id=chosen.id, first_page=9)
+        said = await call("save_answer", selection_id=chosen.id, question="Q", answer="A")
+        assert said.startswith("saved to ")
+        assert (await call("read_pages", selection_id="nope")).startswith("error:")
+    assert "**Question:** Q" in (document.parent / "reading-1.md").read_text(encoding="utf-8")

@@ -68,29 +68,51 @@ new ResizeObserver(() => {
 
 // ---- the passage -----------------------------------------------------------
 
-let passage = null; // { first, last, quote }
+// What the server last took down, which is what an agent will be given. The
+// footer shows that and not merely what was dragged over.
+function showPassage(selection) {
+  $("passage").hidden = !selection;
+  $("empty").hidden = Boolean(selection);
+  if (!selection) return;
+  $("passage-page").textContent = selection.label;
+  $("passage-page").onclick = () => goTo(selection.first);
+  $("passage-text").textContent = selection.quote;
+  $("passage-text").title = selection.quote;
+}
 
-const label = ({ first, last }) => (first === last ? `p. ${first}` : `pp. ${first}-${last}`);
-
-function setPassage(next, range) {
-  passage = next;
-  $("passage").hidden = !next;
-  if (next) {
-    $("passage-page").textContent = label(next);
-    $("passage-text").textContent = next.quote;
-  }
-  // The browser drops the selection once the question box has focus. This keeps
-  // the passage marked in the document for as long as it is the one asked about.
-  if (globalThis.Highlight) {
-    CSS.highlights.delete("passage");
-    if (range) CSS.highlights.set("passage", new Highlight(range));
-  }
+// The browser drops its own selection on the next click. This keeps the passage
+// marked in the document for as long as it is the current one.
+function mark(range) {
+  if (!globalThis.Highlight) return;
+  CSS.highlights.delete("passage");
+  if (range) CSS.highlights.set("passage", new Highlight(range));
 }
 
 function pageOf(node) {
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
   const page = element?.closest(".page");
   return page && $("viewer").contains(page) ? Number(page.dataset.pageNumber) : null;
+}
+
+let sent = ""; // the last selection sent, so a stray click does not send it again
+
+async function send(body, range) {
+  const key = JSON.stringify(body);
+  if (key === sent) return;
+  sent = key;
+  try {
+    const { selection } = await (await api("selection", body)).json();
+    if (sent !== key) return; // something else was selected meanwhile
+    showError("");
+    showPassage(selection);
+    mark(selection && range);
+  } catch (error) {
+    sent = "";
+    showPassage(null);
+    $("empty").hidden = true;
+    mark(null);
+    showError(`Your agent cannot see this selection: ${error.message}`);
+  }
 }
 
 function takeSelection() {
@@ -102,207 +124,25 @@ function takeSelection() {
   const end = pageOf(range.endContainer);
   if (!quote || !(start || end)) return;
   // A drag that ends in the margin lands outside any page.
-  setPassage({ first: start ?? end, last: end ?? start, quote }, range.cloneRange());
+  send({ first: start ?? end, last: end ?? start, quote }, range.cloneRange());
 }
 document.addEventListener("pointerup", () => setTimeout(takeSelection));
 $("scroller").addEventListener("keyup", takeSelection);
-$("passage-clear").addEventListener("click", () => setPassage(null));
-$("passage-page").addEventListener("click", () => goTo(passage.first));
+$("passage-clear").addEventListener("click", () => {
+  getSelection().removeAllRanges();
+  send({ quote: "" });
+});
 
-// ---- the history -----------------------------------------------------------
-
-marked.use(markedKatex({ throwOnError: false, nonStandard: true }));
-
-function render(markdown) {
-  const box = document.createElement("div");
-  box.innerHTML = DOMPurify.sanitize(marked.parse(markdown), {
-    FORBID_TAGS: ["style", "form", "input", "button", "img", "audio", "video"],
-    FORBID_ATTR: ["id"],
-  });
-  for (const link of box.querySelectorAll("a[href]")) {
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-  }
-  linkPages(box);
-  return box;
-}
-
-// "[p. 4]" in an answer, and "p. 4" at the head of an entry, go to the page.
-function linkPages(box) {
-  const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-  const found = [];
-  while (texts.nextNode()) {
-    if (!texts.currentNode.parentElement.closest("a, code, .katex")) found.push(texts.currentNode);
-  }
-  for (const node of found) {
-    const pattern = node.parentElement.closest("h2") ? /pp?\. ?\d+(?:-\d+)?/g : /\[pp?\. ?\d+[^\]]*\]/g;
-    let from = 0;
-    const pieces = [];
-    for (const match of node.data.matchAll(pattern)) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "page-link";
-      button.textContent = match[0];
-      button.addEventListener("click", () => goTo(Number(match[0].match(/\d+/)[0])));
-      pieces.push(node.data.slice(from, match.index), button);
-      from = match.index + match[0].length;
-    }
-    if (pieces.length) node.replaceWith(...pieces, node.data.slice(from));
-  }
-}
-
-function show(markdown) {
-  $("log").replaceChildren(render(markdown));
-  $("empty").hidden = Boolean(markdown);
-}
-
-function toBottom() {
-  $("history").scrollTop = $("history").scrollHeight;
-}
-
-let current = ""; // this session, as markdown
+// ---- starting --------------------------------------------------------------
 
 async function loadState() {
   const state = await (await api("state")).json();
   document.title = state.title;
   $("title").textContent = state.title;
-  $("agent").textContent = state.agent;
-  current = state.history;
-  show(current);
-  toBottom();
-  for (const name of state.earlier) {
-    const option = new Option(name.replace(/^reading-|\.md$/g, ""), name);
-    $("sessions").add(option);
-  }
-  if (state.busy) waitForAnswer();
+  showPassage(state.selection);
 }
 
-// The page was reloaded while an answer was being written. It goes on without
-// us and is in the history when it is done.
-function waitForAnswer() {
-  setBusy(true);
-  const timer = setInterval(async () => {
-    try {
-      const state = await (await api("state")).json();
-      if (state.busy) return;
-      current = state.history;
-      if (!$("sessions").value) show(current);
-      toBottom();
-    } catch (error) {
-      showError(error.message);
-    }
-    clearInterval(timer);
-    setBusy(false);
-  }, 1000);
-}
-
-$("sessions").addEventListener("change", async () => {
-  const name = $("sessions").value;
-  showError("");
-  try {
-    const text = name ? (await (await api(`earlier/${name}`)).json()).history : current;
-    if ($("sessions").value === name) show(text);
-  } catch (error) {
-    showError(error.message);
-  }
-});
-
-// ---- asking ----------------------------------------------------------------
-
-let busy = false;
-
-function setBusy(next) {
-  busy = next;
-  $("ask").disabled = next;
-  $("ask").textContent = next ? "Answering…" : "Ask";
-  $("stop").hidden = !next;
-}
-
-async function* events(response) {
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let rest = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return;
-    const lines = (rest + value).split("\n");
-    rest = lines.pop();
-    for (const line of lines) if (line) yield JSON.parse(line);
-  }
-}
-
-async function ask() {
-  const question = $("question").value.trim();
-  if (!question || busy) return;
-  const page = viewer.currentPageNumber;
-  const about = passage ?? { first: page, last: page, quote: "" };
-
-  showError("");
-  setBusy(true);
-  $("sessions").value = "";
-  show(current);
-  $("empty").hidden = true;
-
-  const pending = document.createElement("div");
-  const heading = document.createElement("h2");
-  heading.textContent = label(about);
-  const asked = document.createElement("p");
-  asked.textContent = question;
-  const answer = document.createElement("div");
-  answer.textContent = "…";
-  pending.append(heading, asked, answer);
-  $("log").append(pending);
-  toBottom();
-
-  let text = "";
-  let drawing = 0;
-  let answered = false;
-  try {
-    const response = await api("ask", { ...about, question });
-    for await (const event of events(response)) {
-      if (event.type === "text") {
-        text += event.text;
-        drawing ||= requestAnimationFrame(() => {
-          drawing = 0;
-          const box = $("history");
-          const following = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-          answer.replaceChildren(render(text));
-          if (following) toBottom();
-        });
-      } else if (event.type === "answer") {
-        answered = true;
-        current += event.entry;
-        cancelAnimationFrame(drawing);
-        pending.replaceChildren(render(event.entry));
-        $("question").value = "";
-        setPassage(null);
-      } else if (event.type === "error") {
-        showError(event.message);
-      }
-    }
-  } catch (error) {
-    showError(error.message);
-  }
-  cancelAnimationFrame(drawing);
-  // Stopped or failed: nothing was kept, and the question is still in the box.
-  if (!answered) pending.remove();
-  $("empty").hidden = Boolean(current);
-  setBusy(false);
-}
-
-$("form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  ask();
-});
-$("question").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-    event.preventDefault();
-    ask();
-  }
-});
-$("stop").addEventListener("click", () => api("stop", {}).catch((error) => showError(error.message)));
-
-// Held open for as long as the page is, so that a reader started from the picker
-// can tell when to quit.
+// Held open for as long as the page is, so that the server can tell when to quit.
 api("presence").then((response) => response.text()).catch(() => {});
 
 loadState().catch((error) => showError(error.message));

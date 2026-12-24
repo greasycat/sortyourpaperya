@@ -174,11 +174,12 @@ than guessing which you meant.
 
 Always pass `--path`. Without it the command opens `$EDITOR`, which will hang.
 
-A note named `reading-<date>-<time>.md` was written by `sortyourpaperya reader`: what the
-user selected and asked while reading, and what an agent answered. Read it for what
-they were interested in, and check an answer against the document before repeating
-it. Do not write into one, and do not run `reader` or `find --reader` yourself: it opens a page for a
-person.
+A note named `reading-<date>-<time>.md` holds passages the user selected in
+`sortyourpaperya reader`, what they asked about them, and what an agent answered. Read
+it for what they were interested in, and check an answer against the document
+before repeating it. To see what is selected now, or keep an answer there, use the
+`syp-selection` skill. `reader` opens a page for a person: run it when they ask to
+have a document opened, not to read one yourself.
 
 Notes belong in the document's `folder`, beside the document — anything written
 there is backed up with it, follows it when it is re-tagged, and is deleted with

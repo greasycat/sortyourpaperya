@@ -22,7 +22,6 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Callable, Iterable, Sequence
 
-from .agents import AgentError, resolve_agent
 from .db import Paper
 from .library import Library, LibraryError
 from .naming import split_category
@@ -371,10 +370,6 @@ def _open_reader(library: Library, paper: Paper, _answer: str) -> None:
     Waited on until it serves, unlike a viewer, and it quits by itself once the
     page is closed.
     """
-    try:
-        resolve_agent()  # cheaper to be told now than after a document is read
-    except AgentError as err:
-        raise LibraryError(str(err)) from err
     _path(library, paper)
     # The reader looks the document up itself, and must not find us in its way.
     library.release()

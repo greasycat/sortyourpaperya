@@ -6,12 +6,7 @@
 <title>sypy reader</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/web/vendor/pdfjs/pdf_viewer.css">
-<link rel="stylesheet" href="/web/vendor/katex/katex.min.css">
 <link rel="stylesheet" href="/web/reader.css">
-<script src="/web/vendor/katex/katex.min.js" defer></script>
-<script src="/web/vendor/marked/marked.umd.js" defer></script>
-<script src="/web/vendor/marked/marked-katex-extension.umd.js" defer></script>
-<script src="/web/vendor/dompurify/purify.min.js" defer></script>
 <script src="/web/reader.js" type="module"></script>
 </head>
 <body>
@@ -26,33 +21,16 @@
   </div>
 </header>
 <main>
-  <div id="document">
-    <div id="scroller" tabindex="0"><div id="viewer" class="pdfViewer"></div></div>
-  </div>
-  <aside aria-label="Questions">
-    <div class="sessions">
-      <select id="sessions" aria-label="Session"><option value="">This session</option></select>
-      <span id="agent"></span>
-    </div>
-    <div id="history" aria-live="polite">
-      <p id="empty">Select a passage in the document, then ask about it.</p>
-      <div id="log"></div>
-    </div>
-    <p id="error" role="alert" hidden></p>
-    <form id="form">
-      <div id="passage" hidden>
-        <button id="passage-page" type="button" class="page-link"></button>
-        <blockquote id="passage-text"></blockquote>
-        <button id="passage-clear" type="button" aria-label="Clear the passage">×</button>
-      </div>
-      <textarea id="question" rows="3" aria-label="Question" placeholder="Ask about the document"></textarea>
-      <div class="actions">
-        <span class="hint">Enter to ask, Shift+Enter for a new line</span>
-        <button id="stop" type="button" hidden>Stop</button>
-        <button id="ask" type="submit">Ask</button>
-      </div>
-    </form>
-  </aside>
+  <div id="scroller" tabindex="0"><div id="viewer" class="pdfViewer"></div></div>
 </main>
+<footer aria-live="polite">
+  <p id="error" role="alert" hidden></p>
+  <p id="empty">Select a passage, then ask your agent about it. In Claude Code: <code>/syp-selection what does this mean?</code></p>
+  <div id="passage" hidden>
+    <button id="passage-page" type="button" title="Go to the page"></button>
+    <p id="passage-text"></p>
+    <button id="passage-clear" type="button" aria-label="Clear the selection">×</button>
+  </div>
+</footer>
 </body>
 </html>

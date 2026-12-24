@@ -908,13 +908,6 @@ def test_a_command_gone_before_the_path_reports_its_status(
 # ---- the reader ------------------------------------------------------------
 
 
-def _with_agent(tmp_path: Path, monkeypatch) -> None:
-    from test_agents import install
-
-    install(tmp_path / "bin", monkeypatch, "claude", "")
-    monkeypatch.delenv("SYP_READER_AGENT", raising=False)
-
-
 def _reader_that(monkeypatch, body: str) -> list[list[str]]:
     """Stand a script in for `sypy reader`, recording how it was asked for."""
     asked: list[list[str]] = []
@@ -940,7 +933,6 @@ def test_the_reader_is_started_on_each_document_and_left_to_close_itself(
     tmp_path: Path, monkeypatch
 ) -> None:
     library, chosen = _filed(tmp_path)
-    _with_agent(tmp_path, monkeypatch)
     asked = _reader_that(monkeypatch, "print('T\\nhttp://127.0.0.1:1/#t', flush=True)")
 
     outcome = pick.apply(pick.READER, library, chosen)
@@ -954,24 +946,11 @@ def test_the_reader_is_started_on_each_document_and_left_to_close_itself(
 
 def test_a_reader_that_does_not_start_says_why(tmp_path: Path, monkeypatch) -> None:
     library, chosen = _filed(tmp_path)
-    _with_agent(tmp_path, monkeypatch)
     _reader_that(monkeypatch, "import sys; sys.exit('error: could not read it')")
 
     outcome = pick.apply(pick.READER, library, chosen[:1])
 
     assert [why for _, why in outcome.failed] == ["could not read it"]
-
-
-def test_a_reader_with_no_agent_is_not_started(tmp_path: Path, monkeypatch) -> None:
-    library, chosen = _filed(tmp_path)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.delenv("SYP_READER_AGENT", raising=False)
-    asked = _reader_that(monkeypatch, "")
-
-    outcome = pick.apply(pick.READER, library, chosen[:1])
-
-    assert "claude is not on PATH" in outcome.failed[0][1]
-    assert not asked
 
 
 def test_one_reader_opens_at_once_and_several_are_asked_about() -> None:
