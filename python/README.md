@@ -530,6 +530,12 @@ the page, so a passage can be asked about after the tab is closed, and the ×
 in the page clears it. The bar at the foot of the page shows what an agent will
 be given.
 
+**The passage does not come alone.** With it the agent is given the text of the
+page it is on, and the paper's outline if there is an `outline.md` among its
+notes (which `/syp-extract-paper` makes), less the bibliography, to tell where
+else to look. Other pages it reads for itself. Both are read from the document
+when the agent asks, so nothing is sent or indexed by selecting.
+
 **Papers open in tabs beside it come along**, in the library page: the agent is
 given the title, id and file of each, so "does the other paper agree?" can be
 asked of a passage in this one. Opening or closing a tab after selecting changes

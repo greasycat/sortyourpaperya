@@ -204,3 +204,61 @@ def test_a_selection_from_before_there_were_tabs_is_still_read(document) -> None
     del kept["selections"][0]["beside"]
     path.write_text(json.dumps(kept))
     assert selections.current().beside == ()
+
+
+# ---- what is around it
+
+
+def _paged(monkeypatch, pages: list[str]) -> list[tuple[int, int]]:
+    """A document with these pages; the spans of it that are read."""
+    from sortyourpaperya.extract import DocumentText
+
+    asked = []
+
+    def read(_path, first=1, last=None):
+        asked.append((first, last))
+        return DocumentText(pages=pages[first - 1 : last], first_page=first, total_pages=len(pages))
+
+    monkeypatch.setattr(selections, "read_document", read)
+    return asked
+
+
+def test_the_page_a_passage_is_on_comes_with_it(document) -> None:
+    said = selections.describe(pick(document, "rate"))
+    _, _, around = said.partition("<<<END PASSAGE>>>")
+    assert "===== page 1 =====\nThe rate is 0.42" in around
+    assert "OUTLINE" not in said  # there is none
+
+
+@pytest.mark.parametrize(
+    "first, last, spans", [(2, 2, [(2, 2)]), (1, 3, [(1, 3)]), (1, 5, [(1, 1), (5, 5)])]
+)
+def test_of_a_long_passage_only_the_ends_are_read_around(
+    document, monkeypatch, first, last, spans
+) -> None:
+    asked = _paged(monkeypatch, [f"text {n}" for n in range(1, 7)])
+    said = selections.describe(pick(document, first=first, last=last))
+    assert asked == spans
+    assert f"page {first} =====\ntext {first}" in said and f"text {last}" in said
+
+
+def test_a_very_long_page_is_cut_and_said_to_be(document, monkeypatch) -> None:
+    _paged(monkeypatch, ["word " * 10_000])
+    said = selections.describe(pick(document))
+    assert len(said) < selections.MAX_AROUND_CHARS + 2_000 and "[... cut here]" in said
+
+
+def test_the_outline_comes_without_what_it_cites(document) -> None:
+    (document.parent / "outline.md").write_text(
+        "# Outline\n\n- 2 Methods: the rule\n\n## Bibliography (by understanding)\n\n- Smith 1999\n"
+    )
+    said = selections.describe(pick(document))
+    assert "- 2 Methods: the rule\n<<<END OUTLINE>>>" in said and "Smith" not in said
+
+
+def test_a_page_that_cannot_be_read_does_not_hide_the_passage(document) -> None:
+    pick(document, "the words")
+    document.write_bytes(b"not a pdf")
+    result = run()
+    assert result.exit_code == 0
+    assert "the words" in result.output and "could not be read" in result.output

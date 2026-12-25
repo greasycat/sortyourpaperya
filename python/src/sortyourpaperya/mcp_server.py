@@ -16,7 +16,7 @@ server = MCPServer(
     instructions=(
         "The user reads papers in a page `sypy reader` opens, and selects passages there. "
         "When they ask about what they selected -- this line, this passage, this paragraph -- "
-        "call get_selection, which also names the papers open in tabs beside it. After answering, call save_answer so it is kept beside the paper."
+        "call get_selection, which gives the text of its page and the paper's outline too, and names the papers open in tabs beside it. After answering, call save_answer so it is kept beside the paper."
     ),
     log_level="WARNING",
 )
@@ -26,8 +26,8 @@ server = MCPServer(
 def get_selection() -> str:
     """The passage the user currently has selected in the paper they are reading.
 
-    Gives the passage, its page, the paper, a selection id for the other tools,
-    and the papers open in tabs beside it, which are context for the question. Call it again for each new question: the user may have selected
+    Gives the passage, the text of the page it is on, the paper and its outline
+    when there is one, a selection id for the other tools, and the papers open in tabs beside it, which are context for the question. Call it again for each new question: the user may have selected
     something else.
     """
     chosen = selections.current()
@@ -41,7 +41,9 @@ def read_pages(
     last_page: int | None = None,
     paper_id: str | None = None,
 ) -> str:
-    """The text around a selection: the pages it is on, or the ones named.
+    """Other pages of the paper: those the outline or the passage points to.
+
+    With none named, the ones the selection is on, which get_selection gave.
 
     With the id of a paper open beside it, that paper's pages: the first, or the
     ones named.
