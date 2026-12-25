@@ -22,6 +22,10 @@ function icon(path) {
   return svg;
 }
 
+// On another device: what "Open" starts would appear on the library's machine.
+const away = location.hostname !== "127.0.0.1";
+document.body.classList.toggle("away", away);
+
 const plural = (count) => `${count} document${count === 1 ? "" : "s"}`;
 
 // ---- the server ------------------------------------------------------------
@@ -677,7 +681,7 @@ async function drawAbout() {
   about.replaceChildren(
     make("h2", {}, paper.title),
     make("p", {}, [paper.year, paper.size && `${(paper.size / 1e6).toFixed(1)} MB`].filter(Boolean).join("  ·  ")),
-    make("div", { className: "actions" }, action("Open", openOutside), action("Move", move), action("Delete", remove, true)),
+    make("div", { className: "actions" }, ...(away ? [] : [action("Open", openOutside)]), action("Move", move), action("Delete", remove, true)),
     ...part("Authors", ...chips(paper.authors.map(look))),
     ...part("Category", ...chips(paper.tags.length ? [findChip(paper.tags.join(" / "), () => { view.category = paper.tags; bare = false; update({ top: true }); })] : [])),
     ...part("Keywords", ...chips(paper.keywords.map(look))),
@@ -788,7 +792,7 @@ async function refresh() {
     if (error.status === 403) {
       $("count").textContent = "";
       $("nothing").hidden = false;
-      $("nothing").replaceChildren("This browser has not been let in yet. Run ", make("code", {}, "sypy web"), " in a terminal, once.");
+      $("nothing").replaceChildren("This browser has not been let in yet. Run ", make("code", {}, away ? "sypy web --link" : "sypy web"), away ? " on the computer the library is on, and open the address it prints here." : " in a terminal, once.");
       $("query").disabled = true; // there is nothing here to search
       return "refused";
     }

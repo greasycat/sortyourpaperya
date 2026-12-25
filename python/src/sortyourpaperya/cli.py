@@ -51,6 +51,7 @@ from .llm import LazyOpenAiClient, LlmError, OpenAiClient
 from . import dupes, protocol, recategorize, semantic, waiting
 from .naming import split_category
 from .registry import RegistryError, WatchEntry, load_registry, registry_path
+from .sharing import NAMES, Network
 from .watch import watch as watch_loop
 from .watchlock import WatchConflict
 
@@ -964,6 +965,12 @@ def web(
         False, "--serve", help="Serve the page from here; what the service runs."
     ),
     port: int = typer.Option(None, "--port", help="Port to serve on, with --serve."),
+    share: list[Network] = typer.Option(
+        [], "--share", help="With --serve: let devices on this network reach the page. Repeatable."
+    ),
+    link: bool = typer.Option(
+        False, "--link", help="Let another device in: an address that works once, as a QR code too."
+    ),
     no_browser: bool = typer.Option(
         False, "--no-browser", help="Print an address that works once, instead."
     ),
@@ -974,6 +981,11 @@ def web(
     The page is served in the background by a service, which
     `sortyourpaperya-service web install` sets up. This opens it, and lets the
     browser in; after that the plain address works in that browser too.
+
+    Only this machine can reach the page, unless it is served with `--share lan`
+    or `--share tailscale`. Then `--link` lets in a phone, a tablet, or another
+    computer. Over Tailscale all of it is encrypted; over a local network
+    nothing is, so share it there only if you trust that network.
     """
     import uvicorn
 
@@ -982,10 +994,13 @@ def web(
     root = _settings(None, library_dir).output_dir
     if serve:
         port = webapp.DEFAULT_PORT if port is None else port
-        listener = _listen(port)
+        networks = tuple(dict.fromkeys(share))
+        listener = _listen(port, "0.0.0.0" if networks else "127.0.0.1")
         port = listener.getsockname()[1]
-        serving = webapp.WebApp(root, webapp.remember(port, root))
+        serving = webapp.WebApp(root, webapp.remember(port, root, networks), networks)
         where = f"http://127.0.0.1:{port}/"
+        if networks:
+            where += f" (shared with {' and '.join(NAMES[one] for one in networks)})"
         if os.environ.get("SORTYOURPAPERYA_LOG_FILE"):
             # As a service, where what is printed is taken for a crash.
             logging.getLogger(__name__).info("serving %s at %s", root, where)
@@ -1001,7 +1016,15 @@ def web(
         finally:
             webapp.forget(port)
         return
-    page = webapp.address(root)
+    if share:
+        typer.echo(
+            "error: --share is for the one that serves the page:\n"
+            f"  {_SERVICE_SCRIPT} web install {' '.join(f'--share {one.value}' for one in share)}\n"
+            "or, until ctrl-c, with --serve",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    page = webapp.links(root) if link else webapp.address(root)
     if page is None:
         others = ", ".join(map(str, webapp.serving()))
         typer.echo(
@@ -1013,6 +1036,9 @@ def web(
             err=True,
         )
         raise typer.Exit(code=1)
+    if link:
+        _show_links(page)
+        return
     if no_browser:
         typer.echo(page)
         return
@@ -1023,14 +1049,36 @@ def web(
         typer.echo(page)
 
 
-def _listen(port: int):
-    """A listening socket on this machine only, or an error and exit 1."""
+def _show_links(links: dict[Network, str | None]) -> None:
+    import segno
+
+    if not links:
+        typer.echo(
+            "error: the page is not shared with any network. To share it:\n"
+            f"  {_SERVICE_SCRIPT} web install --share tailscale\n"
+            "or --share lan, or both",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    for network, address in links.items():
+        if address is None:
+            typer.echo(f"{NAMES[network]}: this machine is not on it now", err=True)
+            continue
+        typer.echo(f"On {NAMES[network]}, once, within 10 minutes:\n{address}")
+        if sys.stdout.isatty():
+            segno.make(address, micro=False).terminal(compact=True)
+    if not any(links.values()):
+        raise typer.Exit(code=1)
+
+
+def _listen(port: int, host: str = "127.0.0.1"):
+    """A listening socket, on this machine only unless told, or an error and exit 1."""
     import socket
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
-        listener.bind(("127.0.0.1", port))
+        listener.bind((host, port))
         # Before a browser is pointed at it, so the page cannot arrive first.
         listener.listen()
     except (OSError, OverflowError) as err:

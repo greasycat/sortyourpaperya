@@ -14,12 +14,13 @@ from typer.testing import CliRunner
 
 from conftest import write_pdf
 from sortyourpaperya import client as watcher
-from sortyourpaperya import pick, webapp
+from sortyourpaperya import pick, sharing, webapp
 from sortyourpaperya import reader as reading
 from sortyourpaperya import selection as selections
 from sortyourpaperya.cli import app as cli
 from sortyourpaperya.cli import web
 from sortyourpaperya.library import Library
+from sortyourpaperya.sharing import Network
 from sortyourpaperya.webapp import WebApp
 from test_reader import PAPER
 
@@ -294,7 +295,9 @@ def test_only_this_site_may_frame_the_pages(page) -> None:
 
 def test_another_name_for_this_machine_is_refused(serving) -> None:
     with TestClient(serving.app(), base_url="http://evil.example") as client:
-        assert client.get("/").status_code == 400
+        assert client.get("/").status_code in (400, 403)
+    with TestClient(serving.app(), base_url="http://127.0.0.1") as client:
+        assert client.get("/", headers={"host": "evil.example"}).status_code == 400
 
 
 def test_the_token_outlives_a_restart_and_is_nobody_elses(tmp_path) -> None:
@@ -308,11 +311,76 @@ def test_the_token_outlives_a_restart_and_is_nobody_elses(tmp_path) -> None:
     assert webapp._places() == {1234: tmp_path.resolve()}
 
 
+# ---- other devices
+
+LAN, TAILNET = ("192.168.1.5", "192.168.1.9"), ("100.64.0.5", "100.99.0.9")
+
+
+def _from(serving, ends, **headers):
+    """A browser at the second address, asking for the first."""
+    here, there = ends
+    return TestClient(
+        serving.app(), base_url=f"http://{here}:7979", client=(there, 5000), headers=headers
+    )
+
+
+@pytest.mark.parametrize(
+    "networks, ends, let",
+    [
+        ((), LAN, False),
+        ((), TAILNET, False),
+        ((Network.LAN,), LAN, True),
+        ((Network.LAN,), TAILNET, False),
+        ((Network.TAILSCALE,), TAILNET, True),
+        ((Network.TAILSCALE,), LAN, False),
+        # From the one network to this machine's address on the other.
+        ((Network.TAILSCALE,), (TAILNET[0], LAN[1]), False),
+        (tuple(Network), ("203.0.113.5", "203.0.113.9"), False),
+    ],
+)
+def test_only_the_networks_named_reach_the_page(root, networks, ends, let) -> None:
+    serving = WebApp(root, "t" * 40, networks)
+    client = _from(serving, ends, **{"x-sypy-token": serving.token})
+    for path in ("/", "/api/papers", "/web/library.js"):
+        assert client.get(path).status_code == (200 if let else 403), path
+    assert _from(serving, ends).get("/api/papers").status_code == 403
+
+
+def test_a_shared_page_answers_to_its_own_names_only(root, monkeypatch) -> None:
+    monkeypatch.setattr(sharing.socket, "gethostname", lambda: "Desk")
+    client = _from(WebApp(root, "t" * 40, (Network.TAILSCALE,)), TAILNET)
+    for name, status in {
+        "desk": 200, "desk.local": 200, "desk.my-net.ts.net": 200, "100.64.0.5": 200,
+        "evil.example": 400, "desk.evil.example": 400, "evil.ts.net": 400, "127.0.0.1": 400,
+    }.items():  # fmt: skip
+        assert client.get("/", headers={"host": f"{name}:7979"}).status_code == status, name
+
+
+def test_a_ticket_is_for_this_machine_or_for_another_device(root, monkeypatch) -> None:
+    monkeypatch.setattr(webapp, "_by_this_user", lambda _request: True)
+    serving = WebApp(root, "t" * 40, (Network.LAN,))
+    here = TestClient(serving.app(), base_url="http://127.0.0.1")
+    there = _from(serving, LAN)
+    for path, good, bad in (("/api/ticket", here, there), ("/api/ticket?away=1", there, here)):
+        ticket = here.post(path, headers={"x-sypy-token": serving.token}).json()["ticket"]
+        assert bad.post("/api/enter", headers={"x-sypy-token": ticket}).status_code == 403
+        entered = good.post("/api/enter", headers={"x-sypy-token": ticket})
+        assert entered.json() == {"token": serving.token}
+        assert good.post("/api/enter", headers={"x-sypy-token": ticket}).status_code == 403
+
+
+def test_another_device_does_not_open_windows_here(root, monkeypatch) -> None:
+    monkeypatch.setattr(pick, "spawn", lambda _command: pytest.fail("it did"))
+    serving = WebApp(root, "t" * 40, (Network.LAN,))
+    client = _from(serving, LAN, **{"x-sypy-token": serving.token})
+    assert client.post("/api/paper/abc123/open").status_code == 403
+
+
 # ---- the commands
 
 
 @pytest.fixture
-def running(root, monkeypatch):
+def running(root, monkeypatch, request):
     """The page really served, on a free port, the way `sypy web --serve` does."""
     import uvicorn
 
@@ -328,8 +396,12 @@ def running(root, monkeypatch):
     # Not through CliRunner, which swaps the output of the whole process and is
     # wanted by the tests meanwhile.
     thread = threading.Thread(
-        target=web, kwargs={"serve": True, "port": 0, "no_browser": True, "library_dir": root}
-    )
+        target=web,
+        kwargs={
+            "serve": True, "port": 0, "no_browser": True, "library_dir": root,
+            "share": getattr(request, "param", []),
+        },
+    )  # fmt: skip
     thread.start()
     for _ in range(200):
         if servers and servers[0].started:
@@ -353,6 +425,38 @@ def test_an_address_from_the_command_lets_a_browser_in(running, tmp_path) -> Non
 
     elsewhere = CliRunner().invoke(cli, ["web", "--library", str(tmp_path / "another")])
     assert elsewhere.exit_code == 1 and "another library" in elsewhere.output
+
+
+def _link(root):
+    return CliRunner().invoke(cli, ["web", "--link", "--library", str(root)])
+
+
+@pytest.mark.parametrize("running", [[Network.LAN, Network.TAILSCALE]], indirect=True)
+def test_a_link_is_given_for_each_network_shared_with(running, monkeypatch) -> None:
+    on = {Network.LAN: "192.168.1.5", Network.TAILSCALE: None}
+    monkeypatch.setattr(webapp, "own_address", on.get)
+    result = _link(running)
+    assert result.exit_code == 0, result.output
+    assert "http://192.168.1.5:" in result.output and "#once=" in result.output
+    assert "Tailscale: this machine is not on it now" in result.output
+    assert webapp.address(running).startswith("http://127.0.0.1:")  # as ever, for this one
+    on[Network.LAN] = None
+    assert _link(running).exit_code == 1
+
+
+def test_a_page_not_shared_has_no_link_and_listens_here_only(running) -> None:
+    result = _link(running)
+    assert result.exit_code == 1 and "--share tailscale" in result.output
+    (port,) = webapp._places()
+    for network in Network:
+        if own := sharing.own_address(network):
+            with pytest.raises(OSError):
+                webapp.http.client.HTTPConnection(own, port, timeout=2).connect()
+
+
+def test_sharing_is_for_the_one_that_serves(root) -> None:
+    result = CliRunner().invoke(cli, ["web", "--share", "lan", "--library", str(root)])
+    assert result.exit_code == 1 and "web install --share lan" in result.output
 
 
 def test_a_document_opens_in_the_page_when_it_is_running(running, monkeypatch) -> None:
@@ -435,7 +539,7 @@ def test_as_a_service_the_address_goes_to_the_log(root, monkeypatch, tmp_path, c
     monkeypatch.setenv("SORTYOURPAPERYA_LOG_FILE", str(tmp_path / "log"))
     monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets: sockets[0].close())
     with caplog.at_level("INFO", logger="sortyourpaperya"):
-        web(serve=True, port=0, no_browser=True, library_dir=root)
+        web(serve=True, port=0, no_browser=True, library_dir=root, share=[])
     assert capsys.readouterr().out == "" and "http://127.0.0.1:" in caplog.text
     assert webapp._places() == {}  # and it is no longer said to be there
 

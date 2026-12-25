@@ -144,6 +144,7 @@ body { overflow: hidden; }
 #chosen i { width: 1px; height: 20px; margin: 0 6px; background: var(--line); }
 #chosen-count { margin-right: 6px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .choosing:not(.pushed) #chosen { transform: translate(-50%, 0); opacity: 1; }
+.away #chosen-open { display: none; }
 .danger { color: var(--danger); }
 
 #toast {

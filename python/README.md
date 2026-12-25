@@ -450,11 +450,39 @@ and reads it again only when that has changed, so what the watcher files, or a
 command moves, shows up by itself; and what is done in the page is done by the
 watcher when one is running, as with every command.
 
-It answers on this machine only, and only to a browser that `sypy web` has let
+Unless [shared](#on-a-phone-or-another-computer), it answers on this machine
+only, and always only to a browser that `sypy web` has let
 in. That opens an address which works once, and the browser then remembers; one
 that has not been let in is told which command to run. On Linux the address also
 works only for a program of your own, since others can read it off the browser's
 command line.
+
+### On a phone or another computer
+
+```bash
+./python/scripts/sortyourpaperya-service web install --share tailscale  # or lan, or both
+sypy web --link                                    # an address and a QR code
+```
+
+`--link` prints an address for each network the page is shared with. It lets one
+browser in, once, within ten minutes, and that browser is remembered from then
+on at the plain address. What is selected on the device is what an agent on this
+machine is given. **Open** is not offered there, since it would open the
+document here; everything else is, deleting included, so let in only your own.
+
+- **Tailscale** is the one to prefer: it encrypts what passes, and works away
+  from home. Nothing is changed in Tailscale's own settings, and the page is not
+  on the internet.
+- **`lan`** is plain HTTP. Anyone able to listen in on that network can read the
+  documents, and take the token that lets a browser in. It means whichever
+  private network the machine is on, so not for a laptop that travels. A
+  firewall has to let port 7979 in: with ufw,
+  `sudo ufw allow from 192.168.0.0/16 to any port 7979 proto tcp`.
+
+`web install` without `--share` takes it back. That leaves the browsers let in
+before with a token that works again if you share it later; to lock out every
+browser, remove `~/.local/state/sortyourpaperya/web.json` and run `web install`
+again. `sypy reader` with no library page running stays on this machine.
 
 ## Reading with an agent
 

@@ -253,12 +253,15 @@ function pageOf(node) {
 let changed = false;
 let overPage = true;
 let pressed = false;
+let touch = false; // a finger, which selects with the handles the browser draws
+let settling;
 let good = null; // the selection as it was when the pointer was last on a page
 
 document.addEventListener("pointermove", (event) => { overPage = pageOf(event.target) !== null; });
 document.addEventListener("pointerdown", (event) => {
   overPage = pageOf(event.target) !== null;
-  pressed = true;
+  touch = event.pointerType === "touch";
+  pressed = !touch;
   good = null;
 });
 document.addEventListener("pointercancel", () => { pressed = false; });
@@ -266,6 +269,10 @@ document.addEventListener("selectionchange", () => {
   changed = true;
   const range = selectedRange();
   if (range && overPage) good = range.cloneRange();
+  if (!touch) return;
+  // Nothing is said when a handle is let go of, so wait for it to stay put.
+  clearTimeout(settling);
+  settling = setTimeout(() => takeSelection(false), 600);
 });
 
 function selectedRange() {
@@ -285,8 +292,10 @@ function takeSelection(byPointer) {
   if (!selection.rangeCount || selection.isCollapsed) return;
   const range = byPointer && !overPage ? good : selectedRange();
   if (!range) return;
-  selection.removeAllRanges();
-  selection.addRange(range.cloneRange());
+  if (!touch) { // which would lose its handles
+    selection.removeAllRanges();
+    selection.addRange(range.cloneRange());
+  }
   const quote = selection.toString().replace(/\s+/g, " ").trim();
   if (!quote) return;
   const first = pageOf(range.startContainer);
@@ -297,7 +306,7 @@ function takeSelection(byPointer) {
 document.addEventListener("pointerup", (event) => {
   pressed = false;
   overPage = pageOf(event.target) !== null;
-  setTimeout(() => takeSelection(true));
+  if (event.pointerType !== "touch") setTimeout(() => takeSelection(true));
 });
 $("scroller").addEventListener("keyup", () => setTimeout(() => takeSelection(false)));
 
