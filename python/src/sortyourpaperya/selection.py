@@ -162,10 +162,10 @@ def open_book(
     _write([*(one for one in kept if one not in same), book][-KEPT:], book.id, books_path())
 
 
-def close_book(file_id: str) -> None:
-    """No longer have this document open as a textbook."""
+def close_book() -> None:
+    """Have nothing open as a textbook, without forgetting what was."""
     kept, chosen = _read(books_path())
-    if any(one.id == chosen and one.file_id == file_id for one in kept):
+    if chosen is not None:
         _write(kept, None, books_path())
 
 

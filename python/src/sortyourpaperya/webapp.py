@@ -610,6 +610,8 @@ def _keywords(given: Any) -> list[str]:
         raise TypeError("keywords")
     kept: dict[str, str] = {}
     for one in given:
+        # Half a character, as pasted from a maths font, is nothing that can be kept.
+        one = one.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
         if keyword := " ".join(one.split())[:MAX_KEYWORD_CHARS].strip():
             kept.setdefault(keyword.casefold(), keyword)
     return list(kept.values())

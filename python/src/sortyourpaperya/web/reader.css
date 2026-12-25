@@ -41,7 +41,8 @@ h1 {
 #fit-menu small { color: var(--faint); font-size: 13px; font-weight: 400; }
 
 /* pdf.js requires its container to be absolutely positioned. */
-#scroller { position: absolute; inset: 0; overflow: auto; padding: 56px 0 60px; outline: none; }
+/* The scrollbar's room is kept: fitting must not depend on whether it shows. */
+#scroller { position: absolute; inset: 0; overflow: auto; scrollbar-gutter: stable; padding: 56px 0 60px; outline: none; }
 
 /* ---- as a textbook: its contents beside it ---- */
 #contents {

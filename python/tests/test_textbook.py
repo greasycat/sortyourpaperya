@@ -94,6 +94,54 @@ def test_words_are_found_as_a_page_breaks_them(monkeypatch, book) -> None:
         assert "on 1 of 2" in inside.search(book, words), words
 
 
+@pytest.mark.parametrize(
+    "page, words",
+    [
+        ("the Kullback\u2013Leibler divergence", "Kullback-Leibler"),
+        ("the Kullback\u2013\nLeibler divergence", "Kullback-Leibler"),
+        ("by Bayes\u2019 theorem", "Bayes' theorem"),
+        ("the log-\nlikelihood is", "log-likelihood"),
+        ("our prior\u2014\nthe usual one", "prior"),
+        ("\u6211\u4eec\u4f7f\u7528\u5148\u9a8c\u5206\u5e03", "\u5148\u9a8c"),
+        ("\u4f7f\u7528MCMC\u65b9\u6cd5", "mcmc"),
+    ],
+)
+def test_words_are_found_as_they_are_typed(monkeypatch, book, page, words) -> None:
+    monkeypatch.setattr(inside, "pages", lambda _path: [page])
+    assert "on 1 of 1" in inside.search(book, words)
+    assert "none" in inside.search(book, "rate"), "and what is not there is not"
+
+
+def test_a_page_that_cannot_be_read_does_not_hide_the_others(book, monkeypatch) -> None:
+    from pypdf.generic import NameObject
+
+    writer = PdfWriter(clone_from=str(book))
+    writer.pages[3]["/Contents"].get_object()[NameObject("/Filter")] = NameObject("/Foo")
+    writer.write(str(book))
+    said = inside.search(book, "prior")
+    assert "on 1 of 5" in said and said.endswith("cannot be read: p. 4")
+    monkeypatch.setattr(inside, "read_each_page", None)  # kept, with what is missing
+    assert "on none of 5" in (said := inside.search(book, "zzz")) and said.endswith("p. 4")
+
+
+def test_a_broken_bookmark_does_not_lose_the_others(book) -> None:
+    from pypdf.generic import DictionaryObject, NameObject
+
+    writer = PdfWriter(clone_from=str(book))
+    chapter = writer._root_object["/Outlines"]["/First"]["/Next"].get_object()
+    chapter.pop("/Dest", None)
+    chapter[NameObject("/A")] = DictionaryObject()
+    writer.write(str(book))
+    marks = inside.bookmarks(book)
+    assert [(m.title, m.page) for m in marks][2:] == [("1.2 Likelihood", 3), ("2 Odds", None)]
+
+
+def test_a_chapter_that_leads_nowhere_still_heads_its_sections() -> None:
+    marks = [Bookmark(0, "1", 1), Bookmark(1, "1.1", 1), Bookmark(0, "2", None), Bookmark(1, "2.1", 3)]
+    assert [mark.title for mark in inside.section(marks, 2)] == ["1", "1.1"]
+    assert [mark.title for mark in inside.section(marks, 3)] == ["2", "2.1"]
+
+
 def test_a_common_word_does_not_print_the_book(monkeypatch, book) -> None:
     monkeypatch.setattr(inside, "pages", lambda _path: ["rate"] * 60 + ["rate rate"])
     said = inside.search(book, "rate").splitlines()
@@ -113,7 +161,7 @@ def test_what_cannot_be_searched_says_why(tmp_path) -> None:
 def test_the_text_is_read_once_until_the_file_changes(book, monkeypatch) -> None:
     read = []
     monkeypatch.setattr(
-        inside, "read_document", lambda path, _r=inside.read_document: read.append(path) or _r(path)
+        inside, "read_each_page", lambda path, _r=inside.read_each_page: read.append(path) or _r(path)
     )
     inside.search(book, "prior")
     moved = book.parent.rename(book.parent.with_name("abc123__Statistics")) / book.name
@@ -139,6 +187,7 @@ def test_the_command_looks_inside(library, tmp_path) -> None:
 
     assert "  1.2 Likelihood (p. 3)" in read("abc123", "--bookmarks").output
     assert "p. 3 [1 Bayes > 1.2 Likelihood]" in read("abc123", "--search", "likelihood").output
+    assert read("abc123", "--search", "x", "--pages", "2-3").exit_code == 2
     result = read("def456", "--bookmarks")
     assert result.exit_code == 1 and "no bookmarks" in result.output
 
@@ -158,9 +207,9 @@ def test_with_nothing_selected_the_book_and_the_page_are_told(book) -> None:
     assert "===== page 3 =====\nThe likelihood" in said and "PASSAGE" not in said
     assert json.loads(CliRunner().invoke(app, ["selection", "--json"]).output)["first"] == 3
 
-    selections.close_book("another")
-    assert "On Bayes" in told()
-    selections.close_book("abc123")
+    asked = selections.attended().id
+    selections.close_book()
+    assert selections.find(asked).title == "On Bayes"  # for an answer still being written
     assert "Nothing is selected" in told()
 
 
@@ -238,7 +287,9 @@ def test_the_page_says_what_is_open_and_where(library, tmp_path) -> None:
         assert selections.book().beside == ()
         for wrong in ({}, {"page": 0}, {"page": "3"}, {"page": True}, []):
             assert say(wrong) == 400, wrong
-        assert say({"page": None}) == 200 and selections.book() is None
+        # Another in front that is not one is what is being read.
+        assert page.post("/api/paper/def456/book", json={"page": None}).status_code == 200
+        assert selections.book() is None
 
 
 def test_a_reader_of_one_document_does_too(book) -> None:

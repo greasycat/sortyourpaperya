@@ -763,6 +763,9 @@ def read_document(
     tell them apart afterwards.
     """
     first, last = _pages(pages)
+    if pages and (search is not None or bookmarks):
+        typer.echo("error: --search and --bookmarks are of the whole document, not --pages", err=True)
+        raise typer.Exit(code=2)
     settings = _settings(None, library_dir)
     with _reading(settings.output_dir) as library:
         paper = _resolve(library, file_id)

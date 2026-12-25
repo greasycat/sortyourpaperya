@@ -26,7 +26,7 @@ from typing import Iterator
 from pypdf import PdfReader
 
 from .config import state_dir
-from .extract import ExtractionError, read_document
+from .extract import ExtractionError, read_each_page
 
 # The books whose text is kept. Each is a megabyte or two.
 KEPT_TEXTS = 20
@@ -48,6 +48,16 @@ def quiet() -> None:
     logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 
+class _Forgiving(PdfReader):
+    """Reads a bookmark it cannot make out as one that leads nowhere."""
+
+    def _build_outline_item(self, node):
+        try:
+            return super()._build_outline_item(node)
+        except Exception:
+            return self._build_destination(str(node.get("/Title", "")), None)
+
+
 def bookmarks(path: Path) -> list[Bookmark]:
     """The table of contents a PDF carries, in order. Empty when it has none.
 
@@ -56,7 +66,7 @@ def bookmarks(path: Path) -> list[Bookmark]:
     """
     quiet()
     try:
-        reader = PdfReader(str(path))
+        reader = _Forgiving(str(path))
 
         def flat(entries: list, level: int) -> Iterator[Bookmark]:
             for entry in entries:
@@ -78,9 +88,11 @@ def bookmarks(path: Path) -> list[Bookmark]:
 def section(marks: list[Bookmark], page: int) -> list[Bookmark]:
     """Where a page is: its chapter, the section in that, and so on down."""
     inside: list[Bookmark] = []
+    above: list[Bookmark] = []  # with those that lead nowhere, which still head what is in them
     for mark in marks:
+        above = [one for one in above if one.level < mark.level] + [mark]
         if mark.page is not None and mark.page <= page:
-            inside = [above for above in inside if above.level < mark.level] + [mark]
+            inside = above
     return inside
 
 
@@ -122,8 +134,8 @@ def _texts() -> Path:
     return state_dir() / "texts"
 
 
-def pages(path: Path) -> list[str]:
-    """The text of every page, kept from one time to the next."""
+def pages(path: Path) -> list[str | None]:
+    """The text of every page, kept from one time to the next. None is one that cannot be read."""
     quiet()
     try:
         stat = path.stat()
@@ -137,13 +149,13 @@ def pages(path: Path) -> list[str]:
         if isinstance(text, list):
             os.utime(kept)  # the ones used last are the ones kept
             return text
-    text = read_document(path).pages
+    text = read_each_page(path)
     with contextlib.suppress(OSError):  # only slower without
         _keep(kept, text)
     return text
 
 
-def _keep(path: Path, text: list[str]) -> None:
+def _keep(path: Path, text: list[str | None]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_suffix(f".{os.getpid()}.tmp")
     # Readable by its owner only, as the library may be.
@@ -155,16 +167,33 @@ def _keep(path: Path, text: list[str]) -> None:
         old.unlink(missing_ok=True)
 
 
+# As a typesetter has them, and as they are typed.
+_TYPED = str.maketrans(
+    {**dict.fromkeys("\u2018\u2019", "'"), **dict.fromkeys("\u201c\u201d", '"')}
+    | dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-")
+)
+
+# Scripts that leave no space between words: Thai and Lao, Burmese, Khmer, kana, and Han.
+_UNSPACED = (
+    "\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff"
+    "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
+)
+
+
 def _plain(text: str) -> str:
-    """Text as it is compared: ligatures apart, and lines and their hyphens joined."""
+    """Text as it is compared: as typed, with ligatures apart and broken words joined."""
     text = unicodedata.normalize("NFKC", text).replace("\u00ad", "")
-    return " ".join(re.sub(r"(?<=\w)-\s*\n\s*(?=[a-z])", "", text).split())
+    # Before the dashes are made hyphens: one at the end of a line breaks no word.
+    text = re.sub(r"(?<=\w)[-\u2010]\s*\n\s*(?=[a-z])", "", text)
+    return " ".join(text.translate(_TYPED).split())
 
 
 def _matcher(words: str) -> re.Pattern[str]:
     # From the start of a word, so that "rate" is not found in "strategy" but
     # "prior" is in "priors".
-    return re.compile((r"(?<!\w)" if words[:1].isalnum() else "") + re.escape(words), re.I)
+    start = rf"(?<![^\W{_UNSPACED}])" if words[:1].isalnum() else ""
+    # A line may have been broken at a word's own hyphen, which joining took out.
+    return re.compile(start + re.sub(r"(?<=\w)\\-(?=\w)", "(?:- ?)?", re.escape(words)), re.I)
 
 
 def search(path: Path, words: str) -> str:
@@ -179,7 +208,10 @@ def search(path: Path, words: str) -> str:
     wanted = _plain(words)
     if not wanted:
         raise ExtractionError("there is nothing to search for")
-    texts = [_plain(page) for page in pages(path)]
+    read = pages(path)
+    texts = [_plain(page or "") for page in read]
+    unread = [str(number) for number, page in enumerate(read, start=1) if page is None]
+    missing = f"\nNot searched, as it cannot be read: p. {', '.join(unread)}" if unread else ""
     if not any(texts):
         raise ExtractionError(f"{path.name} is a scan, with no text to search")
     patterns = [_matcher(wanted)]
@@ -190,7 +222,10 @@ def search(path: Path, words: str) -> str:
         counts = _count(texts, patterns)
         how = f'"{wanted}" is nowhere as it stands; all of its words'
     if not counts:
-        return f"{how}: on none of {len(texts)} pages. Try fewer words, or another form of them."
+        return (
+            f"{how}: on none of {len(texts)} pages. "
+            f"Try fewer words, or another form of them.{missing}"
+        )
 
     marks: list[Bookmark] = []
     with contextlib.suppress(ExtractionError):
@@ -209,7 +244,7 @@ def search(path: Path, words: str) -> str:
     rest = sorted(set(counts) - set(shown))
     if rest:
         lines.append(f"and fewer times on p. {', '.join(map(str, rest))}")
-    return "\n".join(lines)
+    return "\n".join(lines) + missing
 
 
 def _count(texts: list[str], patterns: list[re.Pattern[str]]) -> Counter[int]:

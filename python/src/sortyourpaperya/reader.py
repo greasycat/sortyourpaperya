@@ -215,7 +215,11 @@ class Reader:
     async def book(
         self, request: Request, beside: tuple[selections.Beside, ...] = ()
     ) -> JSONResponse:
-        """Have the document open as a textbook at a page, or, with none, no longer."""
+        """Have the document open as a textbook at a page.
+
+        With none, it is not one. It is what is being read all the same, so no
+        other is open as one either.
+        """
         try:
             page = (await request.json())["page"]
             if page is not None and not (type(page) is int and page >= 1):
@@ -224,7 +228,7 @@ class Reader:
             return refuse(400, "that is not a page")
         try:
             if page is None:
-                selections.close_book(self.paper.file_id)
+                selections.close_book()
             else:
                 selections.open_book(
                     file_id=self.paper.file_id,

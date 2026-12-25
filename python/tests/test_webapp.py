@@ -146,15 +146,15 @@ def test_what_is_not_a_category_is_refused(page, body) -> None:
 
 def test_keywords_are_changed_along_with_the_category(page, root) -> None:
     def retag(**body):
-        said = page.post("/api/paper/abc123/retag", json={"ask": False, **body})
+        said = page.post("/api/paper/abc123/retag", content=json.dumps({"ask": False, **body}))
         assert said.status_code == 200, said.text
         listed = {one["id"]: one for one in page.get("/api/papers").json()["papers"]}["abc123"]
         return listed["tags"], listed["keywords"]
 
-    given = ["  drift\ndiffusion ", "Drift Diffusion", "", "Bayes, naive", "x" * 500]
+    given = ["  drift\ndiffusion ", "Drift Diffusion", "", "Bayes, naive", "x" * 500, "half \ud835"]
     tags, keywords = retag(category="Math", keywords=given)
     assert tags == ["Math"]
-    assert keywords == ["Bayes, naive", "drift diffusion", "x" * webapp.MAX_KEYWORD_CHARS]
+    assert keywords == ["Bayes, naive", "drift diffusion", "half \ufffd", "x" * webapp.MAX_KEYWORD_CHARS]
     # Not named, they are left alone; named as none, they go.
     assert retag(category="Stats") == (["Stats"], keywords)
     assert retag(category="Stats", keywords=[]) == (["Stats"], [])

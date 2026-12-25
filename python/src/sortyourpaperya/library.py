@@ -233,7 +233,13 @@ class Library:
         self._unlink(paper)
         if new_dir != old_dir:
             os.replace(old_dir, new_dir)
-        self.db.set_tags(file_id, tags, new_name, keywords)
+        try:
+            self.db.set_tags(file_id, tags, new_name, keywords)
+        except BaseException:  # or the document is where nothing looks for it
+            if new_dir != old_dir:
+                os.replace(new_dir, old_dir)
+            self._link(paper)
+            raise
 
         updated = self.db.get(file_id)
         assert updated is not None  # just written

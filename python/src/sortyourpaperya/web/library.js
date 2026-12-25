@@ -553,6 +553,8 @@ function bringForward(id) {
   document.body.classList.toggle("pushed", Boolean(id));
   $("shelf").inert = Boolean(id);
   $("paper").inert = !id;
+  // If it was a textbook, it is not what is being read now. The one in front says for itself.
+  if (was !== null) api(`paper/${was}/book`, { page: null }).catch(() => {});
   drawChosen();
   drawAbout();
   clearTimeout(emptying);
@@ -658,15 +660,15 @@ function toggleInfo() {
 }
 document.body.classList.toggle("informed", Boolean(localStorage.getItem("sypy-info")));
 
-let editing = null; // the document whose tags are being, which nothing may redraw
+const forms = new Map(); // the tags being edited, by document, until saved or cancelled
 
 async function drawAbout() {
   const paper = byId.get(open);
   const about = $("about");
   about.inert = !paper || !document.body.classList.contains("informed");
-  if (!paper) { editing = null; return; }
-  if (editing === paper.id) return;
-  editing = null;
+  if (!paper) return;
+  if (forms.get(paper.id)?.isConnected && about.dataset.whole === paper.id) return; // someone is typing in it
+  about.dataset.whole = about.inert ? "" : paper.id;
   const findChip = (text, act) => {
     const made = make("button", { type: "button", className: "chip" }, text);
     made.addEventListener("click", () => { back(); act(); });
@@ -693,6 +695,7 @@ async function drawAbout() {
     edit("Keywords", "keywords"),
     ...chips(paper.keywords.map(look)),
   );
+  if (forms.has(paper.id)) tagged.replaceChildren(forms.get(paper.id));
   const notes = make("div");
   about.replaceChildren(
     make("h2", {}, paper.title),
@@ -719,7 +722,6 @@ async function drawAbout() {
 // The tags, in place of themselves, as fields. Both are saved in one go: a
 // change goes through the watcher, which may be slow to come to it.
 function editTags(paper, place, first) {
-  editing = paper.id;
   let keywords = [...paper.keywords];
   const chips = make("div", { className: "chips" });
   const drawKeywords = () =>
@@ -748,7 +750,8 @@ function editTags(paper, place, first) {
     make("h3", {}, "Keywords"), chips, fields.keywords, suggesting(fields.keywords, () => knownKeywords().filter((one) => !keywords.includes(one)), add),
     make("div", { className: "answers" }, cancel, save),
   );
-  const done = () => { editing = null; if (open === paper.id) drawAbout(); };
+  forms.set(paper.id, form);
+  const done = () => { forms.delete(paper.id); if (open === paper.id) drawAbout(); };
   cancel.addEventListener("click", done);
   form.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target === fields.keywords && fields.keywords.value.trim()) {
@@ -756,7 +759,7 @@ function editTags(paper, place, first) {
       add(...typed());
       fields.keywords.dispatchEvent(new Event("input"));
     }
-    if (event.key === "Backspace" && event.target === fields.keywords && !fields.keywords.value) { keywords.pop(); drawKeywords(); }
+    if (event.key === "Backspace" && event.target === fields.keywords && !fields.keywords.value && !event.repeat) { keywords.pop(); drawKeywords(); }
     if (event.key === "Escape") { event.stopPropagation(); done(); }
   });
   form.addEventListener("submit", async (event) => {
@@ -764,20 +767,31 @@ function editTags(paper, place, first) {
     add(...typed()); // typed, and not yet entered
     const category = fields.category.value.split("/").map((tag) => tag.trim()).filter(Boolean).join("/");
     if (!category) { say("A document needs a category."); fields.category.focus(); return; }
-    if (category === paper.tags.join("/") && keywords.join("\n") === paper.keywords.join("\n")) { done(); return; }
-    save.disabled = true;
+    const added = keywords.filter((one) => !paper.keywords.includes(one));
+    const removed = paper.keywords.filter((one) => !keywords.includes(one));
+    const moved = category !== paper.tags.join("/");
+    if (!moved && !added.length && !removed.length) { done(); return; }
+    form.inert = true;
     say("Saving…", { stay: true });
     try {
-      await api(`paper/${paper.id}/retag`, { category, ask: false, keywords });
+      // Only what was changed here, over what has been since elsewhere.
+      await refresh();
+      const now = byId.get(paper.id) ?? paper;
+      const kept = now.keywords.filter((one) => !removed.includes(one));
+      const said = await api(`paper/${paper.id}/retag`, {
+        category: moved ? category : now.tags.join("/"),
+        ask: false,
+        ...((added.length || removed.length) && { keywords: [...kept, ...added] }),
+      });
+      say(!moved || said.category.join("/") === category ? "Tags saved" : `Tags saved, in ${said.category.join(" / ")}`);
     } catch (error) {
       say(error.message);
-      save.disabled = false;
+      form.inert = false;
+      if (form.isConnected) fields[first].focus();
       return;
     }
-    say("Tags saved");
-    if (editing === paper.id) editing = null;
     await refresh();
-    if (open === paper.id && !editing) drawAbout();
+    done();
   });
   drawKeywords();
   place.replaceChildren(form);
@@ -798,12 +812,14 @@ function suggesting(input, options, take) {
   const list = make("div", { className: "suggested", hidden: true });
   let known;
   const choices = () => [...list.children];
+  const bare = (text) => text.trim().replace(/\s*\/\s*/g, "/"); // "A/B" is "A / B"
   input.addEventListener("focus", () => { known = options(); });
   input.addEventListener("input", () => {
-    const typed = input.value.trim().toLowerCase();
+    const typed = bare(input.value).toLowerCase();
     known ??= options();
-    const starts = (one) => one.toLowerCase().startsWith(typed);
-    const found = typed ? known.filter((one) => one.toLowerCase().includes(typed) && one.toLowerCase() !== typed) : [];
+    const starts = (one) => bare(one).toLowerCase().startsWith(typed);
+    // Written with other capitals it is still offered, as it is another tag.
+    const found = typed ? known.filter((one) => bare(one).toLowerCase().includes(typed) && bare(one) !== bare(input.value)) : [];
     list.replaceChildren(...found.sort((a, b) => starts(b) - starts(a)).slice(0, 6).map((one) => {
       const choice = make("button", { type: "button" }, one);
       choice.addEventListener("click", () => { take(one); list.hidden = true; input.focus(); });
@@ -812,13 +828,24 @@ function suggesting(input, options, take) {
     list.hidden = !found.length;
   });
   const move = (event) => {
+    if (event.key === "Escape" && !list.hidden) {
+      event.preventDefault();
+      event.stopPropagation(); // out of the suggestions, and not out of the form
+      input.focus();
+      list.hidden = true;
+      return;
+    }
     const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!by || list.hidden) return;
     event.preventDefault();
     (choices()[choices().indexOf(document.activeElement) + by] ?? input).focus();
   };
-  input.addEventListener("keydown", move);
-  list.addEventListener("keydown", move);
+  const leave = ({ relatedTarget }) => { if (relatedTarget !== input && !list.contains(relatedTarget)) list.hidden = true; };
+  list.addEventListener("mousedown", (event) => event.preventDefault()); // which would leave the field, and take the list away
+  for (const part of [input, list]) {
+    part.addEventListener("keydown", move);
+    part.addEventListener("focusout", leave);
+  }
   return list;
 }
 
@@ -849,7 +876,11 @@ function step(by) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (open !== null && !document.querySelector("dialog[open], :popover-open")) frames.get(open)?.contentWindow?.scrollKey?.(event);
+  if (open !== null && !document.querySelector("dialog[open], :popover-open")) {
+    const inside = frames.get(open)?.contentWindow;
+    inside?.scrollKey?.(event);
+    inside?.bookKey?.(event);
+  }
   if (event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open], :popover-open")) return;
   if (open !== null) {
     if (event.target.tagName === "INPUT") return;
@@ -903,6 +934,7 @@ async function refresh() {
       text: [paper.id, paper.title, paper.file, paper.year, ...paper.tags, ...paper.authors, ...paper.keywords].join("\n").toLowerCase(),
     }));
     byId = new Map(papers.map((paper) => [paper.id, paper]));
+    for (const id of forms.keys()) if (!byId.has(id)) forms.delete(id);
     update();
     if (first && wanted()[0].length) {
       document.body.classList.add("at-once");

@@ -10,6 +10,7 @@ const VENDOR = "/web/vendor/pdfjs";
 pdfjsLib.GlobalWorkerOptions.workerSrc = `${VENDOR}/pdf.worker.min.mjs`;
 
 const $ = (id) => document.getElementById(id);
+const inField = (event) => event.target.closest?.("input, textarea, select"); // a PDF's form has them too
 // In the library this is a frame, which slides in over the list, and the list
 // is what knows the token. On its own the token is in the address.
 const library = location.pathname.startsWith("/read/") ? parent.library : null;
@@ -27,7 +28,7 @@ if (library) {
   $("info").addEventListener("click", () => library.toggleInfo());
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !document.querySelector(":popover-open")) library.back();
-    if (event.key === "i" && event.target.tagName !== "INPUT") library.toggleInfo();
+    if (event.key === "i" && !inField(event)) library.toggleInfo();
   });
 }
 
@@ -180,11 +181,12 @@ async function applyFit() {
     besideMargin();
   } else if (fit === "page") {
     // Not pdf.js's own, which would put its ends behind the bars.
-    const { width, height, scale } = viewer.getPageView(viewer.currentPageNumber - 1);
+    const page = viewer.currentPageNumber; // which a smaller scale may change
+    const { width, height, scale } = viewer.getPageView(page - 1);
     const bars = document.querySelector("header").offsetHeight + document.querySelector("footer").offsetHeight;
     const room = $("scroller");
     viewer.currentScale = scale * Math.min((room.clientWidth - 2 * MARGIN) / width, (room.clientHeight - bars - 2 * MARGIN) / height);
-    goTo(viewer.currentPageNumber);
+    goTo(page);
   } else {
     viewer.currentScaleValue = "page-width";
   }
@@ -208,9 +210,11 @@ async function besideMargin() {
 // stray thing or two in the margin is not what is being read.
 async function measure(pdf) {
   const count = Math.min(pdf.numPages, 24);
-  const pages = Array.from({ length: count }, (_, i) => 1 + Math.floor((i * pdf.numPages) / count));
-  const runs = (await Promise.all(pages.map(async (number) => {
-    const page = await pdf.getPage(number);
+  const pages = await Promise.all(Array.from({ length: count }, (_, i) => pdf.getPage(1 + Math.floor((i * pdf.numPages) / count))));
+  // A cover, or a table on its side, is not how the rest is set.
+  const wide = (page) => page.getViewport({ scale: 1 }).width;
+  const usual = pages.map(wide).sort((a, b) => a - b)[count >> 1];
+  const runs = (await Promise.all(pages.filter((page) => Math.abs(wide(page) - usual) < usual / 10).map(async (page) => {
     const { transform } = page.getViewport({ scale: 1 });
     return (await page.getTextContent()).items.flatMap((item) => {
       if (!item.str?.trim()) return [];
@@ -230,12 +234,12 @@ async function measure(pdf) {
 
 for (const choice of fits) {
   choice.addEventListener("click", async () => {
-    const paged = fit === "page";
+    const page = fit === "page" ? viewer.currentPageNumber : null;
     setFit(choice.dataset.fit);
     localStorage.setItem("sypy-fit", fit);
     $("fit-menu").hidePopover();
     await applyFit();
-    if (paged) goTo(viewer.currentPageNumber); // or the strip above it grows as well
+    if (page) goTo(page); // or the strip above it grows as well
   });
 }
 $("fit-menu").addEventListener("beforetoggle", ({ newState }) => {
@@ -263,7 +267,7 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 let heading = null; // where the last key is still taking it, which the next adds to
 
 function scrollKey(event) {
-  if (event.metaKey || event.altKey || event.target.closest?.("input, textarea, select") || document.querySelector(":popover-open")) return;
+  if (event.metaKey || event.altKey || inField(event) || document.querySelector(":popover-open")) return;
   const room = $("scroller");
   const bars = document.querySelector("header").offsetHeight + document.querySelector("footer").offsetHeight;
   const half = (room.clientHeight - bars) / 2;
@@ -272,12 +276,13 @@ function scrollKey(event) {
     : { h: [-STEP, 0], j: [0, STEP], k: [0, -STEP], l: [STEP, 0] })[event.key] ?? [0, 0];
   if (!x && !y) return;
   event.preventDefault(); // ctrl-d is a bookmark, and ctrl-u the page's source
-  const from = heading && event.timeStamp - heading.when < 300 ? heading : { left: room.scrollLeft, top: room.scrollTop };
+  const now = performance.now(); // the event's own is by the library's clock, when it is from there
+  const from = heading && now - heading.when < 300 ? heading : { left: room.scrollLeft, top: room.scrollTop };
   const within = (to, most) => Math.max(0, Math.min(most, to));
   heading = {
     left: within(from.left + x, room.scrollWidth - room.clientWidth),
     top: within(from.top + y, room.scrollHeight - room.clientHeight),
-    when: event.timeStamp,
+    when: now,
   };
   room.scrollTo({ left: heading.left, top: heading.top, behavior: calm.matches ? "instant" : "smooth" });
 }
@@ -291,6 +296,8 @@ window.scrollKey = scrollKey; // called by the library, for a key pressed outsid
 // anything is selected. On a narrow screen the contents lie over the page, and
 // are put away when they have been used, with the document still a textbook.
 
+// The library remembers it for good, and a reader on its own for a reload.
+const memory = library ? localStorage : sessionStorage;
 const remembered = `sypy-book ${library ? location.pathname : ""}`;
 let asBook = false;
 
@@ -299,7 +306,7 @@ function setBook(on) {
   document.body.classList.toggle("book", on);
   $("book").ariaPressed = String(on);
   showContents(on);
-  if (library) on ? localStorage.setItem(remembered, "1") : localStorage.removeItem(remembered);
+  on ? memory.setItem(remembered, "1") : memory.removeItem(remembered);
   if (on) return tellPage();
   clearTimeout(telling);
   find("");
@@ -328,11 +335,13 @@ function tellPage() {
   clearTimeout(telling);
   telling = setTimeout(() => {
     // One in a tab behind is not what is being read.
-    if (!asBook || !viewer.pagesCount || (library && !library.isFront(base.split("/").at(-1)))) return;
-    inTurn(() => api("book", { page: viewer.currentPageNumber, beside: others() }).catch(() => {}));
+    if (!viewer.pagesCount || (library && !library.isFront(base.split("/").at(-1)))) return;
+    // One that is read as a paper is told of too: a textbook read before it is not what is meant.
+    const page = asBook ? (chosen?.mark.page ?? viewer.currentPageNumber) : null;
+    inTurn(() => api("book", { page, beside: others() }).catch(() => {}));
   }, 600);
 }
-eventBus.on("pagechanging", tellPage);
+eventBus.on("pagechanging", () => { if (asBook) tellPage(); });
 window.addEventListener("focus", tellPage); // also when its tab comes to the front
 
 let marks = []; // { page, row, twist, below, above }, in the order they come
@@ -358,7 +367,9 @@ async function drawBookmarks(pdf) {
       to.addEventListener("click", async () => {
         if (!item.dest) { unfold(mark, below.hidden); return; }
         await linkService.goToDestination(item.dest);
+        if (mark.page) chosen = { mark, top: $("scroller").scrollTop };
         showAt(mark); // though others may start on the same page
+        tellPage();
         putAway();
       });
       return [row, below];
@@ -400,7 +411,18 @@ function showAt(mark) {
   if (top < box.top || bottom > box.bottom) $("bookmarks").scrollTop += top - box.top - box.height / 3;
 }
 
+// The one last gone to, until the page is moved from there. It may start so low
+// that the page after it takes up more of the window, and passes for the current.
+let chosen = null; // { mark, top }
+$("scroller").addEventListener("scroll", () => {
+  if (!chosen || Math.abs($("scroller").scrollTop - chosen.top) < 40) return;
+  chosen = null;
+  showSection();
+  tellPage();
+});
+
 function showSection() {
+  if (chosen) return;
   const page = viewer.currentPageNumber;
   if (at?.page === page) return;
   showAt(marks.findLast((mark) => mark.page !== null && mark.page <= page) ?? null);
@@ -424,7 +446,10 @@ function showCount({ matchesCount: { current: which, total } }) {
 eventBus.on("updatefindmatchescount", showCount);
 eventBus.on("updatefindcontrolstate", showCount);
 eventBus.on("updatetextlayermatches", () => setTimeout(drawMark)); // which builds the text again
-const step = (back) => find($("find-words").value, { again: true, back });
+const step = (back) => {
+  find($("find-words").value.trim(), { again: true, back });
+  if ($("find-count").textContent !== "none") putAway(); // it would lie over what is found
+};
 let typing;
 $("find-words").addEventListener("input", () => {
   clearTimeout(typing);
@@ -433,22 +458,25 @@ $("find-words").addEventListener("input", () => {
 $("find-on").addEventListener("click", () => step(false));
 $("find-back").addEventListener("click", () => step(true));
 $("find-words").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && event.target.value) step(event.shiftKey);
+  if (event.key === "Enter" && event.target.value.trim()) step(event.shiftKey);
   if (event.key !== "Escape") return;
   event.stopPropagation(); // out of the search, and not out of the document
   event.target.value = "";
   find("");
   $("scroller").focus();
 });
-document.addEventListener("keydown", (event) => {
-  if (event.key === "b" && !event.ctrlKey && !event.metaKey && !event.altKey && event.target.tagName !== "INPUT") $("book").click();
+function bookKey(event) {
+  if (event.key === "b" && !event.ctrlKey && !event.metaKey && !event.altKey && !inField(event)) $("book").click();
   // The browser's own finds only the few pages that are drawn.
   if (asBook && event.key === "f" && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
     showContents(true);
+    window.focus();
     $("find-words").select();
   }
-});
+}
+document.addEventListener("keydown", bookKey);
+window.bookKey = bookKey; // called by the library, as `scrollKey` is
 
 // ---- the passage -----------------------------------------------------------
 
@@ -681,7 +709,7 @@ window.addEventListener("focus", refresh);
 // The library stays up by itself.
 if (!library) api("presence").then((response) => response.text()).catch(() => {});
 
-if (library && localStorage.getItem(remembered)) setBook(true);
+if (memory.getItem(remembered)) setBook(true);
 openDocument().then(tellPage).catch((error) => {
   unopened = `Could not open the document: ${error.message}`;
   showError(unopened);

@@ -561,7 +561,7 @@ page is wider than the window, Ctrl+D and Ctrl+U half a screen.
 **A long one can be read as a textbook**: the book button in the bar, or `b`. Its
 bookmarks open beside it, with the section you are in marked, and a box that
 searches the document (Ctrl+F goes there). The agent is then given the bookmarks
-and the page you are at along with any passage, *whether or not anything is
+and the page you are at, for as long as it is the document in front, along with any passage, *whether or not anything is
 selected*, so "what is this section for?" can be asked as it is; and it looks
 the rest up as below. The library page remembers which documents you read so.
 Many PDFs carry no bookmarks, and those can still be searched.
