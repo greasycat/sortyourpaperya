@@ -8,11 +8,12 @@
 #   ./python/scripts/sortyourpaperya-service logs [n]
 #   ./python/scripts/sortyourpaperya-service uninstall
 #
-#   ./python/scripts/sortyourpaperya-service web install [library-folder]
+#   ./python/scripts/sortyourpaperya-service web install [library-folder] [--share lan] [--share tailscale]
 #   ./python/scripts/sortyourpaperya-service web status | logs [n] | uninstall
 #
 # `web` says the page `sypy web` opens rather than the watcher. They are two
-# services, installed and removed apart from each other.
+# services, installed and removed apart from each other. `--share` lets devices on
+# that network reach the page; installing without it takes that back.
 #
 # With no arguments it runs the registry's default watch, so the folders and the
 # mode are declared in one place (`sortyourpaperya watches`) rather than repeated here.
@@ -207,8 +208,24 @@ install_service() {
 # there is nothing it could be said to replace, so that is always allowed.
 install_web() {
   [ -x "$VENV_DIR/bin/sortyourpaperya" ] || die "sortyourpaperya is not installed; run ./install.sh first"
+  local library="" shared="" share=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --share)
+        case "${2:-}" in
+          lan|tailscale) ;;
+          *) die "--share must be lan or tailscale, got '${2:-}'" ;;
+        esac
+        share+=(--share "$2")
+        shared="$shared${shared:+, }$2"
+        shift 2
+        ;;
+      -*) die "unknown option: $1" ;;
+      *) library="$1"; shift ;;
+    esac
+  done
   # In the order `sypy web` looks for it, or it would refuse the page installed.
-  local library="${1:-${SYP_OUTPUT:-}}"
+  library="${library:-${SYP_OUTPUT:-}}"
   if [ -z "$library" ]; then
     local declared
     declared="$("$VENV_DIR/bin/sortyourpaperya" watch-target 2>&1)" || die "$declared"
@@ -224,13 +241,18 @@ install_web() {
   mkdir -p "$LOG_DIR"
   local RUNTIME_PATH
   RUNTIME_PATH="$(runtime_path)"
-  write_service "sortyourpaperya library page" "$RUNTIME_PATH" web --serve --library "$library"
+  write_service "sortyourpaperya library page" "$RUNTIME_PATH" web --serve --library "$library" \
+    ${share[@]+"${share[@]}"}
 
   note "installed $INIT_SYSTEM service"
   note "  library  : $library"
   note "  logs     : $LOG_FILE"
   note "  crashes  : $CRASH_FILE"
+  note "  shared   : ${shared:-no, this machine only}"
   note "open it with: sypy web"
+  if [ -n "$shared" ]; then
+    note "and on another device: sypy web --link"
+  fi
   note_linger
 }
 
@@ -420,7 +442,7 @@ case "${1:-}" in
   *)
     printf 'usage: %s {install [watched] [library]|uninstall|status|logs [n]}\n' \
       "$(basename "$0")" >&2
-    printf '       %s web {install [library]|uninstall|status|logs [n]}\n' \
+    printf '       %s web {install [library] [--share lan|tailscale]|uninstall|status|logs [n]}\n' \
       "$(basename "$0")" >&2
     printf '\n  supervisor: %s\n' "$INIT_SYSTEM" >&2
     printf '  mode      : %s (override with SORTYOURPAPERYA_MODE=move)\n' "$MODE" >&2

@@ -11,7 +11,8 @@ A document is read in the page `sypy reader` serves, on a route of its own.
 The port is fixed and the token outlives a restart, so the page can be
 bookmarked. `sypy web` lets a browser in: it asks the running server, with the
 token only this user can read, for an address that works once, and only for a
-program of this user's.
+program of this user's. Other devices can be let in as well (`sharing`), with an
+address of their own kind.
 """
 
 from __future__ import annotations
@@ -36,7 +37,6 @@ import duckdb
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
@@ -49,6 +49,7 @@ from .db import Paper
 from .library import DB_FILE, Library, LibraryError
 from .naming import split_category
 from .reader import WEB, Guard, Reader, content_security_policy, refuse
+from .sharing import Door, Network, is_away, own_address
 
 log = logging.getLogger(__name__)
 
@@ -107,7 +108,7 @@ def _keep(path: Path, kept: dict[str, Any]) -> None:
     os.replace(fresh, path)
 
 
-def remember(port: int, library_root: Path) -> str:
+def remember(port: int, library_root: Path, networks: tuple[Network, ...] = ()) -> str:
     """Write down where this server is, and return the token it answers to.
 
     The token is kept from one run to the next. Browsers hold on to it, and a
@@ -117,7 +118,10 @@ def remember(port: int, library_root: Path) -> str:
     if not isinstance(token, str) or len(token) < 32:
         token = secrets.token_urlsafe(32)
         _keep(_token_path(), {"token": token})
-    _keep(_place_path(port), {"library": str(library_root.resolve())})
+    _keep(
+        _place_path(port),
+        {"library": str(library_root.resolve()), "networks": [one.value for one in networks]},
+    )
     return token
 
 
@@ -141,7 +145,7 @@ def _proof(token: str, port: int, nonce: str) -> str:
 
 
 @contextlib.contextmanager
-def _reached(port: int) -> Iterator[Callable[[str], str | None] | None]:
+def _reached(port: int) -> Iterator[Callable[..., str | None] | None]:
     """A way to get a ticket from our server on this port, or None if it is not there.
 
     Any user may listen on a port ours has left, and would be handed the token.
@@ -158,9 +162,10 @@ def _reached(port: int) -> Iterator[Callable[[str], str | None] | None]:
         said = json.loads(response.read())
         return said if response.status == 200 and isinstance(said, dict) else {}
 
-    def ticket() -> str | None:
+    def ticket(*, away: bool = False) -> str | None:
+        path = "/api/ticket?away=1" if away else "/api/ticket"
         try:
-            return ask("POST", "/api/ticket", **{"x-sypy-token": token}).get("ticket")
+            return ask("POST", path, **{"x-sypy-token": token}).get("ticket")
         except (OSError, ValueError, http.client.HTTPException):
             return None
 
@@ -199,6 +204,30 @@ def address(library_root: Path, file_id: str | None = None) -> str | None:
             if ticket and (once := ticket()):
                 paper = f"&paper={file_id}" if file_id else ""
                 return f"http://127.0.0.1:{port}/#once={once}{paper}"
+    return None
+
+
+def links(library_root: Path) -> dict[Network, str | None] | None:
+    """An address for another device on each network this library is shared with.
+
+    Each lets one browser in, once. None for a network this machine is not on;
+    and None altogether if the library has no page.
+    """
+    for port, library in _places().items():
+        if library != library_root.resolve():
+            continue
+        with _reached(port) as ticket:
+            if not ticket:
+                continue
+            shared = _kept(_place_path(port)).get("networks", [])
+            found: dict[Network, str | None] = {}
+            for network in Network:
+                if network.value not in shared:
+                    continue
+                host = own_address(network)
+                once = ticket(away=True) if host else None
+                found[network] = f"http://{host}:{port}/#once={once}" if once else None
+            return found
     return None
 
 
@@ -253,10 +282,15 @@ class _Sitting:
 
 
 class WebApp:
-    def __init__(self, library_root: Path, token: str) -> None:
+    def __init__(
+        self, library_root: Path, token: str, networks: tuple[Network, ...] = ()
+    ) -> None:
         self.root = library_root
         self.token = token
-        self._tickets: dict[str, float] = {}
+        self.networks = networks
+        # When each ends, and whether it is for another device. One for this
+        # machine has been on a command line, so it is no use from elsewhere.
+        self._tickets: dict[str, tuple[float, bool]] = {}
         self._sittings: dict[str, _Sitting] = {}
         # The documents, and the version of the library they are from. Replaced
         # whole, since it is read without the lock.
@@ -273,20 +307,24 @@ class WebApp:
             return True  # which is asked before the token is sent
         if path == "/api/enter":
             now = time.monotonic()
-            self._tickets = {t: end for t, end in self._tickets.items() if end > now}
+            self._tickets = {t: end for t, end in self._tickets.items() if end[0] > now}
             return any(secrets.compare_digest(given, t.encode()) for t in self._tickets)
         return secrets.compare_digest(given, self.token.encode())
 
-    async def ticket(self, _request: Request) -> JSONResponse:
+    async def ticket(self, request: Request) -> JSONResponse:
         ticket = secrets.token_urlsafe(24)
-        self._tickets[ticket] = time.monotonic() + TICKET_SECONDS
+        away = "away" in request.query_params
+        self._tickets[ticket] = time.monotonic() + TICKET_SECONDS, away
         return JSONResponse({"ticket": ticket})
 
     async def enter(self, request: Request) -> JSONResponse:
         """Trade a ticket for the token. `Guard` has checked it."""
-        if not _by_this_user(request):
+        ticket = request.headers["x-sypy-token"]
+        if self._tickets[ticket][1] != is_away(request):
+            return refuse(403, "that address is for another device")
+        if not is_away(request) and not _by_this_user(request):
             return refuse(403, "that address is for another user of this machine")
-        self._tickets.pop(request.headers["x-sypy-token"], None)
+        self._tickets.pop(ticket, None)
         return JSONResponse({"token": self.token})
 
     async def ping(self, request: Request) -> JSONResponse:
@@ -431,6 +469,8 @@ class WebApp:
         """Hand the document to the desktop, as `o` in `pick` does."""
         from .pick import spawn, viewer
 
+        if is_away(request):
+            return refuse(403, "that would open it on the machine the library is on")
         path = self._path(self._paper(request.path_params["id"]))
         command = [viewer(), str(path)]
         if os.environ.get("INVOCATION_ID") and shutil.which("systemd-run"):
@@ -531,7 +571,7 @@ class WebApp:
                 Mount("/web", StaticFiles(directory=WEB)),
             ],
             middleware=[
-                Middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"]),
+                Middleware(Door, networks=self.networks),
                 Middleware(
                     Guard,
                     admits=self._admits,

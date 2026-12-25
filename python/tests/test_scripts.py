@@ -623,6 +623,30 @@ def test_a_service_is_given_whole_paths_and_where_state_is_kept(
                 assert args[args.index("--input") + 1] == str(tmp_path / "in box")
 
 
+@pytest.mark.parametrize("init", ["systemd", "launchd"])
+def test_the_page_is_shared_with_the_networks_named(home: Path, tmp_path: Path, init: str) -> None:
+    import plistlib
+    import shlex
+
+    env = _service_env(home, tmp_path, init)
+    page = home / "units" / "sortyourpaperya-web.service"
+    if init == "launchd":
+        page = home / "Library" / "LaunchAgents" / "com.sortyourpaperya.web.plist"
+    share = ["--share", "tailscale", "--share", "lan"]
+    for given in ([*share, str(tmp_path)], [str(tmp_path), *share], [str(tmp_path)]):
+        result = _run(SERVICE, "web", "install", *given, env=env)
+        if init == "systemd":
+            (line,) = [x for x in page.read_text().splitlines() if x.startswith("ExecStart=")]
+            args = shlex.split(line.partition("=")[2])
+        else:
+            args = plistlib.loads(page.read_bytes())["ProgramArguments"]
+        wanted = share if len(given) > 1 else []
+        assert args[1:] == ["web", "--serve", "--library", str(tmp_path), *wanted]
+    for wrong in (["--share"], ["--share", "all"], ["--shared"]):
+        result = _run(SERVICE, "web", "install", *wrong, env=env)
+        assert result.returncode != 0 and "error:" in result.stderr
+
+
 def test_without_systemd_the_page_is_not_told_to_be_the_watcher(home: Path, tmp_path: Path) -> None:
     import shutil
 
