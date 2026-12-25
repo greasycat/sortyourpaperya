@@ -2,7 +2,7 @@ import * as pdfjsLib from "/web/vendor/pdfjs/pdf.min.mjs";
 
 // The viewer components read the library from the global rather than importing it.
 globalThis.pdfjsLib = pdfjsLib;
-const { EventBus, LinkTarget, PDFLinkService, PDFViewer } = await import(
+const { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } = await import(
   "/web/vendor/pdfjs/pdf_viewer.mjs"
 );
 
@@ -96,7 +96,8 @@ if (!library && location.hash.startsWith("#once=")) {
 
 const eventBus = new EventBus();
 const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarget.BLANK });
-const viewer = new PDFViewer({ container: $("scroller"), viewer: $("viewer"), eventBus, linkService });
+const findController = new PDFFindController({ eventBus, linkService });
+const viewer = new PDFViewer({ container: $("scroller"), viewer: $("viewer"), eventBus, linkService, findController });
 linkService.setViewer(viewer);
 
 // The header lies over the pages, so what is gone to has to stop short of it.
@@ -106,6 +107,12 @@ const scrollTo = viewer.scrollPageIntoView.bind(viewer);
 viewer.scrollPageIntoView = (where) => {
   scrollTo(where);
   if (!where.allowNegativeOffset) besideHeader();
+};
+const scrollToMatch = findController.scrollMatchIntoView.bind(findController);
+findController.scrollMatchIntoView = (match) => {
+  const before = $("scroller").scrollTop;
+  scrollToMatch(match); // which leaves it alone when it is not one just gone to
+  if ($("scroller").scrollTop !== before) besideHeader();
 };
 
 eventBus.on("pagesinit", () => { viewer.currentScaleValue = "page-width"; });
@@ -125,6 +132,7 @@ async function openDocument() {
   linkService.setDocument(pdf);
   $("pages").textContent = pdf.numPages;
   $("page").max = pdf.numPages;
+  drawBookmarks(pdf).catch((error) => { $("bookmarks").textContent = `The bookmarks could not be read: ${error.message}`; });
 }
 
 function goTo(page) {
@@ -139,6 +147,172 @@ $("zoom-fit").addEventListener("click", () => { viewer.currentScaleValue = "page
 new ResizeObserver(() => {
   if (viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width";
 }).observe($("scroller"));
+
+// ---- as a textbook ---------------------------------------------------------
+//
+// Its bookmarks down the side, and a search. An agent is told of the document,
+// its bookmarks and the page it is at for as long as this is on, whether or not
+// anything is selected. On a narrow screen the contents lie over the page, and
+// are put away when they have been used, with the document still a textbook.
+
+const remembered = `sypy-book ${library ? location.pathname : ""}`;
+let asBook = false;
+
+function setBook(on) {
+  asBook = on;
+  document.body.classList.toggle("book", on);
+  $("book").ariaPressed = String(on);
+  showContents(on);
+  if (library) on ? localStorage.setItem(remembered, "1") : localStorage.removeItem(remembered);
+  if (on) return tellPage();
+  clearTimeout(telling);
+  find("");
+  $("find-words").value = "";
+  inTurn(() => api("book", { page: null }).catch(() => {}));
+}
+
+function showContents(on) {
+  document.body.classList.toggle("contents", on);
+  $("contents").inert = !on;
+}
+
+const narrow = matchMedia("(max-width: 899px)");
+$("book").addEventListener("click", () => {
+  // Put away on a narrow screen, they are what is wanted, and not the end of it.
+  if (asBook && narrow.matches && !document.body.classList.contains("contents")) showContents(true);
+  else setBook(!asBook);
+});
+const putAway = () => { if (narrow.matches) showContents(false); };
+$("scroller").addEventListener("pointerdown", putAway);
+
+const others = () => library?.tabs().filter((tab) => !tab.front).map((tab) => tab.id);
+
+let telling;
+function tellPage() {
+  clearTimeout(telling);
+  telling = setTimeout(() => {
+    // One in a tab behind is not what is being read.
+    if (!asBook || !viewer.pagesCount || (library && !library.isFront(base.split("/").at(-1)))) return;
+    inTurn(() => api("book", { page: viewer.currentPageNumber, beside: others() }).catch(() => {}));
+  }, 600);
+}
+eventBus.on("pagechanging", tellPage);
+window.addEventListener("focus", tellPage); // also when its tab comes to the front
+
+let marks = []; // { page, row, twist, below, above }, in the order they come
+
+async function drawBookmarks(pdf) {
+  const icon = '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
+  const make = (tag, props, ...children) => {
+    const made = Object.assign(document.createElement(tag), props);
+    made.append(...children);
+    return made;
+  };
+  const draw = (items, above) =>
+    items.flatMap((item) => {
+      const twist = make("button", { type: "button", className: `twist${item.items.length ? "" : " leaf"}`, ariaLabel: `Show what is in ${item.title}`, ariaExpanded: "false", innerHTML: icon });
+      const number = make("span", {});
+      const to = make("button", { type: "button", className: "to" }, make("span", {}, item.title), number);
+      const row = make("div", { className: "mark" }, twist, to);
+      const below = make("div", { className: "below", hidden: true });
+      const mark = { page: null, dest: item.dest, number, row, twist, below, above };
+      marks.push(mark);
+      below.append(...draw(item.items, mark));
+      twist.addEventListener("click", () => unfold(mark, below.hidden));
+      to.addEventListener("click", async () => {
+        if (!item.dest) { unfold(mark, below.hidden); return; }
+        await linkService.goToDestination(item.dest);
+        showAt(mark); // though others may start on the same page
+        putAway();
+      });
+      return [row, below];
+    });
+  const outline = (await pdf.getOutline()) ?? [];
+  marks = [];
+  $("bookmarks").replaceChildren(...draw(outline, null));
+  if (!outline.length) {
+    $("bookmarks").replaceChildren(make("p", {}, "This PDF has no bookmarks. You and your agent can still search in it."));
+    return;
+  }
+  if (outline.length === 1) unfold(marks[0], true); // all of it is in the one
+  await Promise.all(marks.map(async (mark) => {
+    try {
+      const dest = typeof mark.dest === "string" ? await pdf.getDestination(mark.dest) : mark.dest;
+      if (!dest) return;
+      mark.page = (Number.isInteger(dest[0]) ? dest[0] : await pdf.getPageIndex(dest[0])) + 1;
+      mark.number.textContent = mark.page;
+    } catch { /* one that leads nowhere */ }
+  }));
+  showSection();
+}
+
+function unfold(mark, open) {
+  mark.below.hidden = !open;
+  mark.twist.ariaExpanded = String(open);
+}
+
+let at = null;
+function showAt(mark) {
+  if (mark === at) return;
+  at?.row.classList.remove("at");
+  at = mark;
+  if (!mark) return;
+  mark.row.classList.add("at");
+  for (let above = mark.above; above; above = above.above) unfold(above, true);
+  const { top, bottom } = mark.row.getBoundingClientRect();
+  const box = $("bookmarks").getBoundingClientRect();
+  if (top < box.top || bottom > box.bottom) $("bookmarks").scrollTop += top - box.top - box.height / 3;
+}
+
+function showSection() {
+  const page = viewer.currentPageNumber;
+  if (at?.page === page) return;
+  showAt(marks.findLast((mark) => mark.page !== null && mark.page <= page) ?? null);
+}
+eventBus.on("pagechanging", showSection);
+
+function find(query, { again = false, back = false } = {}) {
+  eventBus.dispatch("find", {
+    source: window, type: again ? "again" : "", query, findPrevious: back,
+    caseSensitive: false, entireWord: false, highlightAll: true, matchDiacritics: false,
+  });
+  if (query) return;
+  $("find-count").textContent = "";
+  $("find-back").disabled = $("find-on").disabled = true;
+}
+function showCount({ matchesCount: { current: which, total } }) {
+  if (!$("find-words").value) return;
+  $("find-count").textContent = total ? `${which} of ${total}` : "none";
+  $("find-back").disabled = $("find-on").disabled = !total;
+}
+eventBus.on("updatefindmatchescount", showCount);
+eventBus.on("updatefindcontrolstate", showCount);
+eventBus.on("updatetextlayermatches", () => setTimeout(drawMark)); // which builds the text again
+const step = (back) => find($("find-words").value, { again: true, back });
+let typing;
+$("find-words").addEventListener("input", () => {
+  clearTimeout(typing);
+  typing = setTimeout(() => find($("find-words").value.trim()), 250);
+});
+$("find-on").addEventListener("click", () => step(false));
+$("find-back").addEventListener("click", () => step(true));
+$("find-words").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && event.target.value) step(event.shiftKey);
+  if (event.key !== "Escape") return;
+  event.stopPropagation(); // out of the search, and not out of the document
+  event.target.value = "";
+  find("");
+  $("scroller").focus();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "b" && !event.ctrlKey && !event.metaKey && !event.altKey && event.target.tagName !== "INPUT") $("book").click();
+  // The browser's own finds only the few pages that are drawn.
+  if (asBook && event.key === "f" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    showContents(true);
+    $("find-words").select();
+  }
+});
 
 // ---- the passage -----------------------------------------------------------
 
@@ -300,8 +474,7 @@ function takeSelection(byPointer) {
   if (!quote) return;
   const first = pageOf(range.startContainer);
   const final = pageOf(range.endContainer);
-  const beside = library?.tabs().filter((tab) => !tab.front).map((tab) => tab.id);
-  send({ first, last: final, quote, beside }, partsOf(range, first, final));
+  send({ first, last: final, quote, beside: others() }, partsOf(range, first, final));
 }
 document.addEventListener("pointerup", (event) => {
   pressed = false;
@@ -372,7 +545,8 @@ window.addEventListener("focus", refresh);
 // The library stays up by itself.
 if (!library) api("presence").then((response) => response.text()).catch(() => {});
 
-openDocument().catch((error) => {
+if (library && localStorage.getItem(remembered)) setBook(true);
+openDocument().then(tellPage).catch((error) => {
   unopened = `Could not open the document: ${error.message}`;
   showError(unopened);
 });

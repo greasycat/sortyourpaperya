@@ -138,7 +138,7 @@ async def test_an_agent_gets_the_same_over_mcp(document) -> None:
             return (await session.call_tool(name, arguments)).content[0].text
 
         assert {tool.name for tool in (await session.list_tools()).tools} == {
-            "get_selection", "read_pages", "save_answer",
+            "get_selection", "read_pages", "search_paper", "read_bookmarks", "save_answer",
         }  # fmt: skip
         assert await call("get_selection") == selections.describe(chosen)
         assert "The rate is 0.42" in await call("read_pages", selection_id=chosen.id)

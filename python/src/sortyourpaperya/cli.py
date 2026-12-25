@@ -730,6 +730,12 @@ def read_document(
     pages: str = typer.Option(
         None, "--pages", help="Which pages, e.g. '3', '4-9', or '10-'. Default: all of them."
     ),
+    search: str = typer.Option(
+        None, "--search", metavar="WORDS", help="Print which pages say this, and how, instead."
+    ),
+    bookmarks: bool = typer.Option(
+        False, "--bookmarks", help="Print the PDF's table of contents instead."
+    ),
     library_dir: Path = typer.Option(None, "--library", "-o", help="Library folder."),
 ) -> None:
     """Print a filed document's text.
@@ -747,6 +753,9 @@ def read_document(
     what ingest reads: a request pays by the character and wants one line, where
     a reader wants the lines the document has.
 
+    In a long one, `--bookmarks` says what is where, and `--search` where a
+    thing is said: the words as they are written, on every page that has them.
+
     A scanned document has no text to extract. Where the model has already read
     its pages — which ingest pays for once and banks — that reading is printed
     instead, and stderr says so: it is the document's own words in the one case
@@ -763,6 +772,10 @@ def read_document(
                 f"error: {paper.store_name} is missing from the store", err=True
             )
             raise typer.Exit(code=1)
+        if search is not None or bookmarks:
+            library.close()  # a book can take a while
+            _look_inside(path, search)
+            return
         try:
             document = extract.read_document(path, first, last)
         except ExtractionError as err:
@@ -802,6 +815,23 @@ def read_document(
 
     typer.echo(text)
     typer.echo(notice, err=True)
+
+
+def _look_inside(path: Path, words: str | None) -> None:
+    from . import inside
+
+    try:
+        if words is not None:
+            typer.echo(inside.search(path, words))
+            return
+        marks = inside.outline(inside.bookmarks(path))
+    except ExtractionError as err:
+        typer.echo(f"error: {err}", err=True)
+        raise typer.Exit(code=1) from err
+    if not marks:
+        typer.echo("error: the PDF has no bookmarks; --search finds words in it", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(marks)
 
 
 def _read_range(document: "extract.DocumentText") -> str:
@@ -927,7 +957,9 @@ def selection(
     """Print the passage selected in `reader`, for an agent to be asked about.
 
     The latest selection in any open reader, with its page, its document, and
-    how long ago it was made. Exits 1 when nothing is selected.
+    how long ago it was made. With a document open as a textbook, its bookmarks
+    and the page the reader is at come too, whether or not anything is selected.
+    Exits 1 when there is neither.
 
     `--save` files a question and its answer beside the document, in a note
     named for when the reader was opened, and prints where. It takes the id
@@ -948,7 +980,7 @@ def selection(
         typer.echo(f"error: {err}", err=True)
         raise typer.Exit(code=1) from err
 
-    chosen = selections.current()
+    chosen = selections.attended()
     if chosen is None:
         typer.echo(selections.NOTHING, err=True)
         raise typer.Exit(code=1)

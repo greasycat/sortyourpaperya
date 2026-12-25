@@ -212,6 +212,32 @@ class Reader:
             return refuse(500, f"could not write the selection down: {err}")
         return JSONResponse({"selection": _shown(chosen)})
 
+    async def book(
+        self, request: Request, beside: tuple[selections.Beside, ...] = ()
+    ) -> JSONResponse:
+        """Have the document open as a textbook at a page, or, with none, no longer."""
+        try:
+            page = (await request.json())["page"]
+            if page is not None and not (type(page) is int and page >= 1):
+                raise TypeError
+        except (ValueError, KeyError, TypeError):
+            return refuse(400, "that is not a page")
+        try:
+            if page is None:
+                selections.close_book(self.paper.file_id)
+            else:
+                selections.open_book(
+                    file_id=self.paper.file_id,
+                    title=self.title,
+                    document=self.document,
+                    page=page,
+                    note=self.note,
+                    beside=beside,
+                )
+        except OSError as err:
+            return refuse(500, f"could not write down what is open: {err}")
+        return JSONResponse({})
+
     async def presence(self, request: Request) -> StreamingResponse:
         """A response that lasts as long as the page does.
 
@@ -258,6 +284,7 @@ class Reader:
                 Route("/api/pdf", self.pdf),
                 Route("/api/presence", self.presence),
                 Route("/api/selection", self.select, methods=["POST"]),
+                Route("/api/book", self.book, methods=["POST"]),
                 Mount("/web", StaticFiles(directory=WEB)),
             ],
             middleware=[

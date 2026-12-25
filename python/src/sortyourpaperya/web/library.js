@@ -707,6 +707,7 @@ window.library = {
   back,
   toggleInfo,
   tabs: () => tabs.map((id) => ({ id, title: byId.get(id)?.title ?? "", front: id === open })),
+  isFront: (id) => id === open,
   turnTo: (id) => arrangeTabs(tabs, id),
   close: (id) => drop([id]),
   add: () => { $("add-query").value = ""; drawAdding(); $("add").showModal(); },

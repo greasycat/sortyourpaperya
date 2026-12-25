@@ -377,6 +377,18 @@ sortyourpaperya read kahn --pages 4-9      # a range
 sortyourpaperya read kahn --pages 10-      # the rest of it, however long
 ```
 
+To find the place in a long one:
+
+```bash
+sortyourpaperya read zorich --bookmarks             # its table of contents, with pages
+sortyourpaperya read zorich --search "Lagrange"     # the pages that say it, and how
+```
+
+`--search` is for words as they are written, on every page that has them;
+[`search`](#reading-the-library-from-a-program) is for meaning, across the library. The first
+search of a 700-page book takes some ten seconds, and the text is then kept in
+the state folder, for the last twenty documents searched.
+
 The text goes to stdout and nothing else does, so it pipes and substitutes.
 What was read — which pages, out of how many — goes to stderr, because a
 reader who got pages 1 to 5 of 300 should not have to work that out.
@@ -513,8 +525,8 @@ for the skill by itself.
 claude mcp add --scope user sypy -- sypy mcp
 ```
 
-They are `get_selection`, `read_pages` (of the paper, or of one open beside it),
-and `save_answer`. Any MCP client takes
+They are `get_selection`, `read_pages`, `search_paper` and `read_bookmarks` (of
+the paper, or of one open beside it), and `save_answer`. Any MCP client takes
 the same command, `sypy mcp`, over stdio.
 
 Underneath both is a command, for anything else:
@@ -535,6 +547,14 @@ page it is on, and the paper's outline if there is an `outline.md` among its
 notes (which `/syp-extract-paper` makes), less the bibliography, to tell where
 else to look. Other pages it reads for itself. Both are read from the document
 when the agent asks, so nothing is sent or indexed by selecting.
+
+**A long one can be read as a textbook**: the book button in the bar, or `b`. Its
+bookmarks open beside it, with the section you are in marked, and a box that
+searches the document (Ctrl+F goes there). The agent is then given the bookmarks
+and the page you are at along with any passage, *whether or not anything is
+selected*, so "what is this section for?" can be asked as it is; and it looks
+the rest up as below. The library page remembers which documents you read so.
+Many PDFs carry no bookmarks, and those can still be searched.
 
 **Papers open in tabs beside it come along**, in the library page: the agent is
 given the title, id and file of each, so "does the other paper agree?" can be

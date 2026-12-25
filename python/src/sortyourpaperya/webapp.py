@@ -422,14 +422,20 @@ class WebApp:
 
     async def select(self, request: Request) -> Response:
         """Take a selection down, along with the documents open in other tabs."""
+        return await self._with_beside(request, Reader.select)
+
+    async def book(self, request: Request) -> Response:
+        return await self._with_beside(request, Reader.book)
+
+    async def _with_beside(self, request: Request, act: Callable[..., Any]) -> Response:
         file_id = request.path_params["id"]
         try:
             opened = _ids(await request.json(), "beside")
         except (ValueError, TypeError):
-            return refuse(400, "that is not a selection")
+            return refuse(400, "that is not a list of documents")
         reader = await run_in_threadpool(self._reader, file_id)
         beside = await run_in_threadpool(self._opened, [one for one in opened if one != file_id])
-        return await reader.select(request, tuple(beside))
+        return await act(reader, request, tuple(beside))
 
     async def tabs(self, request: Request) -> Response:
         """The documents a page has open now, which go with what is selected in it."""
@@ -564,6 +570,7 @@ class WebApp:
                 Route(f"{page}/state", self.state),
                 Route(f"{page}/pdf", self.pdf),
                 Route(f"{page}/selection", self.select, methods=["POST"]),
+                Route(f"{page}/book", self.book, methods=["POST"]),
                 Route(f"{page}/notes", self.notes),
                 Route(f"{page}/open", self.open, methods=["POST"]),
                 Route(f"{page}/retag", self.retag, methods=["POST"]),
