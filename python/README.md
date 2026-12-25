@@ -424,7 +424,10 @@ Clicking a document pushes it in over the list, where it can be read and
 [passages selected for an agent](#reading-with-an-agent); the back button,
 Escape, or the browser's own back returns to the same place in the list. The (i)
 button beside an open document shows what the library knows about it, and its
-notes, as markdown with maths (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`).
+tags and notes. The pencils beside its category and its keywords change them
+there: what the library already uses is suggested as you type, several keywords
+can be pasted at once with commas between, and nothing is changed before Save.
+Notes are shown as markdown with maths (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`).
 
 **Several documents can be open in the one page**, each in a tab: the + beside
 the title finds another to add, and **Read** opens all the ticked ones. An agent

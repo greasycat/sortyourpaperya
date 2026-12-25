@@ -165,6 +165,17 @@ body { overflow: hidden; }
 #about > h2 { margin: 0 0 8px; font-size: 18px; line-height: 1.3; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 #about > h3, #about > div > h3 { margin: 22px 0 7px; font-size: 12.5px; font-weight: 600; color: var(--faint); }
 #about > p { margin: 0; white-space: pre-line; color: var(--muted); overflow-wrap: anywhere; }
+#about h3:has(button) { display: flex; align-items: center; height: 24px; margin-bottom: 4px; }
+#about h3 button { width: 26px; height: 26px; margin-left: 2px; color: var(--faint); }
+#about h3 button svg { width: 14px; }
+.tags h3 { margin: 18px 0 7px; font-size: 12.5px; font-weight: 600; color: var(--faint); }
+.tags .chips:not(:empty) { margin-bottom: 8px; }
+.tags .field { padding: 9px 13px; }
+.tags .chip { text-align: left; }
+.tags .chip svg { flex: none; color: var(--muted); }
+.suggested { margin-top: 4px; }
+.suggested button { display: block; width: 100%; padding: 5px 13px; text-align: left; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggested button:focus-visible { outline: none; background: var(--press); }
 #about .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 #about .chip { animation: none; }
 #about .actions { display: flex; gap: 6px; margin: 18px 0 0; }

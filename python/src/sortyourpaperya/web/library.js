@@ -658,11 +658,15 @@ function toggleInfo() {
 }
 document.body.classList.toggle("informed", Boolean(localStorage.getItem("sypy-info")));
 
+let editing = null; // the document whose tags are being, which nothing may redraw
+
 async function drawAbout() {
   const paper = byId.get(open);
   const about = $("about");
   about.inert = !paper || !document.body.classList.contains("informed");
-  if (!paper) return;
+  if (!paper) { editing = null; return; }
+  if (editing === paper.id) return;
+  editing = null;
   const findChip = (text, act) => {
     const made = make("button", { type: "button", className: "chip" }, text);
     made.addEventListener("click", () => { back(); act(); });
@@ -677,14 +681,25 @@ async function drawAbout() {
   const date = (when) => new Date(when).toLocaleDateString(undefined, { dateStyle: "medium" });
   const part = (name, ...what) => (what.length ? [make("h3", {}, name), ...what] : []);
   const chips = (items) => (items.length ? [make("div", { className: "chips" }, ...items)] : []);
+  const tagged = make("div", { id: "tagged" });
+  const edit = (name, field) => {
+    const pencil = make("button", { type: "button", className: "round", ariaLabel: `Edit the ${name.toLowerCase()}`, title: `Edit the ${name.toLowerCase()}` }, icon("M4 20l1-4.5L16.5 4 20 7.5 8.5 19 4 20z"));
+    pencil.addEventListener("click", () => editTags(paper, tagged, field));
+    return make("h3", {}, name, pencil);
+  };
+  tagged.append(
+    edit("Category", "category"),
+    ...chips(paper.tags.length ? [findChip(paper.tags.join(" / "), () => { view.category = paper.tags; bare = false; update({ top: true }); })] : []),
+    edit("Keywords", "keywords"),
+    ...chips(paper.keywords.map(look)),
+  );
   const notes = make("div");
   about.replaceChildren(
     make("h2", {}, paper.title),
     make("p", {}, [paper.year, paper.size && `${(paper.size / 1e6).toFixed(1)} MB`].filter(Boolean).join("  ·  ")),
     make("div", { className: "actions" }, ...(away ? [] : [action("Open", openOutside)]), action("Move", move), action("Delete", remove, true)),
     ...part("Authors", ...chips(paper.authors.map(look))),
-    ...part("Category", ...chips(paper.tags.length ? [findChip(paper.tags.join(" / "), () => { view.category = paper.tags; bare = false; update({ top: true }); })] : [])),
-    ...part("Keywords", ...chips(paper.keywords.map(look))),
+    tagged,
     ...part("Filed", make("p", {}, [paper.added && date(paper.added), paper.file].filter(Boolean).join("\n"))),
     notes,
   );
@@ -699,6 +714,112 @@ async function drawAbout() {
   } catch (error) {
     notes.append(...part("Notes", make("p", {}, error.message)));
   }
+}
+
+// The tags, in place of themselves, as fields. Both are saved in one go: a
+// change goes through the watcher, which may be slow to come to it.
+function editTags(paper, place, first) {
+  editing = paper.id;
+  let keywords = [...paper.keywords];
+  const chips = make("div", { className: "chips" });
+  const drawKeywords = () =>
+    chips.replaceChildren(...keywords.map((keyword) => {
+      const chip = make("button", { type: "button", className: "chip", ariaLabel: `Remove ${keyword}` }, keyword, icon(CROSS));
+      chip.addEventListener("click", () => { keywords = keywords.filter((one) => one !== keyword); drawKeywords(); fields.keywords.focus(); });
+      return chip;
+    }));
+  const add = (...added) => {
+    for (const one of added) {
+      if (!keywords.some((other) => other.toLowerCase() === one.toLowerCase())) keywords.push(one);
+    }
+    fields.keywords.value = "";
+    drawKeywords();
+  };
+  // Several at once, as they are pasted from a paper.
+  const typed = () => fields.keywords.value.split(/[,;]/).map((part) => part.trim().replace(/\s+/g, " ")).filter(Boolean);
+  const field = (label, placeholder) => make("input", { className: "field", type: "text", ariaLabel: label, placeholder, autocomplete: "off", spellcheck: false });
+  const fields = { category: field("Category", "Category / Subcategory"), keywords: field("Add a keyword", "Add a keyword") };
+  fields.category.value = paper.tags.join(" / ");
+
+  const save = make("button", { type: "submit", className: "primary" }, "Save");
+  const cancel = make("button", { type: "button" }, "Cancel");
+  const form = make("form", { className: "tags" },
+    make("h3", {}, "Category"), fields.category, suggesting(fields.category, () => categories(), (path) => { fields.category.value = path; }),
+    make("h3", {}, "Keywords"), chips, fields.keywords, suggesting(fields.keywords, () => knownKeywords().filter((one) => !keywords.includes(one)), add),
+    make("div", { className: "answers" }, cancel, save),
+  );
+  const done = () => { editing = null; if (open === paper.id) drawAbout(); };
+  cancel.addEventListener("click", done);
+  form.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target === fields.keywords && fields.keywords.value.trim()) {
+      event.preventDefault();
+      add(...typed());
+      fields.keywords.dispatchEvent(new Event("input"));
+    }
+    if (event.key === "Backspace" && event.target === fields.keywords && !fields.keywords.value) { keywords.pop(); drawKeywords(); }
+    if (event.key === "Escape") { event.stopPropagation(); done(); }
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    add(...typed()); // typed, and not yet entered
+    const category = fields.category.value.split("/").map((tag) => tag.trim()).filter(Boolean).join("/");
+    if (!category) { say("A document needs a category."); fields.category.focus(); return; }
+    if (category === paper.tags.join("/") && keywords.join("\n") === paper.keywords.join("\n")) { done(); return; }
+    save.disabled = true;
+    say("Saving…", { stay: true });
+    try {
+      await api(`paper/${paper.id}/retag`, { category, ask: false, keywords });
+    } catch (error) {
+      say(error.message);
+      save.disabled = false;
+      return;
+    }
+    say("Tags saved");
+    if (editing === paper.id) editing = null;
+    await refresh();
+    if (open === paper.id && !editing) drawAbout();
+  });
+  drawKeywords();
+  place.replaceChildren(form);
+  fields[first].focus();
+}
+
+const categories = () => [...new Set(papers.flatMap(({ tags }) => tags.map((_, depth) => tags.slice(0, depth + 1).join(" / "))))].sort();
+
+function knownKeywords() {
+  const counts = new Map();
+  for (const { keywords } of papers) for (const one of keywords) counts.set(one, (counts.get(one) ?? 0) + 1);
+  return [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b));
+}
+
+// What there is already that has what is typed in it, so that a tag is used
+// again rather than spelt another way. Arrows go into the list, and Enter takes.
+function suggesting(input, options, take) {
+  const list = make("div", { className: "suggested", hidden: true });
+  let known;
+  const choices = () => [...list.children];
+  input.addEventListener("focus", () => { known = options(); });
+  input.addEventListener("input", () => {
+    const typed = input.value.trim().toLowerCase();
+    known ??= options();
+    const starts = (one) => one.toLowerCase().startsWith(typed);
+    const found = typed ? known.filter((one) => one.toLowerCase().includes(typed) && one.toLowerCase() !== typed) : [];
+    list.replaceChildren(...found.sort((a, b) => starts(b) - starts(a)).slice(0, 6).map((one) => {
+      const choice = make("button", { type: "button" }, one);
+      choice.addEventListener("click", () => { take(one); list.hidden = true; input.focus(); });
+      return choice;
+    }));
+    list.hidden = !found.length;
+  });
+  const move = (event) => {
+    const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!by || list.hidden) return;
+    event.preventDefault();
+    (choices()[choices().indexOf(document.activeElement) + by] ?? input).focus();
+  };
+  input.addEventListener("keydown", move);
+  list.addEventListener("keydown", move);
+  return list;
 }
 
 // What the frame may ask of this page.
@@ -729,6 +850,7 @@ function step(by) {
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open], :popover-open")) return;
   if (open !== null) {
+    if (event.target.tagName === "INPUT") return;
     if (event.key === "Escape") back();
     if (event.key === "i") toggleInfo();
     return;

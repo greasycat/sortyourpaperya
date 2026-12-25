@@ -68,6 +68,9 @@ SITTING_SECONDS = 30 * 60.0
 # The most of one note that is sent to the page.
 MAX_NOTE_CHARS = 200_000
 
+# A keyword is a few words. Someone may paste a paragraph.
+MAX_KEYWORD_CHARS = 120
+
 # What an action on a document may fail with, and the page should be told.
 FAILURES = (RuntimeError, OSError, duckdb.Error)
 
@@ -489,25 +492,31 @@ class WebApp:
         return JSONResponse({})
 
     async def retag(self, request: Request) -> Response:
-        """Move a document to a category, or to where the model says it goes."""
+        """Move a document to a category, or to where the model says it goes.
+
+        With `keywords`, those replace the ones it has.
+        """
         try:
             body = await request.json()
             category, ask = body["category"], body["ask"]
+            keywords = _keywords(body["keywords"]) if "keywords" in body else None
             if not isinstance(category, str) or type(ask) is not bool:
                 raise TypeError
         except (ValueError, KeyError, TypeError):
-            return refuse(400, "that is not a category")
+            return refuse(400, "that is not a category, or those are not keywords")
         return await run_in_threadpool(
-            self._retag, request.path_params["id"], category.strip(), ask
+            self._retag, request.path_params["id"], category.strip(), ask, keywords
         )
 
-    def _retag(self, file_id: str, category: str, ask: bool) -> Response:
+    def _retag(
+        self, file_id: str, category: str, ask: bool, keywords: list[str] | None
+    ) -> Response:
         if ask:
             category = self._suggest(file_id, category)
         tags = split_category(category)
         if not tags:
             raise LibraryError(f"no usable category in {category!r}")
-        self._change(lambda library: library.retag(file_id, tags))
+        self._change(lambda library: library.retag(file_id, tags, keywords))
         return JSONResponse({"category": tags})
 
     def _suggest(self, file_id: str, proposed: str) -> str:
@@ -589,6 +598,21 @@ class WebApp:
             ],
             exception_handlers={kind: _failed for kind in FAILURES},
         )
+
+
+def _keywords(given: Any) -> list[str]:
+    """Keywords as they are kept: on one line, each once however it is written.
+
+    Raises:
+        TypeError: if they are something else.
+    """
+    if not isinstance(given, list) or not all(isinstance(one, str) for one in given):
+        raise TypeError("keywords")
+    kept: dict[str, str] = {}
+    for one in given:
+        if keyword := " ".join(one.split())[:MAX_KEYWORD_CHARS].strip():
+            kept.setdefault(keyword.casefold(), keyword)
+    return list(kept.values())
 
 
 def _ids(body: Any, name: str) -> list[str]:
