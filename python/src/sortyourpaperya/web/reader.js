@@ -26,7 +26,7 @@ if (library) {
   $("back").addEventListener("click", () => library.back());
   $("info").addEventListener("click", () => library.toggleInfo());
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") library.back();
+    if (event.key === "Escape" && !document.querySelector(":popover-open")) library.back();
     if (event.key === "i" && event.target.tagName !== "INPUT") library.toggleInfo();
   });
 }
@@ -95,14 +95,17 @@ if (!library && location.hash.startsWith("#once=")) {
 // ---- the document ----------------------------------------------------------
 
 const eventBus = new EventBus();
-const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarget.BLANK });
+const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarget.BLANK, ignoreDestinationZoom: true });
 const findController = new PDFFindController({ eventBus, linkService });
 const viewer = new PDFViewer({ container: $("scroller"), viewer: $("viewer"), eventBus, linkService, findController });
 linkService.setViewer(viewer);
 
 // The header lies over the pages, so what is gone to has to stop short of it.
 // Not when pdf.js puts back the place it was at, as it does after a zoom.
-const besideHeader = () => { $("scroller").scrollTop -= document.querySelector("header").offsetHeight; };
+const besideHeader = () => {
+  $("scroller").scrollTop -= document.querySelector("header").offsetHeight + (fit === "page" ? MARGIN : 0);
+  besideMargin();
+};
 const scrollTo = viewer.scrollPageIntoView.bind(viewer);
 viewer.scrollPageIntoView = (where) => {
   scrollTo(where);
@@ -115,7 +118,10 @@ findController.scrollMatchIntoView = (match) => {
   if ($("scroller").scrollTop !== before) besideHeader();
 };
 
-eventBus.on("pagesinit", () => { viewer.currentScaleValue = "page-width"; });
+eventBus.on("pagesinit", () => {
+  viewer.currentScaleValue = "page-width";
+  if (fit !== "width") applyFit();
+});
 eventBus.on("pagechanging", ({ pageNumber }) => { $("page").value = pageNumber; });
 
 async function openDocument() {
@@ -141,12 +147,142 @@ function goTo(page) {
   besideHeader();
 }
 $("page").addEventListener("change", () => goTo($("page").valueAsNumber));
-$("zoom-in").addEventListener("click", () => viewer.increaseScale());
-$("zoom-out").addEventListener("click", () => viewer.decreaseScale());
-$("zoom-fit").addEventListener("click", () => { viewer.currentScaleValue = "page-width"; });
-new ResizeObserver(() => {
-  if (viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width";
-}).observe($("scroller"));
+$("zoom-in").addEventListener("click", () => { setFit(null); viewer.increaseScale(); });
+$("zoom-out").addEventListener("click", () => { setFit(null); viewer.decreaseScale(); });
+
+// ---- fitting it ------------------------------------------------------------
+//
+// To the page, its width, or the document: what is printed on its pages, with
+// the margins off the sides. It is kept as the window changes, until the zoom
+// is, and the last one chosen is how the next document opens.
+
+const MARGIN = 14; // around a page, as in reader.css
+const fits = [...document.querySelectorAll("[data-fit]")];
+let fit;
+let printed; // { left, right } of the text, in points from the page's left
+
+function setFit(to) {
+  fit = to;
+  for (const choice of fits) choice.ariaChecked = String(choice.dataset.fit === to);
+}
+setFit(fits.some((choice) => choice.dataset.fit === localStorage.getItem("sypy-fit")) ? localStorage.getItem("sypy-fit") : "width");
+
+async function applyFit() {
+  if (!viewer.pagesCount || !fit) return;
+  if (fit === "document") {
+    printed ??= measure(viewer.pdfDocument);
+    const sides = await printed.catch(() => null);
+    if (fit !== "document") return; // another was chosen meanwhile
+    viewer.currentScaleValue = "page-width"; // which is as small as this gets
+    if (!sides) return;
+    const scale = ($("scroller").clientWidth - 2 * MARGIN) / pointsWide(sides.right - sides.left);
+    if (scale > viewer.currentScale) viewer.currentScale = scale;
+    besideMargin();
+  } else if (fit === "page") {
+    // Not pdf.js's own, which would put its ends behind the bars.
+    const { width, height, scale } = viewer.getPageView(viewer.currentPageNumber - 1);
+    const bars = document.querySelector("header").offsetHeight + document.querySelector("footer").offsetHeight;
+    const room = $("scroller");
+    viewer.currentScale = scale * Math.min((room.clientWidth - 2 * MARGIN) / width, (room.clientHeight - bars - 2 * MARGIN) / height);
+    goTo(viewer.currentPageNumber);
+  } else {
+    viewer.currentScaleValue = "page-width";
+  }
+}
+
+const pointsWide = (points) => points * pdfjsLib.PixelsPerInch.PDF_TO_CSS_UNITS;
+
+// Fitted to the document, a page is wider than the window, and what is gone to
+// must not move it sideways.
+async function besideMargin() {
+  if (fit !== "document") return;
+  const sides = await printed?.catch(() => null);
+  const page = viewer.getPageView(viewer.currentPageNumber - 1)?.div;
+  if (!sides || !page || fit !== "document") return;
+  const room = $("scroller");
+  room.scrollLeft += page.getBoundingClientRect().left - room.getBoundingClientRect().left + pointsWide(sides.left) * viewer.currentScale - MARGIN;
+}
+
+// Where the text starts and ends across the page, over pages from all through.
+// Odd and even pages may be set differently, so it is what holds both; but a
+// stray thing or two in the margin is not what is being read.
+async function measure(pdf) {
+  const count = Math.min(pdf.numPages, 24);
+  const pages = Array.from({ length: count }, (_, i) => 1 + Math.floor((i * pdf.numPages) / count));
+  const runs = (await Promise.all(pages.map(async (number) => {
+    const page = await pdf.getPage(number);
+    const { transform } = page.getViewport({ scale: 1 });
+    return (await page.getTextContent()).items.flatMap((item) => {
+      if (!item.str?.trim()) return [];
+      const [across, up, , , left] = pdfjsLib.Util.transform(transform, item.transform);
+      // What runs up the side is a stamp, as arXiv's.
+      return across > 0 && Math.abs(up) < across / 10 ? [{ left, right: left + item.width, size: item.str.length }] : [];
+    });
+  }))).flat();
+  const few = runs.reduce((sum, { size }) => sum + size, 0) / 200;
+  const past = (side, sign) => {
+    let seen = 0;
+    return runs.sort((a, b) => sign * (a[side] - b[side])).find(({ size }) => (seen += size) > few)?.[side];
+  };
+  const sides = { left: past("left", 1), right: past("right", -1) };
+  return sides.right - sides.left > 72 ? sides : null; // a scan has none, and is fitted by its width
+}
+
+for (const choice of fits) {
+  choice.addEventListener("click", async () => {
+    const paged = fit === "page";
+    setFit(choice.dataset.fit);
+    localStorage.setItem("sypy-fit", fit);
+    $("fit-menu").hidePopover();
+    await applyFit();
+    if (paged) goTo(viewer.currentPageNumber); // or the strip above it grows as well
+  });
+}
+$("fit-menu").addEventListener("beforetoggle", ({ newState }) => {
+  if (newState !== "open") return;
+  library?.hideInfo(); // which would lie over it
+  const { right, bottom } = $("zoom-fit").getBoundingClientRect();
+  $("fit-menu").style.top = `${bottom + 10}px`;
+  $("fit-menu").style.right = `${Math.max(8, Math.min(innerWidth - right, innerWidth - 272))}px`;
+});
+$("fit-menu").addEventListener("toggle", ({ newState }) => {
+  if (newState === "open") (fits.find((choice) => choice.ariaChecked === "true") ?? fits[0]).focus();
+});
+$("fit-menu").addEventListener("keydown", (event) => {
+  const by = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[event.key];
+  if (!by) return;
+  event.preventDefault();
+  fits[(fits.indexOf(document.activeElement) + by + fits.length) % fits.length].focus();
+});
+new ResizeObserver(applyFit).observe($("scroller"));
+
+// ---- vim's keys ------------------------------------------------------------
+
+const STEP = 70;
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+let heading = null; // where the last key is still taking it, which the next adds to
+
+function scrollKey(event) {
+  if (event.metaKey || event.altKey || event.target.closest?.("input, textarea, select") || document.querySelector(":popover-open")) return;
+  const room = $("scroller");
+  const bars = document.querySelector("header").offsetHeight + document.querySelector("footer").offsetHeight;
+  const half = (room.clientHeight - bars) / 2;
+  const [x, y] = (event.ctrlKey
+    ? { d: [0, half], u: [0, -half] }
+    : { h: [-STEP, 0], j: [0, STEP], k: [0, -STEP], l: [STEP, 0] })[event.key] ?? [0, 0];
+  if (!x && !y) return;
+  event.preventDefault(); // ctrl-d is a bookmark, and ctrl-u the page's source
+  const from = heading && event.timeStamp - heading.when < 300 ? heading : { left: room.scrollLeft, top: room.scrollTop };
+  const within = (to, most) => Math.max(0, Math.min(most, to));
+  heading = {
+    left: within(from.left + x, room.scrollWidth - room.clientWidth),
+    top: within(from.top + y, room.scrollHeight - room.clientHeight),
+    when: event.timeStamp,
+  };
+  room.scrollTo({ left: heading.left, top: heading.top, behavior: calm.matches ? "instant" : "smooth" });
+}
+document.addEventListener("keydown", scrollKey);
+window.scrollKey = scrollKey; // called by the library, for a key pressed outside the frame
 
 // ---- as a textbook ---------------------------------------------------------
 //

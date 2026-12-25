@@ -551,6 +551,13 @@ notes (which `/syp-extract-paper` makes), less the bibliography, to tell where
 else to look. Other pages it reads for itself. Both are read from the document
 when the agent asks, so nothing is sent or indexed by selecting.
 
+**Fit** in the bar has three presets: *Page* shows the whole of one, *Width* fills
+the window with it, and *Document* fills the window with its text, leaving the
+margins off the sides (a scan has no text to go by, and gets its width). It holds
+as the window changes, until + or −, and the next document opens the same way.
+Vim's keys move about: `j` and `k` down and up, `h` and `l` sideways when the
+page is wider than the window, Ctrl+D and Ctrl+U half a screen.
+
 **A long one can be read as a textbook**: the book button in the bar, or `b`. Its
 bookmarks open beside it, with the section you are in marked, and a box that
 searches the document (Ctrl+F goes there). The agent is then given the bookmarks

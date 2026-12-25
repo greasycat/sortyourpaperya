@@ -827,6 +827,7 @@ window.library = {
   token: () => token,
   back,
   toggleInfo,
+  hideInfo: () => { if (document.body.classList.contains("informed")) toggleInfo(); },
   tabs: () => tabs.map((id) => ({ id, title: byId.get(id)?.title ?? "", front: id === open })),
   isFront: (id) => id === open,
   turnTo: (id) => arrangeTabs(tabs, id),
@@ -848,6 +849,7 @@ function step(by) {
 }
 
 document.addEventListener("keydown", (event) => {
+  if (open !== null && !document.querySelector("dialog[open], :popover-open")) frames.get(open)?.contentWindow?.scrollKey?.(event);
   if (event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open], :popover-open")) return;
   if (open !== null) {
     if (event.target.tagName === "INPUT") return;

@@ -37,6 +37,9 @@ h1 {
 }
 #page::-webkit-inner-spin-button { display: none; }
 
+#fit-menu { width: 250px; user-select: none; }
+#fit-menu small { color: var(--faint); font-size: 13px; font-weight: 400; }
+
 /* pdf.js requires its container to be absolutely positioned. */
 #scroller { position: absolute; inset: 0; overflow: auto; padding: 56px 0 60px; outline: none; }
 

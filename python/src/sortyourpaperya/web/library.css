@@ -102,20 +102,7 @@ body { overflow: hidden; }
 #nothing code { padding: 2px 7px; border-radius: 6px; background: var(--wash); color: var(--ink); }
 
 /* ---- what floats ---- */
-.menu, dialog {
-  border: 0; color: inherit; --glass: rgb(255 255 255 / 0.66);
-  box-shadow: 0 0 0 1px var(--line), 0 20px 60px rgb(0 0 0 / 0.16);
-  opacity: 0; transition: opacity 0.22s, transform 0.4s var(--glide), overlay 0.4s allow-discrete, display 0.4s allow-discrete;
-}
-.menu { position: fixed; inset: auto; margin: 0; padding: 7px; border-radius: 18px; transform-origin: top right; transform: scale(0.92) translateY(-8px); }
-.menu:popover-open, dialog[open] { opacity: 1; transform: none; }
-@starting-style {
-  .menu:popover-open { opacity: 0; transform: scale(0.92) translateY(-8px); }
-  dialog[open] { opacity: 0; transform: scale(0.95) translateY(12px); }
-}
 #sort-menu { width: 210px; }
-#sort-menu button { display: flex; justify-content: space-between; width: 100%; padding: 8px 12px; text-align: left; border-radius: 12px; }
-#sort-menu [aria-checked="true"] { font-weight: 600; }
 #filter-menu { width: 330px; max-height: min(560px, calc(100vh - 110px)); overflow-y: auto; }
 .years { display: flex; align-items: center; gap: 8px; padding: 6px 8px 12px 12px; margin-bottom: 6px; border-bottom: 1px solid var(--line); color: var(--muted); }
 .years > :first-child { flex: 1; }
