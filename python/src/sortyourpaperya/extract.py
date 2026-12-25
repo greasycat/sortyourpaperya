@@ -107,6 +107,28 @@ def read_document(path: Path, first: int = 1, last: int | None = None) -> Docume
     )
 
 
+def read_each_page(path: Path) -> list[str | None]:
+    """Every page as `read_document` has it, or None for one that cannot be read.
+
+    Raises:
+        ExtractionError: if the PDF cannot be opened, or none of its pages read.
+    """
+    text: list[str | None] = []
+    problem: Exception | None = None
+    try:
+        for page in PdfReader(str(path)).pages:
+            try:
+                text.append(_tidy(_page_text(page)))
+            except Exception as err:  # as below: whatever pypdf raises
+                problem = err
+                text.append(None)
+    except Exception as err:
+        raise ExtractionError(f"could not read {path.name}: {err}") from err
+    if problem is not None and not any(page is not None for page in text):
+        raise ExtractionError(f"could not read {path.name}: {problem}") from problem
+    return text
+
+
 def _page_text(page: PageObject) -> str:
     """One page's text, as something that can be encoded.
 

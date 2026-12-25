@@ -1030,3 +1030,20 @@ def test_backing_up_over_something_is_refused(
         library.backup(destination)
 
     assert (destination / "important.txt").exists()
+
+
+def test_a_retag_that_cannot_be_written_moves_nothing(library, tmp_path, monkeypatch) -> None:
+    from conftest import write_pdf
+    from test_reader import PAPER
+
+    library.file_paper(PAPER, write_pdf(tmp_path / "in.pdf", "x"))
+
+    def full(*_args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(library.db, "set_tags", full)
+        with pytest.raises(OSError, match="disk full"):
+            library.retag("abc123", ["Elsewhere"])
+    assert library.store_path(library.db.get("abc123")).is_file()
+    assert library.store_path(library.retag("abc123", ["Elsewhere"])).is_file()

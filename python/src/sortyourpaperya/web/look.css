@@ -40,6 +40,21 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .round { width: 36px; height: 36px; padding: 0; border-radius: 50%; display: grid; place-items: center; flex: none; }
 svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
+/* What opens over the page. */
+.menu, dialog {
+  border: 0; color: inherit; --glass: rgb(255 255 255 / 0.66);
+  box-shadow: 0 0 0 1px var(--line), 0 20px 60px rgb(0 0 0 / 0.16);
+  opacity: 0; transition: opacity 0.22s, transform 0.4s var(--glide), overlay 0.4s allow-discrete, display 0.4s allow-discrete;
+}
+.menu { position: fixed; inset: auto; margin: 0; padding: 7px; border-radius: 18px; transform-origin: top right; transform: scale(0.92) translateY(-8px); }
+.menu:popover-open, dialog[open] { opacity: 1; transform: none; }
+@starting-style {
+  .menu:popover-open { opacity: 0; transform: scale(0.92) translateY(-8px); }
+  dialog[open] { opacity: 0; transform: scale(0.95) translateY(12px); }
+}
+[role="menu"] button { display: flex; align-items: baseline; justify-content: space-between; width: 100%; padding: 8px 12px; text-align: left; border-radius: 12px; }
+[role="menu"] [aria-checked="true"] { font-weight: 600; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-delay: 0s !important; }
 }

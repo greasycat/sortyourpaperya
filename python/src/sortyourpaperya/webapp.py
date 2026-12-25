@@ -68,6 +68,9 @@ SITTING_SECONDS = 30 * 60.0
 # The most of one note that is sent to the page.
 MAX_NOTE_CHARS = 200_000
 
+# A keyword is a few words. Someone may paste a paragraph.
+MAX_KEYWORD_CHARS = 120
+
 # What an action on a document may fail with, and the page should be told.
 FAILURES = (RuntimeError, OSError, duckdb.Error)
 
@@ -422,14 +425,20 @@ class WebApp:
 
     async def select(self, request: Request) -> Response:
         """Take a selection down, along with the documents open in other tabs."""
+        return await self._with_beside(request, Reader.select)
+
+    async def book(self, request: Request) -> Response:
+        return await self._with_beside(request, Reader.book)
+
+    async def _with_beside(self, request: Request, act: Callable[..., Any]) -> Response:
         file_id = request.path_params["id"]
         try:
             opened = _ids(await request.json(), "beside")
         except (ValueError, TypeError):
-            return refuse(400, "that is not a selection")
+            return refuse(400, "that is not a list of documents")
         reader = await run_in_threadpool(self._reader, file_id)
         beside = await run_in_threadpool(self._opened, [one for one in opened if one != file_id])
-        return await reader.select(request, tuple(beside))
+        return await act(reader, request, tuple(beside))
 
     async def tabs(self, request: Request) -> Response:
         """The documents a page has open now, which go with what is selected in it."""
@@ -483,25 +492,31 @@ class WebApp:
         return JSONResponse({})
 
     async def retag(self, request: Request) -> Response:
-        """Move a document to a category, or to where the model says it goes."""
+        """Move a document to a category, or to where the model says it goes.
+
+        With `keywords`, those replace the ones it has.
+        """
         try:
             body = await request.json()
             category, ask = body["category"], body["ask"]
+            keywords = _keywords(body["keywords"]) if "keywords" in body else None
             if not isinstance(category, str) or type(ask) is not bool:
                 raise TypeError
         except (ValueError, KeyError, TypeError):
-            return refuse(400, "that is not a category")
+            return refuse(400, "that is not a category, or those are not keywords")
         return await run_in_threadpool(
-            self._retag, request.path_params["id"], category.strip(), ask
+            self._retag, request.path_params["id"], category.strip(), ask, keywords
         )
 
-    def _retag(self, file_id: str, category: str, ask: bool) -> Response:
+    def _retag(
+        self, file_id: str, category: str, ask: bool, keywords: list[str] | None
+    ) -> Response:
         if ask:
             category = self._suggest(file_id, category)
         tags = split_category(category)
         if not tags:
             raise LibraryError(f"no usable category in {category!r}")
-        self._change(lambda library: library.retag(file_id, tags))
+        self._change(lambda library: library.retag(file_id, tags, keywords))
         return JSONResponse({"category": tags})
 
     def _suggest(self, file_id: str, proposed: str) -> str:
@@ -564,6 +579,7 @@ class WebApp:
                 Route(f"{page}/state", self.state),
                 Route(f"{page}/pdf", self.pdf),
                 Route(f"{page}/selection", self.select, methods=["POST"]),
+                Route(f"{page}/book", self.book, methods=["POST"]),
                 Route(f"{page}/notes", self.notes),
                 Route(f"{page}/open", self.open, methods=["POST"]),
                 Route(f"{page}/retag", self.retag, methods=["POST"]),
@@ -582,6 +598,23 @@ class WebApp:
             ],
             exception_handlers={kind: _failed for kind in FAILURES},
         )
+
+
+def _keywords(given: Any) -> list[str]:
+    """Keywords as they are kept: on one line, each once however it is written.
+
+    Raises:
+        TypeError: if they are something else.
+    """
+    if not isinstance(given, list) or not all(isinstance(one, str) for one in given):
+        raise TypeError("keywords")
+    kept: dict[str, str] = {}
+    for one in given:
+        # Half a character, as pasted from a maths font, is nothing that can be kept.
+        one = one.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+        if keyword := " ".join(one.split())[:MAX_KEYWORD_CHARS].strip():
+            kept.setdefault(keyword.casefold(), keyword)
+    return list(kept.values())
 
 
 def _ids(body: Any, name: str) -> list[str]:

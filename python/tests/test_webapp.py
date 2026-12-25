@@ -135,9 +135,44 @@ def test_a_document_is_moved_to_the_category_typed(page, root) -> None:
     assert (root / "store" / "abc123__Math__Stats" / "paper.pdf").is_file()
 
 
-@pytest.mark.parametrize("body", [{}, {"category": "A"}, {"category": 3, "ask": False}, [], 1])
+@pytest.mark.parametrize("body", [
+        {}, {"category": "A"}, {"category": 3, "ask": False}, [], 1,
+        {"category": "A", "ask": False, "keywords": "x"},
+        {"category": "A", "ask": False, "keywords": [1]},
+    ])
 def test_what_is_not_a_category_is_refused(page, body) -> None:
     assert page.post("/api/paper/abc123/retag", json=body).status_code == 400
+
+
+def test_keywords_are_changed_along_with_the_category(page, root) -> None:
+    def retag(**body):
+        said = page.post("/api/paper/abc123/retag", content=json.dumps({"ask": False, **body}))
+        assert said.status_code == 200, said.text
+        listed = {one["id"]: one for one in page.get("/api/papers").json()["papers"]}["abc123"]
+        return listed["tags"], listed["keywords"]
+
+    given = ["  drift\ndiffusion ", "Drift Diffusion", "", "Bayes, naive", "x" * 500, "half \ud835"]
+    tags, keywords = retag(category="Math", keywords=given)
+    assert tags == ["Math"]
+    assert keywords == ["Bayes, naive", "drift diffusion", "half \ufffd", "x" * webapp.MAX_KEYWORD_CHARS]
+    # Not named, they are left alone; named as none, they go.
+    assert retag(category="Stats") == (["Stats"], keywords)
+    assert retag(category="Stats", keywords=[]) == (["Stats"], [])
+
+
+def test_the_watcher_is_given_the_keywords_when_there_is_one(page, monkeypatch) -> None:
+    asked = []
+
+    class Remote:
+        def retag(self, *args):
+            asked.append(args)
+
+    monkeypatch.setattr(
+        webapp.client, "writing", lambda _root: contextlib.nullcontext(Remote())
+    )
+    body = {"category": "A/B", "ask": False, "keywords": ["one"]}
+    assert page.post("/api/paper/abc123/retag", json=body).status_code == 200
+    assert asked == [("abc123", ["A", "B"], ["one"])]
 
 
 def test_a_refusal_says_why(page) -> None:
@@ -578,7 +613,7 @@ async def test_the_watcher_lets_go_of_the_library_after_answering(library, tmp_p
     server = daemon.Server(library)
     await server.start()
     try:
-        for op, method, args in (("write", "retag", ["abc123", ["B"]]), ("db", "count", [])):
+        for op, method, args in (("write", "retag", ["abc123", ["B"], ["new"]]), ("db", "count", [])):
             await watcher.call_async(
                 library.root, op, {"method": method, "args": protocol.dump(args), "kwargs": {}}
             )

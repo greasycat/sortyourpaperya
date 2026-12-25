@@ -1,6 +1,6 @@
 ---
 name: syp-selection
-description: Answer about the passage the user has selected in the paper open in `sypy reader`. Use when they ask about "this", "this line", "this passage", "this paragraph", "this equation", "what I selected", "what I highlighted", "the other paper" or "both papers" while reading, or type /syp-selection with a question.
+description: Answer about the passage the user has selected in the paper open in `sypy reader`, or about the textbook open there. Use when they ask about "this", "this line", "this passage", "this paragraph", "this equation", "what I selected", "what I highlighted", "the other paper", "both papers", "this page", "this chapter" or "this book" while reading, or type /syp-selection with a question.
 argument-hint: "[question]"
 allowed-tools: Bash(sypy selection:*), Bash(sypy read:*)
 ---
@@ -15,12 +15,22 @@ Their question: $ARGUMENTS
 
 ## Answering
 
-1. If nothing is selected, say so and stop. If the selection was made hours ago
+1. If nothing is selected and no textbook is open, say so and stop. If the selection was made hours ago
    or more, say which paper and page it is from before answering.
 2. With no question, explain the passage: what it says and why it is there.
-3. Read what surrounds it before answering, unless the passage answers by itself:
-   `sypy read <id> --library <library> --pages <page>`, with what is printed above. Widen the range,
-   or read the definitions and methods, when the passage leans on them.
+3. Read it in its place: the text of its page is printed with it, and an outline
+   of the paper when there is one. If the passage leans on something that is not
+   there (a symbol, a method, an earlier result), find it before answering:
+   `sypy read <id> --library <library> --pages <pages>`, with what is printed
+   above. The outline is a model's digest: use it to find the place, and answer
+   from the pages.
+   For a textbook its bookmarks are printed too, with where the user is in it.
+   "This page", "this section" and "this chapter" mean there. A passage may be
+   on another page than the one they have since turned to. To find a place:
+   `sypy read <id> --library <library> --search "<words>"` gives every page with
+   those words as written, and `--bookmarks` the whole table of contents. Search
+   for the term, symbol or theorem the question turns on, more than once if one
+   form finds nothing, then read those pages. Do not read a whole book.
 4. The papers listed as also open are in tabs beside it, put there as context.
    When the question is about more than the one paper ("the other one", "both",
    "do they agree"), or leans on them, read those as well, with their own ids:

@@ -19,17 +19,32 @@
     <label>Page <input id="page" type="number" min="1" value="1"></label>
     <span>of <span id="pages">?</span></span>
     <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
-    <button id="zoom-fit" type="button">Fit</button>
+    <button id="zoom-fit" type="button" popovertarget="fit-menu" aria-haspopup="menu">Fit</button>
     <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+    <button id="book" class="round" type="button" aria-pressed="false" aria-label="Read as a textbook" title="Read as a textbook: its contents beside it, for you and your agent  b"><svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5v13"/></svg></button>
     <button id="info" class="round" type="button" aria-label="About this document" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg></button>
   </div>
 </header>
+<div id="fit-menu" class="glass menu" popover role="menu" aria-label="Fit to">
+  <button type="button" role="menuitemradio" data-fit="page"><span>Page</span><small>all of it</small></button>
+  <button type="button" role="menuitemradio" data-fit="width"><span>Width</span><small>edge to edge</small></button>
+  <button type="button" role="menuitemradio" data-fit="document"><span>Document</span><small>its text, no margins</small></button>
+</div>
+<aside id="contents" class="glass" aria-label="Contents" inert>
+  <div id="find" role="search">
+    <input id="find-words" type="text" placeholder="Search in this document" aria-label="Search in this document" autocomplete="off" spellcheck="false">
+    <span id="find-count" aria-live="polite"></span>
+    <button id="find-back" class="round" type="button" aria-label="Previous match" disabled><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+    <button id="find-on" class="round" type="button" aria-label="Next match" disabled><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+  </div>
+  <nav id="bookmarks" aria-label="Bookmarks"></nav>
+</aside>
 <main>
   <div id="scroller" tabindex="0"><div id="viewer" class="pdfViewer"></div></div>
 </main>
 <footer class="glass" aria-live="polite">
   <p id="error" role="alert" hidden></p>
-  <p id="empty">Select a passage, then ask your agent about it. In Claude Code: <code>/syp-selection what does this mean?</code></p>
+  <p id="empty"><span class="as-paper">Select a passage, then ask your agent about it.</span><span class="as-book">Your agent has the contents and the page you are at. Ask about it, or select a passage.</span> In Claude Code: <code>/syp-selection what does this mean?</code></p>
   <div id="passage" hidden>
     <button id="passage-page" type="button" title="Go to the page"></button>
     <p id="passage-text"></p>

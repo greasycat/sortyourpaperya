@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from mcp.server import MCPServer
 
+from . import inside
 from . import selection as selections
 from .extract import ExtractionError
 
@@ -16,7 +17,8 @@ server = MCPServer(
     instructions=(
         "The user reads papers in a page `sypy reader` opens, and selects passages there. "
         "When they ask about what they selected -- this line, this passage, this paragraph -- "
-        "call get_selection, which also names the papers open in tabs beside it. After answering, call save_answer so it is kept beside the paper."
+        "or about a textbook they have open -- this chapter, this page, where is it defined -- "
+        "call get_selection, which gives the text of its page and the paper's outline too, and names the papers open in tabs beside it. After answering, call save_answer so it is kept beside the paper."
     ),
     log_level="WARNING",
 )
@@ -26,11 +28,14 @@ server = MCPServer(
 def get_selection() -> str:
     """The passage the user currently has selected in the paper they are reading.
 
-    Gives the passage, its page, the paper, a selection id for the other tools,
-    and the papers open in tabs beside it, which are context for the question. Call it again for each new question: the user may have selected
+    Or, when they have one open as a textbook, its bookmarks and the page they
+    are at, with the passage if there is one.
+
+    Gives the passage, the text of the page it is on, the paper and its outline
+    when there is one, a selection id for the other tools, and the papers open in tabs beside it, which are context for the question. Call it again for each new question: the user may have selected
     something else.
     """
-    chosen = selections.current()
+    chosen = selections.attended()
     return selections.describe(chosen) if chosen else selections.NOTHING
 
 
@@ -41,7 +46,9 @@ def read_pages(
     last_page: int | None = None,
     paper_id: str | None = None,
 ) -> str:
-    """The text around a selection: the pages it is on, or the ones named.
+    """Other pages of the paper: those the outline or the passage points to.
+
+    With none named, the ones the selection is on, which get_selection gave.
 
     With the id of a paper open beside it, that paper's pages: the first, or the
     ones named.
@@ -52,6 +59,31 @@ def read_pages(
         return selections.pages_around(
             selections.find(selection_id), first_page, last_page, paper_id
         )
+    except (selections.SelectionError, ExtractionError) as err:
+        return f"error: {err}"
+
+
+@server.tool()
+def search_paper(selection_id: str, words: str, paper_id: str | None = None) -> str:
+    """Find where the paper or textbook says something: pages, sections, and the words around.
+
+    For words as they are written, not for meaning: a term, a symbol, a name.
+    Then read the pages with read_pages. With the id of a paper open beside it,
+    searches that one.
+    """
+    try:
+        path = selections.document_of(selections.find(selection_id), paper_id)
+        return inside.search(path, words)
+    except (selections.SelectionError, ExtractionError) as err:
+        return f"error: {err}"
+
+
+@server.tool()
+def read_bookmarks(selection_id: str, paper_id: str | None = None) -> str:
+    """The table of contents the PDF carries, whole, with the page of each entry."""
+    try:
+        path = selections.document_of(selections.find(selection_id), paper_id)
+        return inside.outline(inside.bookmarks(path)) or "The PDF has no bookmarks."
     except (selections.SelectionError, ExtractionError) as err:
         return f"error: {err}"
 

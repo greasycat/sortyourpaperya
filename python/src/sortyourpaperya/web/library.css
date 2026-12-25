@@ -102,20 +102,7 @@ body { overflow: hidden; }
 #nothing code { padding: 2px 7px; border-radius: 6px; background: var(--wash); color: var(--ink); }
 
 /* ---- what floats ---- */
-.menu, dialog {
-  border: 0; color: inherit; --glass: rgb(255 255 255 / 0.66);
-  box-shadow: 0 0 0 1px var(--line), 0 20px 60px rgb(0 0 0 / 0.16);
-  opacity: 0; transition: opacity 0.22s, transform 0.4s var(--glide), overlay 0.4s allow-discrete, display 0.4s allow-discrete;
-}
-.menu { position: fixed; inset: auto; margin: 0; padding: 7px; border-radius: 18px; transform-origin: top right; transform: scale(0.92) translateY(-8px); }
-.menu:popover-open, dialog[open] { opacity: 1; transform: none; }
-@starting-style {
-  .menu:popover-open { opacity: 0; transform: scale(0.92) translateY(-8px); }
-  dialog[open] { opacity: 0; transform: scale(0.95) translateY(12px); }
-}
 #sort-menu { width: 210px; }
-#sort-menu button { display: flex; justify-content: space-between; width: 100%; padding: 8px 12px; text-align: left; border-radius: 12px; }
-#sort-menu [aria-checked="true"] { font-weight: 600; }
 #filter-menu { width: 330px; max-height: min(560px, calc(100vh - 110px)); overflow-y: auto; }
 .years { display: flex; align-items: center; gap: 8px; padding: 6px 8px 12px 12px; margin-bottom: 6px; border-bottom: 1px solid var(--line); color: var(--muted); }
 .years > :first-child { flex: 1; }
@@ -165,6 +152,17 @@ body { overflow: hidden; }
 #about > h2 { margin: 0 0 8px; font-size: 18px; line-height: 1.3; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 #about > h3, #about > div > h3 { margin: 22px 0 7px; font-size: 12.5px; font-weight: 600; color: var(--faint); }
 #about > p { margin: 0; white-space: pre-line; color: var(--muted); overflow-wrap: anywhere; }
+#about h3:has(button) { display: flex; align-items: center; height: 24px; margin-bottom: 4px; }
+#about h3 button { width: 26px; height: 26px; margin-left: 2px; color: var(--faint); }
+#about h3 button svg { width: 14px; }
+.tags h3 { margin: 18px 0 7px; font-size: 12.5px; font-weight: 600; color: var(--faint); }
+.tags .chips:not(:empty) { margin-bottom: 8px; }
+.tags .field { padding: 9px 13px; }
+.tags .chip { text-align: left; }
+.tags .chip svg { flex: none; color: var(--muted); }
+.suggested { margin-top: 4px; }
+.suggested button { display: block; width: 100%; padding: 5px 13px; text-align: left; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggested button:focus-visible { outline: none; background: var(--press); }
 #about .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 #about .chip { animation: none; }
 #about .actions { display: flex; gap: 6px; margin: 18px 0 0; }
