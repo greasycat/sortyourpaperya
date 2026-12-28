@@ -18,6 +18,9 @@ answer is written.
 A document can also be open as a textbook. Then the agent is told of it with
 nothing selected: its bookmarks, and the page the person is at. That is kept the
 same way, as a selection of no words in a file of its own.
+
+The page each document was last read at is kept here too, for the reader to open
+it there again, in whichever browser or on whichever device that is.
 """
 
 from __future__ import annotations
@@ -37,6 +40,9 @@ from .extract import DocumentText, ExtractionError, read_document
 
 # Enough that an answer written slowly still finds what it was about.
 KEPT = 50
+
+# Documents whose last page is remembered, the most recently read of them.
+KEPT_PAGES = 5_000
 
 # A selection is a passage. Someone who selects all of a book meant the book.
 MAX_QUOTE_CHARS = 20_000
@@ -88,6 +94,31 @@ def selections_path() -> Path:
 
 def books_path() -> Path:
     return state_dir() / "books.json"
+
+
+def pages_path() -> Path:
+    return state_dir() / "pages.json"
+
+
+def _pages() -> dict[str, int]:
+    try:
+        kept = json.loads(pages_path().read_text(encoding="utf-8"))
+        return {key: page for key, page in kept.items() if type(page) is int and page >= 1}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def last_page(file_id: str) -> int | None:
+    """The page a document was last read at, by anyone, if it has been."""
+    return _pages().get(file_id)
+
+
+def keep_page(file_id: str, page: int) -> None:
+    """Take down the page a document is being read at."""
+    kept = _pages()
+    kept.pop(file_id, None)  # so that it goes to the end, as the latest
+    kept[file_id] = page
+    _replace(pages_path(), dict(list(kept.items())[-KEPT_PAGES:]))
 
 
 def select(
@@ -461,10 +492,13 @@ def _read(path: Path | None = None) -> tuple[list[Selection], str | None]:
 
 
 def _write(kept: list[Selection], chosen: str | None, path: Path | None = None) -> None:
-    path = path or selections_path()
+    payload = {"current": chosen, "selections": [asdict(selection) for selection in kept]}
+    _replace(path or selections_path(), payload)
+
+
+def _replace(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_suffix(f".{os.getpid()}.tmp")
-    payload = {"current": chosen, "selections": [asdict(selection) for selection in kept]}
     # Readable by its owner only: it says what they are reading.
     descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with open(descriptor, "w", encoding="utf-8") as handle:

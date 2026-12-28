@@ -242,6 +242,22 @@ class Reader:
             return refuse(500, f"could not write down what is open: {err}")
         return JSONResponse({})
 
+    async def page(self, request: Request) -> JSONResponse:
+        """The page the document was last read at; or, posted, the one it is at now."""
+        if request.method != "POST":
+            return JSONResponse({"page": selections.last_page(self.paper.file_id)})
+        try:
+            page = (await request.json())["page"]
+            if not (type(page) is int and page >= 1):
+                raise TypeError
+        except (ValueError, KeyError, TypeError):
+            return refuse(400, "that is not a page")
+        try:
+            selections.keep_page(self.paper.file_id, page)
+        except OSError as err:
+            return refuse(500, f"could not write the page down: {err}")
+        return JSONResponse({})
+
     async def presence(self, request: Request) -> StreamingResponse:
         """A response that lasts as long as the page does.
 
@@ -289,6 +305,7 @@ class Reader:
                 Route("/api/presence", self.presence),
                 Route("/api/selection", self.select, methods=["POST"]),
                 Route("/api/book", self.book, methods=["POST"]),
+                Route("/api/page", self.page, methods=["GET", "POST"]),
                 Mount("/web", StaticFiles(directory=WEB)),
             ],
             middleware=[

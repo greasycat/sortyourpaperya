@@ -300,6 +300,38 @@ def test_a_reader_of_one_document_does_too(book) -> None:
     assert selections.attended().first == 2
 
 
+def test_the_page_last_read_is_kept_for_every_reader(book) -> None:
+    def opened(act):
+        reader = Reader(PAPER, book)
+        with TestClient(reader.app(), base_url="http://127.0.0.1") as page:
+            assert page.get("/api/page").status_code == 403
+            page.headers["x-sypy-token"] = reader.token
+            return act(page)
+
+    last = lambda page: page.get("/api/page").json()["page"]  # noqa: E731
+    assert opened(last) is None
+    for number in (4, 3):
+        assert opened(lambda page: page.post("/api/page", json={"page": number})).status_code == 200
+        assert opened(last) == number
+    for wrong in ({"page": 0}, {"page": True}, {"page": "2"}, {}, []):
+        assert opened(lambda page: page.post("/api/page", json=wrong)).status_code == 400
+    assert opened(last) == 3 and selections.last_page("def456") is None
+    assert selections.attended() is None, "which says nothing to an agent"
+    assert selections.pages_path().stat().st_mode & 0o777 == 0o600
+
+
+def test_only_the_latest_pages_are_kept_and_a_broken_file_is_none(monkeypatch) -> None:
+    monkeypatch.setattr(selections, "KEPT_PAGES", 2)
+    for file_id in ("a", "b", "a", "c"):
+        selections.keep_page(file_id, 7)
+    assert [selections.last_page(one) for one in "abc"] == [7, None, 7]
+    for text in ("{", "[]", '{"a": "x"}'):
+        selections.pages_path().write_text(text)
+        assert selections.last_page("a") is None
+    selections.keep_page("a", 2)
+    assert selections.last_page("a") == 2
+
+
 async def test_an_agent_without_a_shell_can_look_inside(book) -> None:
     import sortyourpaperya.mcp_server as tools
 
