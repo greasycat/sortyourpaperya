@@ -430,6 +430,10 @@ class WebApp:
     async def book(self, request: Request) -> Response:
         return await self._with_beside(request, Reader.book)
 
+    async def page(self, request: Request) -> Response:
+        reader = await run_in_threadpool(self._reader, request.path_params["id"])
+        return await reader.page(request)
+
     async def _with_beside(self, request: Request, act: Callable[..., Any]) -> Response:
         file_id = request.path_params["id"]
         try:
@@ -580,6 +584,7 @@ class WebApp:
                 Route(f"{page}/pdf", self.pdf),
                 Route(f"{page}/selection", self.select, methods=["POST"]),
                 Route(f"{page}/book", self.book, methods=["POST"]),
+                Route(f"{page}/page", self.page, methods=["GET", "POST"]),
                 Route(f"{page}/notes", self.notes),
                 Route(f"{page}/open", self.open, methods=["POST"]),
                 Route(f"{page}/retag", self.retag, methods=["POST"]),

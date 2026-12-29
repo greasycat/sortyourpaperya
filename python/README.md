@@ -558,6 +558,11 @@ as the window changes, until + or −, and the next document opens the same way.
 Vim's keys move about: `j` and `k` down and up, `h` and `l` sideways when the
 page is wider than the window, Ctrl+D and Ctrl+U half a screen.
 
+**A document opens where it was left.** The page last read is kept by the server
+(`pages.json` in the state directory), so a refresh, another browser and another
+device all go to it, whoever read last. The exact spot on that page is kept by
+each browser for itself, as is, in the address, which tab is in front.
+
 **A long one can be read as a textbook**: the book button in the bar, or `b`. Its
 bookmarks open beside it, with the section you are in marked, and a box that
 searches the document (Ctrl+F goes there). The agent is then given the bookmarks

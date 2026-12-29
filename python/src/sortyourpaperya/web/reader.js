@@ -68,10 +68,11 @@ function showError(message) {
   $("error").hidden = !message;
 }
 
-async function api(path, body) {
+async function api(path, body, options) {
   const response = await fetch(`${base}/${path}`, {
     headers,
     ...(body && { method: "POST", body: JSON.stringify(body) }),
+    ...options,
   });
   if (!response.ok) {
     const said = await response.json().catch(() => ({}));
@@ -121,11 +122,71 @@ findController.scrollMatchIntoView = (match) => {
 
 eventBus.on("pagesinit", () => {
   viewer.currentScaleValue = "page-width";
-  if (fit !== "width") applyFit();
+  const fitted = fit === "width" ? null : applyFit();
+  landing = keptPage; // not sooner: a key or the wheel before this moves nothing
+  land();
+  // Pages are laid out as large as the first until each is loaded, which moves
+  // what comes after one that is not; and the text takes a while to measure.
+  Promise.all([viewer.pagesPromise, fitted]).then(() => {
+    if (landing) land();
+    landing = null;
+  });
 });
 eventBus.on("pagechanging", ({ pageNumber }) => { $("page").value = pageNumber; });
 
+// It opens at the page it was last read at, by anyone: the server keeps that.
+// Where on the page is for this browser alone, whose window and zoom it goes by.
+let landing = null; // that page, until all sizes are known or the reader moves
+let keptPage = 1; // as the server had it, or would open it without
+let touched = false; // by the reader, since the page was last sent
+const spotKey = `sypy-spot ${library ? location.pathname : ""}`;
+const reading = () => chosen?.mark.page ?? viewer.currentPageNumber;
+
+// How far down a page the header's lower edge is, as a part of its height.
+function downPage(page) {
+  const { top, height } = viewer.getPageView(page - 1).div.getBoundingClientRect();
+  return { height, down: (document.querySelector("header").getBoundingClientRect().bottom - top) / height };
+}
+
+function land() {
+  goTo(landing);
+  let spot = null;
+  try { spot = JSON.parse(memory.getItem(spotKey)); } catch { /* not one of ours */ }
+  if (spot?.page !== landing || !Number.isFinite(spot.down)) return; // read elsewhere since
+  const { height, down } = downPage(landing);
+  $("scroller").scrollTop += (spot.down - down) * height;
+}
+
+const moved = () => { landing = null; touched = true; };
+for (const type of ["wheel", "pointerdown", "keydown"]) document.addEventListener(type, moved, { capture: true, passive: true });
+
+let keeping;
+function keepPlace() {
+  clearTimeout(keeping);
+  keeping = null;
+  if (!viewer.pagesCount || landing) return;
+  const page = reading();
+  memory.setItem(spotKey, JSON.stringify({ page, down: downPage(page).down }));
+  // Read on in, the same page is sent again: another may have been read elsewhere.
+  if (page === keptPage && !touched) return;
+  touched = false;
+  keptPage = page;
+  // One sent as the page is left still has to arrive.
+  api("page", { page }, { keepalive: true }).catch(() => { if (keptPage === page) keptPage = null; });
+}
+function keepPlaceSoon() {
+  clearTimeout(keeping);
+  keeping = setTimeout(keepPlace, 400);
+}
+eventBus.on("pagechanging", keepPlaceSoon);
+$("scroller").addEventListener("scroll", keepPlaceSoon);
+// Only what is still waiting: another may have read on since this one was still.
+const keepNow = () => { if (keeping) keepPlace(); };
+window.addEventListener("pagehide", keepNow);
+document.addEventListener("visibilitychange", () => { if (document.hidden) keepNow(); });
+
 async function openDocument() {
+  const lastRead = api("page").then((response) => response.json()).catch(() => ({}));
   const pdf = await pdfjsLib.getDocument({
     url: `${base}/pdf`,
     httpHeaders: headers,
@@ -135,6 +196,8 @@ async function openDocument() {
     wasmUrl: `${VENDOR}/wasm/`,
     iccUrl: `${VENDOR}/iccs/`,
   }).promise;
+  const { page } = await lastRead;
+  keptPage = page <= pdf.numPages ? (page ?? 1) : 1;
   viewer.setDocument(pdf);
   linkService.setDocument(pdf);
   $("pages").textContent = pdf.numPages;
@@ -275,6 +338,7 @@ function scrollKey(event) {
     ? { d: [0, half], u: [0, -half] }
     : { h: [-STEP, 0], j: [0, STEP], k: [0, -STEP], l: [STEP, 0] })[event.key] ?? [0, 0];
   if (!x && !y) return;
+  moved(); // the key may have been pressed outside the frame
   event.preventDefault(); // ctrl-d is a bookmark, and ctrl-u the page's source
   const now = performance.now(); // the event's own is by the library's clock, when it is from there
   const from = heading && now - heading.when < 300 ? heading : { left: room.scrollLeft, top: room.scrollTop };
