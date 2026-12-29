@@ -123,6 +123,7 @@ findController.scrollMatchIntoView = (match) => {
 eventBus.on("pagesinit", () => {
   viewer.currentScaleValue = "page-width";
   const fitted = fit === "width" ? null : applyFit();
+  landing = keptPage; // not sooner: a key or the wheel before this moves nothing
   land();
   // Pages are laid out as large as the first until each is loaded, which moves
   // what comes after one that is not; and the text takes a while to measure.
@@ -136,7 +137,8 @@ eventBus.on("pagechanging", ({ pageNumber }) => { $("page").value = pageNumber; 
 // It opens at the page it was last read at, by anyone: the server keeps that.
 // Where on the page is for this browser alone, whose window and zoom it goes by.
 let landing = null; // that page, until all sizes are known or the reader moves
-let keptPage = 1; // as the server has it, or would open it without
+let keptPage = 1; // as the server had it, or would open it without
+let touched = false; // by the reader, since the page was last sent
 const spotKey = `sypy-spot ${library ? location.pathname : ""}`;
 const reading = () => chosen?.mark.page ?? viewer.currentPageNumber;
 
@@ -155,7 +157,7 @@ function land() {
   $("scroller").scrollTop += (spot.down - down) * height;
 }
 
-const moved = () => { landing = null; };
+const moved = () => { landing = null; touched = true; };
 for (const type of ["wheel", "pointerdown", "keydown"]) document.addEventListener(type, moved, { capture: true, passive: true });
 
 let keeping;
@@ -165,7 +167,9 @@ function keepPlace() {
   if (!viewer.pagesCount || landing) return;
   const page = reading();
   memory.setItem(spotKey, JSON.stringify({ page, down: downPage(page).down }));
-  if (page === keptPage) return;
+  // Read on in, the same page is sent again: another may have been read elsewhere.
+  if (page === keptPage && !touched) return;
+  touched = false;
   keptPage = page;
   // One sent as the page is left still has to arrive.
   api("page", { page }, { keepalive: true }).catch(() => { if (keptPage === page) keptPage = null; });
@@ -193,7 +197,7 @@ async function openDocument() {
     iccUrl: `${VENDOR}/iccs/`,
   }).promise;
   const { page } = await lastRead;
-  landing = keptPage = page <= pdf.numPages ? (page ?? 1) : 1;
+  keptPage = page <= pdf.numPages ? (page ?? 1) : 1;
   viewer.setDocument(pdf);
   linkService.setDocument(pdf);
   $("pages").textContent = pdf.numPages;
